@@ -1,0 +1,269 @@
+// Mounts src/panel.tsx with Orca's runtime and checks; the worker is stood in by `requests`.
+import { assert, mockHost, mount, test } from 'orca/testing'
+import * as panel from './panel'
+import type { AutoForwardState, BotState } from './protocol'
+
+const TOKEN = 'panel-test-token-0123456789'
+const WEBHOOK = 'https://hooks.example.com/bot/incoming?token=panel-webhook-secret-42'
+
+function bridge(overrides: Partial<AutoForwardState> = {}): AutoForwardState {
+  return {
+    mode: 'off',
+    hasWebhookUrl: false,
+    agentWorkspaceId: '',
+    agentKind: 'claude',
+    channels: [],
+    ratePerMinute: 6,
+    dropped: 0,
+    last: null,
+    ...overrides
+  }
+}
+
+function baseState(overrides: Partial<BotState> = {}): BotState {
+  return {
+    autoForward: bridge(),
+    status: 'disconnected',
+    detail: null,
+    serverUrl: 'https://your-stryl-server.example.com',
+    hasToken: true,
+    autoConnect: true,
+    notifyMentions: true,
+    botUserId: null,
+    workspaceId: null,
+    feed: [],
+    ...overrides
+  }
+}
+
+test('saves a token through the worker and clears the field', async () => {
+  let state = baseState({ hasToken: false })
+  const saved: string[] = []
+  const host = mockHost({
+    capabilities: ['storage:own', 'secrets:own', 'settings:own', 'notifications:show'],
+    requests: {
+      getState: () => state,
+      saveToken: ({ token }) => {
+        saved.push(token)
+        state = { ...state, hasToken: true }
+        return { ok: true }
+      }
+    }
+  })
+  const view = await mount(panel, { host })
+  assert.ok(view.find({ text: 'Not set up' }) === null)
+  await view.type({ label: 'Bot token' }, TOKEN)
+  await view.press({ text: 'Save token' })
+  assert.deepEqual(saved, [TOKEN])
+  assert.equal(view.valueOf({ label: 'Bot token' }), '')
+  assert.ok(!JSON.stringify(view.tree()).includes(TOKEN))
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+test('flags an insecure server URL before saving', async () => {
+  const host = mockHost({ requests: { getState: () => baseState({ serverUrl: '' }) } })
+  const view = await mount(panel, { host })
+  await view.type({ label: 'Server URL' }, 'http://remote.example.com')
+  assert.ok(view.find({ text: /Use https:\/\// }))
+  await view.unmount()
+})
+
+test('shows the feed and sends a threaded reply', async () => {
+  const replies: unknown[] = []
+  const state = baseState({
+    status: 'connected',
+    feed: [
+      {
+        eventId: 'ev-1',
+        event: 'mention',
+        workspaceId: 'W1',
+        channelId: 'C1',
+        messageId: 'M1',
+        threadTs: null,
+        senderId: 'U1',
+        senderName: 'Ada',
+        text: '@bot status please',
+        createdAt: '2026-12-15T00:00:00Z',
+        receivedAt: 1
+      }
+    ]
+  })
+  const host = mockHost({
+    requests: {
+      getState: () => state,
+      sendReply: (input) => {
+        replies.push(input)
+        return { ok: true, ts: '1.2' }
+      }
+    }
+  })
+  const view = await mount(panel, { host })
+  assert.ok(view.find({ text: 'Online' }))
+  await view.press({ text: /@mention · Ada/ })
+  await view.type({ label: 'Reply to Ada' }, 'All green.')
+  await view.press({ text: 'Send reply' })
+  assert.deepEqual(replies, [{ channelId: 'C1', text: 'All green.', threadTs: 'M1' }])
+  assert.ok(view.find({ text: 'Reply sent.' }))
+  await view.unmount()
+})
+
+test('auth failure shows a re-authentication callout; Open Stryl only on press', async () => {
+  const host = mockHost({
+    requests: {
+      getState: () =>
+        baseState({ status: 'auth_failed', detail: 'The bot token was revoked or has expired.' })
+    }
+  })
+  const view = await mount(panel, { host })
+  assert.ok(view.find({ text: /revoked or has expired/ }))
+  assert.equal(host.callsOf('shell.openExternal').length, 0)
+  await view.press({ text: 'Open Stryl' })
+  assert.deepEqual(host.callsOf('shell.openExternal'), [{ url: 'https://your-stryl-server.example.com' }])
+  assert.deepEqual(view.refusals, [])
+  await view.unmount()
+})
+
+test('worker posts update the panel', async () => {
+  const host = mockHost({ requests: { getState: () => baseState() } })
+  const view = await mount(panel, { host })
+  assert.ok(view.find({ text: 'Disconnected' }))
+  await view.post('stateChanged', baseState({ status: 'reconnecting', detail: 'Retrying in 2 s.' }))
+  assert.ok(view.find({ text: 'Reconnecting' }))
+  await view.unmount()
+})
+
+test('picking a bridge mode saves it through the worker', async () => {
+  const saved: unknown[] = []
+  let state = baseState()
+  const host = mockHost({
+    requests: {
+      getState: () => state,
+      saveAutoForward: (input) => {
+        saved.push(input)
+        state = { ...state, autoForward: bridge({ mode: input.mode ?? 'off' }) }
+        return { ok: true }
+      }
+    }
+  })
+  const view = await mount(panel, { host })
+  assert.equal(view.valueOf({ label: 'Auto-forward mode' }), 'off')
+  assert.equal(view.find({ label: 'Webhook URL' }), null)
+  await view.select({ label: 'Auto-forward mode' }, 'webhook')
+  assert.deepEqual(saved, [{ mode: 'webhook' }])
+  assert.ok(view.find({ label: 'Webhook URL' }))
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+test('webhook URL is validated, handed to the worker once and never drawn', async () => {
+  const saved: string[] = []
+  let state = baseState({ autoForward: bridge({ mode: 'webhook' }) })
+  const host = mockHost({
+    requests: {
+      getState: () => state,
+      saveWebhookUrl: ({ url }) => {
+        saved.push(url)
+        state = { ...state, autoForward: bridge({ mode: 'webhook', hasWebhookUrl: true }) }
+        return { ok: true }
+      }
+    }
+  })
+  const view = await mount(panel, { host })
+  await view.type({ label: 'Webhook URL' }, 'http://hooks.example.com/x')
+  assert.ok(view.find({ text: /Use https:\/\/ for the webhook/ }))
+  await view.type({ label: 'Webhook URL' }, 'https://169.254.169.254/latest', { replace: true })
+  assert.ok(view.find({ text: /Link-local and cloud metadata/ }))
+  await view.type({ label: 'Webhook URL' }, WEBHOOK, { replace: true })
+  await view.press({ text: 'Save webhook' })
+  assert.deepEqual(saved, [WEBHOOK])
+  assert.equal(view.valueOf({ label: 'Webhook URL' }), '')
+  assert.ok(view.find({ text: /saved in Orca secrets/ }))
+  assert.ok(!JSON.stringify(view.tree()).includes('panel-webhook-secret-42'))
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+test('agent mode loads workspaces and saves the workspace and agent', async () => {
+  const saved: unknown[] = []
+  const state = baseState({ autoForward: bridge({ mode: 'agent' }) })
+  const host = mockHost({
+    requests: {
+      getState: () => state,
+      listWorkspaces: () => ({
+        ok: true,
+        workspaces: [
+          { id: 'ws-1', name: 'main', branch: 'main', project: 'app' },
+          { id: 'ws-2', name: 'feature', branch: 'feat/x', project: 'app' }
+        ]
+      }),
+      saveAutoForward: (input) => {
+        saved.push(input)
+        return { ok: true }
+      }
+    }
+  })
+  const view = await mount(panel, { host })
+  assert.equal(view.find({ label: 'Workspace' }), null)
+  await view.press({ text: 'Load workspaces' })
+  assert.ok(view.find({ label: 'Workspace' }))
+  await view.select({ label: 'Workspace' }, 'ws-2')
+  await view.select({ label: 'Agent' }, 'codex')
+  assert.deepEqual(saved, [{ agentWorkspaceId: 'ws-2' }, { agentKind: 'codex' }])
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+test('channel allow-list is checked before saving', async () => {
+  const saved: unknown[] = []
+  const host = mockHost({
+    requests: {
+      getState: () => baseState({ autoForward: bridge({ mode: 'agent', agentWorkspaceId: 'ws-1' }) }),
+      saveAutoForward: (input) => {
+        saved.push(input)
+        return { ok: true }
+      }
+    }
+  })
+  const view = await mount(panel, { host })
+  await view.type({ label: 'Only these channels' }, 'C1; nope')
+  await assert.rejects(() => view.press({ text: 'Save channels' }), /disabled/)
+  assert.deepEqual(saved, [])
+  await view.type({ label: 'Only these channels' }, 'C1, C2', { replace: true })
+  await view.press({ text: 'Save channels' })
+  assert.deepEqual(saved, [{ channels: 'C1, C2' }])
+  await view.unmount()
+})
+
+test('bridge status shows the last forward and rate-limit drops', async () => {
+  const host = mockHost({
+    requests: {
+      getState: () =>
+        baseState({
+          autoForward: bridge({
+            mode: 'webhook',
+            hasWebhookUrl: true,
+            dropped: 3,
+            last: { at: 1765756800000, ok: false, target: 'webhook', eventId: 'ev-9', detail: 'The webhook answered HTTP 500.' }
+          })
+        })
+    }
+  })
+  const view = await mount(panel, { host })
+  assert.ok(view.find({ text: /Last forward failed/ }))
+  assert.ok(view.find({ text: 'The webhook answered HTTP 500.' }))
+  assert.ok(view.find({ text: /3 events dropped by the rate limit/ }))
+  await view.post(
+    'stateChanged',
+    baseState({
+      autoForward: bridge({
+        mode: 'webhook',
+        hasWebhookUrl: true,
+        last: { at: 1765756900000, ok: true, target: 'webhook', eventId: 'ev-10', detail: 'Delivered (HTTP 204).' }
+      })
+    })
+  )
+  assert.ok(view.find({ text: /Last forward succeeded/ }))
+  assert.equal(view.find({ text: /dropped by the rate limit/ }), null)
+  await view.unmount()
+})

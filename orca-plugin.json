@@ -1,0 +1,114 @@
+{
+  "manifestVersion": 2,
+  "id": "stryl-bot",
+  "name": "Stryl Bot",
+  "version": "0.1.0",
+  "description": "Connects Orca to a Stryl workspace as a bot: live @mention and DM feed, desktop notifications, quick replies, an opt-in auto-reply bridge to a webhook or an Orca agent, and the Stryl MCP server for agents.",
+  "license": "Apache-2.0",
+  "engines": {
+    "orca": ">=1.4.276"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/main.ts",
+  "capabilities": [
+    { "kind": "storage:own" },
+    { "kind": "secrets:own" },
+    { "kind": "settings:own" },
+    { "kind": "notifications:show" },
+    { "kind": "workspace:read" },
+    { "kind": "agent:launch" }
+  ],
+  "contributes": {
+    "mcpServers": [
+      {
+        "name": "stryl",
+        "url": "https://app.stryl.dev/mcp"
+      }
+    ],
+    "settings": [
+      {
+        "key": "serverUrl",
+        "title": "Stryl server URL",
+        "description": "Base URL of your Stryl server. https:// is required; http:// is allowed only for localhost, 127.0.0.1 or [::1]. Self-hosted servers replace the default.",
+        "type": "string",
+        "default": "https://app.stryl.dev",
+        "maxLength": 2048,
+        "placeholder": "https://app.stryl.dev"
+      },
+      {
+        "key": "autoConnect",
+        "title": "Connect automatically",
+        "description": "Open the bot connection when Orca starts and a server URL and token are saved.",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "notifyMentions",
+        "title": "Notify on @mentions and DMs",
+        "description": "Show a desktop notification when the bot is mentioned or receives a direct message.",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "autoForwardMode",
+        "title": "Auto-reply bridge",
+        "description": "Hand each new @mention or DM to a webhook (its URL is saved in the Stryl Bot panel, encrypted) or to an Orca agent that answers with the stryl MCP tools. Off by default.",
+        "type": "string",
+        "default": "off",
+        "enum": ["off", "webhook", "agent"],
+        "enumLabels": ["Off", "Webhook", "Orca agent"]
+      },
+      {
+        "key": "agentWorkspaceId",
+        "title": "Agent bridge workspace",
+        "description": "Id of the Orca workspace the agent bridge launches agents in. Pick it in the Stryl Bot panel.",
+        "type": "string",
+        "default": "",
+        "maxLength": 512
+      },
+      {
+        "key": "agentKind",
+        "title": "Agent bridge agent",
+        "description": "Which agent the agent bridge launches.",
+        "type": "string",
+        "default": "claude",
+        "enum": ["claude", "codex", "antigravity", "gemini", "cursor", "copilot", "opencode", "hermes"],
+        "enumLabels": ["claude", "codex", "antigravity", "gemini", "cursor", "copilot", "opencode", "hermes"]
+      },
+      {
+        "key": "autoForwardChannels",
+        "title": "Auto-reply channels",
+        "description": "Optional channel ids, separated by commas. When set, only @mentions and DMs in these channels are forwarded; empty forwards every channel.",
+        "type": "string",
+        "default": "",
+        "maxLength": 4096,
+        "placeholder": "C123, C456"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "stryl-bot-status",
+        "text": "Stryl: off",
+        "icon": "bot",
+        "tone": "neutral",
+        "tooltip": "Stryl Bot connection",
+        "command": "stryl-bot.openPanel"
+      }
+    ],
+    "commands": [
+      { "id": "stryl-bot.openPanel", "title": "Stryl Bot: Show Status" },
+      { "id": "stryl-bot.connect", "title": "Stryl Bot: Connect" },
+      { "id": "stryl-bot.disconnect", "title": "Stryl Bot: Disconnect" }
+    ],
+    "panels": [
+      {
+        "id": "stryl-bot",
+        "title": "Stryl Bot",
+        "icon": "bot",
+        "entry": "src/panel.tsx",
+        "ui": "components"
+      }
+    ]
+  }
+}
