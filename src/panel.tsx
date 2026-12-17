@@ -2,10 +2,12 @@
 // the token; this panel only hands a newly typed token over once and then forgets it.
 import {
   atom,
+  env,
   Badge,
   Button,
   Callout,
   Card,
+  Collapsible,
   EmptyState,
   Heading,
   Input,
@@ -24,6 +26,7 @@ import {
   type PanelContext
 } from 'orca'
 import { AGENT_KINDS, parseChannelList, parseServerUrl, parseWebhookUrl, type AutoForwardMode } from './config'
+import { isLanguage, nativeNames, resolveLocale, translate, type MessageKey } from './i18n'
 import type { AutoForwardState, BotState, ConnectionStatus, FeedItem, WorkspaceOption } from './protocol'
 
 const state = atom<BotState | null>(null)
@@ -37,35 +40,33 @@ const replyDraft = atom('')
 const notice = atom<{ tone: 'success' | 'danger'; text: string } | null>(null)
 const busy = atom(false)
 
-const MODE_OPTIONS: { value: AutoForwardMode; label: string }[] = [
-  { value: 'off', label: 'Off' },
-  { value: 'webhook', label: 'Webhook' },
-  { value: 'agent', label: 'Orca agent' }
-]
+function t(key: MessageKey, args?: Record<string, string | number>): string {
+  return translate(resolveLocale(read(state)?.language, env.locale), key, args)
+}
 
-const STATUS_VIEW: Record<ConnectionStatus, { label: string; tone: 'neutral' | 'accent' | 'success' | 'warning' | 'danger' }> = {
-  not_configured: { label: 'Not set up', tone: 'warning' },
-  disconnected: { label: 'Disconnected', tone: 'neutral' },
-  connecting: { label: 'Connecting', tone: 'accent' },
-  connected: { label: 'Online', tone: 'success' },
-  reconnecting: { label: 'Reconnecting', tone: 'warning' },
-  auth_failed: { label: 'Sign in again', tone: 'danger' },
-  error: { label: 'Error', tone: 'danger' }
+const tones: Record<ConnectionStatus, 'neutral' | 'accent' | 'success' | 'warning' | 'danger'> = {
+  not_configured: 'warning',
+  disconnected: 'neutral',
+  connecting: 'accent',
+  connected: 'success',
+  reconnecting: 'warning',
+  auth_failed: 'danger',
+  error: 'danger'
 }
 
 async function refresh(): Promise<void> {
-  set(state, await plugin.request('getState'))
+  set(state, await plugin.request('getState', { hostLocale: env.locale }))
 }
 
 async function run(action: () => Promise<{ ok: boolean; error?: string }>, success: string): Promise<boolean> {
   set(busy, true)
   try {
     const result = await action()
-    set(notice, result.ok ? { tone: 'success', text: success } : { tone: 'danger', text: result.error ?? 'Failed.' })
+    set(notice, result.ok ? (success ? { tone: 'success', text: success } : null) : { tone: 'danger', text: result.error ?? t('failed') })
     await refresh()
     return result.ok
-  } catch (error) {
-    set(notice, { tone: 'danger', text: (error as Error).message || 'Failed.' })
+  } catch {
+    set(notice, { tone: 'danger', text: t('failed') })
     return false
   } finally {
     set(busy, false)
@@ -74,7 +75,7 @@ async function run(action: () => Promise<{ ok: boolean; error?: string }>, succe
 
 async function saveServer(): Promise<void> {
   const draft = read(serverDraft) ?? read(state)?.serverUrl ?? ''
-  const ok = await run(() => plugin.request('saveServerUrl', { serverUrl: draft }), 'Server URL saved.')
+  const ok = await run(() => plugin.request('saveServerUrl', { serverUrl: draft }), t('saved'))
   if (ok) set(serverDraft, null)
 }
 
@@ -82,19 +83,19 @@ async function saveToken(): Promise<void> {
   const token = read(tokenDraft)
   // Clear the field before the round trip so the token never lingers in panel state.
   set(tokenDraft, '')
-  await run(() => plugin.request('saveToken', { token }), 'Token saved in Orca secrets.')
+  await run(() => plugin.request('saveToken', { token }), t('saved'))
 }
 
 async function saveWebhook(): Promise<void> {
   const url = read(webhookDraft)
   // Like the token: the URL may hold a secret, so it leaves panel state before the round trip.
   set(webhookDraft, '')
-  await run(() => plugin.request('saveWebhookUrl', { url }), 'Webhook URL saved in Orca secrets.')
+  await run(() => plugin.request('saveWebhookUrl', { url }), t('saved'))
 }
 
 async function saveChannels(): Promise<void> {
   const channels = read(channelsDraft) ?? read(state)?.autoForward.channels.join(', ') ?? ''
-  const ok = await run(() => plugin.request('saveAutoForward', { channels }), 'Channel list saved.')
+  const ok = await run(() => plugin.request('saveAutoForward', { channels }), t('saved'))
   if (ok) set(channelsDraft, null)
 }
 
@@ -103,9 +104,9 @@ async function loadWorkspaces(): Promise<void> {
   try {
     const result = await plugin.request('listWorkspaces')
     set(workspaces, result.workspaces)
-    if (!result.ok) set(notice, { tone: 'danger', text: result.error ?? 'Could not list workspaces.' })
-  } catch (error) {
-    set(notice, { tone: 'danger', text: (error as Error).message || 'Could not list workspaces.' })
+    if (!result.ok) set(notice, { tone: 'danger', text: result.error ?? t('failed') })
+  } catch {
+    set(notice, { tone: 'danger', text: t('failed') })
   } finally {
     set(busy, false)
   }
@@ -115,7 +116,7 @@ async function sendReply(item: FeedItem): Promise<void> {
   const text = read(replyDraft)
   const ok = await run(
     () => plugin.request('sendReply', { channelId: item.channelId, text, threadTs: item.threadTs ?? item.messageId }),
-    'Reply sent.'
+    t('sent')
   )
   if (ok) {
     set(replyDraft, '')
@@ -126,16 +127,50 @@ async function sendReply(item: FeedItem): Promise<void> {
 async function openStryl(): Promise<void> {
   const parsed = parseServerUrl(read(state)?.serverUrl ?? '')
   if (!parsed.ok) {
-    set(notice, { tone: 'danger', text: parsed.error })
+    set(notice, { tone: 'danger', text: t(parsed.error) })
     return
   }
   // Only ever from this button's press: Orca refuses openExternal without a gesture.
-  await shell.openExternal(parsed.baseUrl)
+  await shell.openExternal(parsed.baseUrl).catch(() => undefined)
+}
+
+async function startDeviceAuth(): Promise<void> {
+  await run(async () => {
+    const draft = read(serverDraft)
+    if (draft !== null) {
+      const saved = await plugin.request('saveServerUrl', { serverUrl: draft })
+      if (!saved.ok) return saved
+      set(serverDraft, null)
+    }
+    return plugin.request('startDeviceAuth')
+  }, '')
+}
+
+function Approval({ current }: { current: BotState }) {
+  const auth = current.deviceAuth
+  if (auth?.status === 'saving') return <Text>{t('saving')}</Text>
+  if (auth?.status !== 'pending') return null
+  return (
+    <Stack gap="sm">
+      <Heading>{auth.userCode}</Heading>
+      <Text>{t('expires')} <RelativeTime at={auth.expiresAt} /></Text>
+      <Button icon="open-external" onPress={() => shell.openExternal(auth.verificationUriComplete).catch(() => undefined)}>
+        {t('approve')}
+      </Button>
+      <Text muted size="xs">{auth.verificationUri}</Text>
+      <Button variant="outline" onPress={() => run(() => plugin.request('cancelDeviceAuth'), '')}>
+        {t('cancel')}
+      </Button>
+    </Stack>
+  )
 }
 
 export function setup(ctx: PanelContext): void {
-  ctx.subscriptions.push(plugin.on('stateChanged', (next) => set(state, next)))
-  void refresh().catch((error) => set(notice, { tone: 'danger', text: (error as Error).message }))
+  ctx.subscriptions.push(plugin.on('stateChanged', (next) => {
+    if (next.language !== read(state)?.language) set(notice, null)
+    set(state, next)
+  }))
+  void refresh().catch(() => set(notice, { tone: 'danger', text: t('failed') }))
 }
 
 function FeedList({ feed }: { feed: FeedItem[] }) {
@@ -143,8 +178,8 @@ function FeedList({ feed }: { feed: FeedItem[] }) {
     return (
       <EmptyState
         icon="bell"
-        title="No mentions yet"
-        description="@mentions of the bot and direct messages show up here."
+        title={t('empty')}
+        description={t('emptyHint')}
       />
     )
   }
@@ -152,10 +187,10 @@ function FeedList({ feed }: { feed: FeedItem[] }) {
   const item = feed.find((entry) => entry.eventId === selected) ?? null
   return (
     <Stack gap="sm">
-      <List label="Recent mentions and DMs">
+      <List label={t('feed')}>
         {feed.map((entry) => (
           <ListItem
-            title={`${entry.event === 'dm' ? 'DM' : '@mention'} · ${entry.senderName}`}
+            title={t(entry.event === 'dm' ? 'dm' : 'mention', { name: entry.senderName })}
             description={entry.text.length > 140 ? `${entry.text.slice(0, 139)}…` : entry.text}
             icon={entry.event === 'dm' ? 'agent' : 'bell'}
             current={entry.eventId === selected}
@@ -166,19 +201,19 @@ function FeedList({ feed }: { feed: FeedItem[] }) {
       {item ? (
         <Stack gap="xs">
           <Textarea
-            label={`Reply to ${item.senderName}`}
+            label={t('reply', { name: item.senderName })}
             value={read(replyDraft)}
             rows={3}
             maxLength={4000}
-            placeholder="Write a reply…"
+            placeholder={t('write')}
             onChange={(value) => set(replyDraft, value)}
           />
           <Row gap="xs">
             <Button icon="next" disabled={read(busy) || read(replyDraft).trim() === ''} onPress={() => sendReply(item)}>
-              Send reply
+              {t('send')}
             </Button>
             <Button variant="ghost" onPress={() => set(replyTo, null)}>
-              Cancel
+              {t('cancel')}
             </Button>
           </Row>
         </Stack>
@@ -192,19 +227,19 @@ function LastForward({ bridge }: { bridge: AutoForwardState }) {
   if (!last) {
     return (
       <Text muted size="xs">
-        Nothing forwarded yet. At most {String(bridge.ratePerMinute)} forwards a minute; more are dropped.
+        {t('limit', { n: bridge.ratePerMinute })}
       </Text>
     )
   }
   return (
     <Stack gap="xs">
       <Text tone={last.ok ? 'success' : 'danger'} size="sm">
-        {last.ok ? 'Last forward succeeded' : 'Last forward failed'} <RelativeTime at={last.at} muted />
+        {last.ok ? t('delivered') : t('rejected')} <RelativeTime at={last.at} muted />
       </Text>
       <Text muted size="xs">{last.detail}</Text>
       {bridge.dropped > 0 ? (
         <Text tone="warning" size="xs">
-          {`${bridge.dropped} event${bridge.dropped === 1 ? '' : 's'} dropped by the rate limit.`}
+          {t('dropped', { n: bridge.dropped })}
         </Text>
       ) : null}
     </Stack>
@@ -225,86 +260,88 @@ function BridgeCard({ bridge, isBusy }: { bridge: AutoForwardState; isBusy: bool
       .slice(0, 200)
   }))
   if (bridge.agentWorkspaceId && !workspaceOptions.some((option) => option.value === bridge.agentWorkspaceId)) {
-    workspaceOptions.unshift({ value: bridge.agentWorkspaceId, label: `Saved: ${bridge.agentWorkspaceId}`.slice(0, 200) })
+    workspaceOptions.unshift({ value: bridge.agentWorkspaceId, label: bridge.agentWorkspaceId.slice(0, 200) })
   }
+  // Keep the panel-only value distinct even if a host workspace has the same ID.
+  let focused = '__focused__'
+  while (workspaceOptions.some((option) => option.value === focused)) focused += '_'
+  workspaceOptions.unshift({ value: focused, label: t('focusedWorkspace') })
   return (
     <Card
-      title="Auto-reply bridge"
-      description="Hand each new @mention or DM to a webhook or an Orca agent. The bot's own messages and repeats are never forwarded."
+      title={t('bridge')}
+      description={t('description', { off: t('off'), webhook: t('webhook') })}
     >
       <Stack gap="sm">
         <Select
-          label="Auto-forward mode"
+          label={t('mode')}
           value={bridge.mode}
-          options={MODE_OPTIONS}
+          options={(['off', 'webhook', 'agent'] as const).map((value) => ({ value, label: t(value) }))}
           disabled={isBusy}
           onChange={(value) =>
-            run(() => plugin.request('saveAutoForward', { mode: value as AutoForwardMode }), 'Bridge mode saved.')
+            run(() => plugin.request('saveAutoForward', { mode: value as AutoForwardMode }), t('saved'))
           }
         />
         {bridge.mode === 'webhook' ? (
           <Stack gap="xs">
             <Text muted size="xs">
               {bridge.hasWebhookUrl
-                ? 'A webhook URL is saved in Orca secrets (OS key store). It is never shown again.'
-                : 'Paste the webhook URL. https:// only; http:// for localhost.'}
+                ? t('protected')
+                : t('hookHttps')}
             </Text>
             <Input
-              label="Webhook URL"
+              label={t('hookUrl')}
               type="password"
               value={webhookText}
-              placeholder={bridge.hasWebhookUrl ? 'Saved (paste to replace)' : 'https://…'}
+              placeholder={bridge.hasWebhookUrl ? t('replace') : 'https://…'}
               invalid={webhookCheck !== null && !webhookCheck.ok}
               onChange={(value) => set(webhookDraft, value)}
               onSubmit={() => saveWebhook()}
             />
-            {webhookCheck && !webhookCheck.ok ? <Text tone="danger" size="xs">{webhookCheck.error}</Text> : null}
+            {webhookCheck && !webhookCheck.ok ? <Text tone="danger" size="xs">{t(webhookCheck.error)}</Text> : null}
             <Row gap="xs">
               <Button size="sm" disabled={isBusy || !webhookCheck?.ok} onPress={saveWebhook}>
-                Save webhook
+                {t('saveHook')}
               </Button>
               <Button
                 size="sm"
                 variant="ghost"
                 tone="danger"
                 disabled={isBusy || !bridge.hasWebhookUrl}
-                onPress={() => run(() => plugin.request('clearWebhookUrl'), 'Webhook URL removed.')}
+                onPress={() => run(() => plugin.request('clearWebhookUrl'), t('removed'))}
               >
-                Clear webhook
+                {t('clearHook')}
               </Button>
             </Row>
           </Stack>
         ) : null}
         {bridge.mode === 'agent' ? (
           <Stack gap="xs">
-            {workspaceOptions.length > 0 ? (
-              <Select
-                label="Workspace"
-                value={bridge.agentWorkspaceId || undefined}
-                placeholder="Pick a workspace"
-                options={workspaceOptions}
-                disabled={isBusy}
-                onChange={(value) =>
-                  run(() => plugin.request('saveAutoForward', { agentWorkspaceId: value }), 'Workspace saved.')
-                }
-              />
-            ) : (
-              <Text muted size="xs">Load your workspaces, then pick the one agents start in.</Text>
-            )}
+            <Select
+              label={t('workspace')}
+              value={bridge.agentWorkspaceId || focused}
+              options={workspaceOptions}
+              disabled={isBusy}
+              onChange={(value) =>
+                run(
+                  () => plugin.request('saveAutoForward', { agentWorkspaceId: value === focused ? '' : value }),
+                  t('saved')
+                )
+              }
+            />
             <Row>
               <Button size="sm" variant="outline" icon="refresh" disabled={isBusy} onPress={loadWorkspaces}>
-                Load workspaces
+                {t('load')}
               </Button>
             </Row>
             <Select
-              label="Agent"
+              label={t('agentLabel')}
               value={bridge.agentKind}
               options={AGENT_KINDS.map((kind) => ({ value: kind, label: kind }))}
               disabled={isBusy}
               onChange={(value) =>
                 run(
                   () => plugin.request('saveAutoForward', { agentKind: value as (typeof AGENT_KINDS)[number] }),
-                  'Agent saved.'
+                  t('saved')
                 )
               }
             />
@@ -313,16 +350,16 @@ function BridgeCard({ bridge, isBusy }: { bridge: AutoForwardState; isBusy: bool
         {bridge.mode !== 'off' ? (
           <Stack gap="xs">
             <Input
-              label="Only these channels"
+              label={t('channels')}
               value={channels}
-              placeholder="All channels (or C123, C456)"
+              placeholder={t('all')}
               invalid={!channelsOk}
               onChange={(value) => set(channelsDraft, value)}
               onSubmit={() => saveChannels()}
             />
             <Row>
               <Button size="sm" disabled={isBusy || !channelsOk || read(channelsDraft) === null} onPress={saveChannels}>
-                Save channels
+                {t('saveChannels')}
               </Button>
             </Row>
             <LastForward bridge={bridge} />
@@ -336,95 +373,121 @@ function BridgeCard({ bridge, isBusy }: { bridge: AutoForwardState; isBusy: bool
 export default function Panel() {
   const current = read(state)
   if (!current) {
-    return <Text muted>Loading Stryl Bot…</Text>
+    return <Text muted>{read(notice)?.text ?? t('loading')}</Text>
   }
-  const view = STATUS_VIEW[current.status]
+  const view = { tone: tones[current.status], label: t(current.status) }
   const draft = read(serverDraft) ?? current.serverUrl
   const draftCheck = draft.trim() ? parseServerUrl(draft) : null
   const isBusy = read(busy)
   const live = current.status === 'connected' || current.status === 'connecting' || current.status === 'reconnecting'
   const message = read(notice)
+  const auth = current.deviceAuth?.status
+  const authorizing = auth === 'pending' || auth === 'saving'
   return (
     <Stack gap="md">
       <Row justify="between">
         <Heading>Stryl Bot</Heading>
         <Badge tone={view.tone}>{view.label}</Badge>
       </Row>
+      <Select
+        label={t('language')}
+        value={current.language}
+        options={[
+          { value: 'auto', label: t('auto') },
+          ...Object.entries(nativeNames).map(([value, label]) => ({ value, label }))
+        ]}
+        disabled={isBusy}
+        onChange={(language) => {
+          if (isLanguage(language)) return run(() => plugin.request('saveLanguage', { language }), '')
+        }}
+      />
       {current.detail ? (
         <Callout tone={current.status === 'auth_failed' ? 'danger' : 'warning'} title={view.label}>
           {current.detail}
         </Callout>
       ) : null}
       {message ? <Text tone={message.tone} size="sm">{message.text}</Text> : null}
+      <Card title={t('link')}>
+        <Stack gap="sm">
+          {current.botUsername && current.workspaceName ? (
+            <Text>{`@${current.botUsername} · ${current.workspaceName}`}</Text>
+          ) : null}
+          {auth === 'denied' ? <Text tone="danger">{t('denied')}</Text> : null}
+          {auth === 'expired' ? <Text tone="warning">{t('expired')}</Text> : null}
+          {auth === 'error' ? <Text tone="danger">{t('authError')}</Text> : null}
+          {authorizing ? <Approval current={current} /> : (
+            <Stack gap="xs">
+              <Input
+                label={t('server')}
+                value={draft}
+                placeholder="https://app.stryl.dev"
+                invalid={draftCheck !== null && !draftCheck.ok}
+                onChange={(value) => set(serverDraft, value)}
+                onSubmit={saveServer}
+              />
+              {draftCheck && !draftCheck.ok ? <Text tone="danger" size="xs">{t(draftCheck.error)}</Text> : null}
+              <Button disabled={isBusy || !draftCheck?.ok} onPress={startDeviceAuth}>
+                {t('link')}
+              </Button>
+              <Button variant="ghost" size="sm" disabled={isBusy || !draftCheck?.ok} onPress={saveServer}>
+                {t('saveUrl')}
+              </Button>
+            </Stack>
+          )}
+        </Stack>
+      </Card>
       <Row gap="xs">
         <Button
           icon="play"
-          disabled={isBusy || live || !current.hasToken}
-          onPress={() => run(() => plugin.request('connect'), 'Connecting…')}
+          disabled={isBusy || authorizing || live || !current.hasToken}
+          onPress={() => run(() => plugin.request('connect'), t('connecting'))}
         >
-          Connect
+          {t('connect')}
         </Button>
         <Button
           variant="outline"
           icon="stop"
           disabled={isBusy || !live}
-          onPress={() => run(() => plugin.request('disconnect'), 'Disconnected.')}
+          onPress={() => run(() => plugin.request('disconnect'), t('disconnected'))}
         >
-          Disconnect
+          {t('disconnect')}
         </Button>
         <Button variant="ghost" icon="open-external" disabled={!current.serverUrl} onPress={openStryl}>
-          Open Stryl
+          {t('open')}
         </Button>
       </Row>
-      <Card title="Server" description="Stryl cloud or your self-hosted server. https:// only; http:// for localhost.">
-        <Stack gap="xs">
-          <Input
-            label="Server URL"
-            value={draft}
-            placeholder="https://app.stryl.dev"
-            invalid={draftCheck !== null && !draftCheck.ok}
-            onChange={(value) => set(serverDraft, value)}
-            onSubmit={() => saveServer()}
-          />
-          {draftCheck && !draftCheck.ok ? <Text tone="danger" size="xs">{draftCheck.error}</Text> : null}
-          <Row>
-            <Button size="sm" disabled={isBusy || !draftCheck?.ok} onPress={saveServer}>
-              Save URL
-            </Button>
-          </Row>
-        </Stack>
-      </Card>
-      <Card
-        title="Bot token"
-        description={current.hasToken ? 'A token is saved in Orca secrets.' : 'Paste the token of a Stryl bot.'}
+      <Collapsible
+        title={t('manual')}
+        disabled={authorizing}
+        description={current.hasToken ? t('protected') : t('pasteToken')}
       >
         <Stack gap="xs">
           <Input
-            label="Bot token"
+            label={t('token')}
             type="password"
             value={read(tokenDraft)}
-            placeholder={current.hasToken ? 'Saved (paste to replace)' : 'Paste bot token'}
+            placeholder={current.hasToken ? t('replace') : t('pasteToken')}
             onChange={(value) => set(tokenDraft, value)}
             onSubmit={() => saveToken()}
           />
           <Row gap="xs">
             <Button size="sm" disabled={isBusy || read(tokenDraft).trim() === ''} onPress={saveToken}>
-              Save token
+              {t('saveToken')}
             </Button>
             <Button
               size="sm"
               variant="ghost"
               tone="danger"
               disabled={isBusy || !current.hasToken}
-              onPress={() => run(() => plugin.request('clearToken'), 'Token removed.')}
+              onPress={() => run(() => plugin.request('clearToken'), t('removed'))}
             >
-              Clear token
+              {t('clearToken')}
             </Button>
           </Row>
         </Stack>
-      </Card>
+      </Collapsible>
       <BridgeCard bridge={current.autoForward} isBusy={isBusy} />
-      <Card title="Mentions and DMs">
+      <Card title={t('feed')}>
         <FeedList feed={current.feed} />
       </Card>
     </Stack>

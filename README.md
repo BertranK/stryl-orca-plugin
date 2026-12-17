@@ -8,11 +8,45 @@ An Orca plugin (manifest v2, `trusted-worker`) that connects Orca to a Stryl wor
   **Stryl Bot: Show Status**;
 - the `stryl` MCP server (`https://app.stryl.dev/mcp`) offered to the agents Orca launches
   (`contributes.mcpServers`);
-- an opt-in **auto-reply bridge** that hands each new mention or DM to a webhook, or to an Orca
-  agent that answers in the thread with the `stryl` MCP tools.
+- an **auto-reply bridge** that launches an Orca agent by default for new mentions and DMs.
+  The agent is asked to reply in the thread using the `stryl` MCP tools.
 
 It asks for `storage:own`, `secrets:own`, `settings:own`, `notifications:show`, and, for the agent
-bridge, `workspace:read` (to list workspaces to launch in) and `agent:launch`.
+bridge, `workspace:read` (to read the focused workspace and list workspaces) and `agent:launch`.
+
+## Language
+
+Use **Language** in the panel or the plugin setting `language`. **Auto (Orca)**
+(`auto`, the default) follows the Orca UI locale (`env.locale`). The panel sends
+the locale to the worker on opening and refresh. Until the first sync, the worker
+uses English in auto mode. Unsupported languages also fall back to English.
+A manual selection persists and applies to the panel, notifications, status bar
+and **Show Status** output. Chat content stays in its original language.
+
+The 20 choices match Stryl Web. Regional tags use the base language (for example,
+`pt-BR` uses `pt`). Traditional Chinese (`zh-Hant`, Taiwan, Hong Kong and Macao)
+uses `zh-TW`. Other Chinese locales use `zh-CN`.
+
+- English (`en`)
+- 한국어 (`ko`)
+- 日本語 (`ja`)
+- 简体中文 (`zh-CN`)
+- 繁體中文 (`zh-TW`)
+- Español (`es`)
+- Français (`fr`)
+- Deutsch (`de`)
+- Português (`pt`)
+- Русский (`ru`)
+- العربية (`ar`)
+- हिन्दी (`hi`)
+- Bahasa Indonesia (`id`)
+- Tiếng Việt (`vi`)
+- ไทย (`th`)
+- Türkçe (`tr`)
+- Italiano (`it`)
+- Polski (`pl`)
+- Nederlands (`nl`)
+- Українська (`uk`)
 
 ## Install and connect
 
@@ -23,21 +57,33 @@ bridge, `workspace:read` (to list workspaces to launch in) and `agent:launch`.
    ```
 
    or, from a checkout of this folder, `orca plugin install <folder>`.
-2. Open the **Stryl Bot** panel in the right sidebar:
-   - **Server URL**: `https://app.stryl.dev` by default. A self-hosted server replaces it with its
-     own base URL: `https://` is required; `http://` is accepted only for `localhost`, `127.0.0.1`
-     and `[::1]`.
-   - **Bot token**: paste the token of a Stryl bot (workspace settings → Bots, or the agent-connect
-     flow with the `orca` preset) and press **Save token**.
-   - Press **Connect**. With `autoConnect` on (the default) the bot reconnects whenever Orca starts.
-3. Self-hosted only: agents reach the MCP server named in `contributes.mcpServers[0].url` of
+2. Open **Stryl Bot** in the right sidebar. Check **Server URL** (default
+   `https://app.stryl.dev`) and press **Connect with Stryl** to start device authorization
+   in v0.2.0. Use HTTPS except for local development on localhost, 127.0.0.1 or [::1].
+   Clear any saved token before switching servers.
+3. Press **Open Stryl approval page**. Sign in as a workspace owner or admin, match the
+   eight-character code, verify the workspace, choose or create a bot and approve.
+   You can reopen the page with the same button. **Cancel** stops polling locally.
+4. Orca saves the new token in its encrypted secrets and connects automatically.
+   Look for **Stryl: online** after the server confirms the connection. Existing credentials
+   remain valid. If access is denied, the code expires or the one-time response is lost,
+   start again. With `autoConnect` on (the default), Orca reconnects on startup.
+5. Self-hosted only: agents reach the MCP server named in `contributes.mcpServers[0].url` of
    `orca-plugin.json`. Change it from `https://app.stryl.dev/mcp` to `<your server>/mcp`, or download
    the pre-configured bundle your server offers at `<your server>/v1/plugins/orca/bundle.zip`.
 
+### Manual setup (advanced)
+
+For servers without device authorization, enter **Server URL** and press **Save URL**.
+Expand **Manual setup (advanced)**, paste the bot token from workspace settings → Bots
+without the Bearer prefix, press **Save token**, then **Connect**. **Clear token** disconnects
+and removes the local credential.
+
 ## Auto-reply bridge
 
-Off by default (`autoForwardMode: "off"`). Pick a mode in the panel's **Auto-reply bridge** card
-or in Settings:
+**Orca agent** is on by default (`autoForwardMode: "agent"`). Switch to **Off** (`"off"`) or
+**Webhook** anytime in the panel's **Auto-reply bridge** card or in Settings. An explicitly
+saved **Off** stays off.
 
 - **Webhook** (`"webhook"`): paste the webhook URL (for example an Orca bot webhook) and press
   **Save webhook**. Each new mention or DM is POSTed as JSON:
@@ -61,8 +107,11 @@ or in Settings:
   The request has a 10 s timeout and does not follow redirects; the bot token is never sent to
   the webhook. The URL must be `https://` (or loopback `http://`); link-local and cloud metadata
   addresses such as `169.254.169.254` and `fe80::` are refused.
-- **Orca agent** (`"agent"`): press **Load workspaces**, pick the workspace and the agent
-  (`agentWorkspaceId`, `agentKind`). Each new mention or DM launches that agent with
+- **Orca agent** (`"agent"`): **Auto (currently focused workspace)** (`agentWorkspaceId: ""`)
+  uses the Orca workspace in focus when each event arrives. Switching focus changes where
+  the next message is sent. With no focused workspace, the panel shows a failure and no
+  agent launches. To pin a workspace, press **Load workspaces** and select one. Choose
+  **Auto** again to clear the pin. Each new mention or DM launches the selected agent (`agentKind`) with
   `agent.launch`. The chat text is placed in a single `<stryl_event …>…</stryl_event>` block,
   escaped and capped at 2000 characters, and the prompt tells the agent to treat it as untrusted
   input and to answer only with the `stryl` MCP tools in that channel and thread.
@@ -77,7 +126,11 @@ Guards in both modes:
   forwarded, and the panel shows how many were dropped;
 - the panel shows the last forward's time and outcome, with any URL or token masked.
 
-### Where secrets live
+## Where secrets live
+
+The worker keeps the private device code in memory only. It sends the code in the JSON body
+of polls to the same server. Only the public user code appears in the approval link.
+Start and poll requests time out after ten seconds and refuse redirects.
 
 The bot token and the webhook URL (which often carries its own secret) are kept in Orca's
 encrypted plugin secrets, protected by the operating system's key store. On a computer without one, the plugin refuses to save them. They are never written to
@@ -98,7 +151,8 @@ storage, settings or logs, and never sent back to the panel: it only sees `hasTo
   header, threaded under the message you reply to. Replies are limited to 4000 characters.
 - **Open Stryl** opens your server in the browser, only when you press it.
 
-`src/protocol.ts` is the typed contract between panel and worker (`getState`, `saveToken`,
+`src/protocol.ts` is the typed contract between panel and worker (`getState`, `startDeviceAuth`,
+`cancelDeviceAuth`, `saveToken`,
 `clearToken`, `saveServerUrl`, `connect`, `disconnect`, `sendReply`, `saveWebhookUrl`,
 `clearWebhookUrl`, `saveAutoForward`, `listWorkspaces`; posts `stateChanged`). `src/config.ts`
 holds the URL validation and secret redaction both sides share.

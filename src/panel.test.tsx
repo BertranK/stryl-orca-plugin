@@ -8,7 +8,7 @@ const WEBHOOK = 'https://hooks.example.com/bot/incoming?token=panel-webhook-secr
 
 function bridge(overrides: Partial<AutoForwardState> = {}): AutoForwardState {
   return {
-    mode: 'off',
+    mode: 'agent',
     hasWebhookUrl: false,
     agentWorkspaceId: '',
     agentKind: 'claude',
@@ -22,7 +22,11 @@ function bridge(overrides: Partial<AutoForwardState> = {}): AutoForwardState {
 
 function baseState(overrides: Partial<BotState> = {}): BotState {
   return {
+    language: 'auto',
     autoForward: bridge(),
+    deviceAuth: null,
+    botUsername: null,
+    workspaceName: null,
     status: 'disconnected',
     detail: null,
     serverUrl: 'https://your-stryl-server.example.com',
@@ -47,17 +51,75 @@ test('saves a token through the worker and clears the field', async () => {
         saved.push(token)
         state = { ...state, hasToken: true }
         return { ok: true }
+      },
+      clearToken: () => {
+        state = { ...state, hasToken: false }
+        return { ok: true }
       }
     }
   })
   const view = await mount(panel, { host })
   assert.ok(view.find({ text: 'Not set up' }) === null)
+  await view.toggle({ type: 'Collapsible' })
   await view.type({ label: 'Bot token' }, TOKEN)
   await view.press({ text: 'Save token' })
   assert.deepEqual(saved, [TOKEN])
   assert.equal(view.valueOf({ label: 'Bot token' }), '')
   assert.ok(!JSON.stringify(view.tree()).includes(TOKEN))
+  await view.press({ text: 'Clear token' })
+  assert.equal(state.hasToken, false)
   assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+test('device approval opens only on press, can reopen after cancellation and stops on Cancel', async () => {
+  let state = baseState({ hasToken: false })
+  const uri = 'https://app.stryl.dev/bot-connect'
+  const link = uri + '?code=ABCD-EFGH'
+  const host = mockHost({
+    results: { 'shell.openExternal': { opened: false, reason: 'cancelled' } },
+    requests: {
+      getState: () => state,
+      saveServerUrl: ({ serverUrl }) => {
+        state = { ...state, serverUrl }
+        return { ok: true }
+      },
+      startDeviceAuth: () => {
+        state = { ...state, deviceAuth: {
+          status: 'pending', userCode: 'ABCD-EFGH', verificationUri: uri,
+          verificationUriComplete: link, interval: 3, expiresAt: Date.now() + 300_000
+        } }
+        return { ok: true }
+      },
+      cancelDeviceAuth: () => {
+        state = { ...state, deviceAuth: null }
+        return { ok: true }
+      }
+    }
+  })
+  const view = await mount(panel, { host })
+  await view.type({ label: 'Server URL' }, 'https://app.stryl.dev', { replace: true })
+  await view.press({ text: 'Connect with Stryl' })
+  assert.equal(state.serverUrl, 'https://app.stryl.dev')
+  assert.ok(view.find({ text: 'ABCD-EFGH' }))
+  assert.ok(view.find({ type: 'RelativeTime' }))
+  assert.deepEqual(host.callsOf('shell.openExternal'), [])
+  await view.press({ text: 'Open Stryl approval page' })
+  await view.press({ text: 'Open Stryl approval page' })
+  assert.deepEqual(host.callsOf('shell.openExternal'), [{ url: link }, { url: link }])
+  await view.press({ text: 'Cancel' })
+  assert.equal(state.deviceAuth, null)
+  assert.equal(view.find({ text: 'ABCD-EFGH' }), null)
+  for (const status of ['denied', 'expired'] as const) {
+    await view.post('stateChanged', baseState({ deviceAuth: { status } }))
+    assert.ok(view.find({ text: new RegExp(status) }))
+    assert.ok(view.find({ text: 'Connect with Stryl' }))
+  }
+  await view.post('stateChanged', baseState({ status: 'connected', botUsername: 'helper', workspaceName: 'Alpha' }))
+  assert.ok(view.find({ text: '@helper · Alpha' }))
+  assert.deepEqual(view.refusals, [])
+  assert.deepEqual(view.errors, [])
+  assert.deepEqual(view.warnings, [])
   await view.unmount()
 })
 
@@ -100,7 +162,7 @@ test('shows the feed and sends a threaded reply', async () => {
   })
   const view = await mount(panel, { host })
   assert.ok(view.find({ text: 'Online' }))
-  await view.press({ text: /@mention · Ada/ })
+  await view.press({ text: /@mention from Ada/ })
   await view.type({ label: 'Reply to Ada' }, 'All green.')
   await view.press({ text: 'Send reply' })
   assert.deepEqual(replies, [{ channelId: 'C1', text: 'All green.', threadTs: 'M1' }])
@@ -141,16 +203,18 @@ test('picking a bridge mode saves it through the worker', async () => {
       getState: () => state,
       saveAutoForward: (input) => {
         saved.push(input)
-        state = { ...state, autoForward: bridge({ mode: input.mode ?? 'off' }) }
+        state = { ...state, autoForward: bridge({ mode: input.mode ?? 'agent' }) }
         return { ok: true }
       }
     }
   })
   const view = await mount(panel, { host })
-  assert.equal(view.valueOf({ label: 'Auto-forward mode' }), 'off')
+  assert.equal(view.valueOf({ label: 'Auto-forward mode' }), 'agent')
+  await view.select({ label: 'Auto-forward mode' }, 'off')
+  assert.equal(view.find({ label: 'Workspace' }), null)
   assert.equal(view.find({ label: 'Webhook URL' }), null)
   await view.select({ label: 'Auto-forward mode' }, 'webhook')
-  assert.deepEqual(saved, [{ mode: 'webhook' }])
+  assert.deepEqual(saved, [{ mode: 'off' }, { mode: 'webhook' }])
   assert.ok(view.find({ label: 'Webhook URL' }))
   assert.deepEqual(view.errors, [])
   await view.unmount()
@@ -186,7 +250,7 @@ test('webhook URL is validated, handed to the worker once and never drawn', asyn
 
 test('agent mode loads workspaces and saves the workspace and agent', async () => {
   const saved: unknown[] = []
-  const state = baseState({ autoForward: bridge({ mode: 'agent' }) })
+  let state = baseState()
   const host = mockHost({
     requests: {
       getState: () => state,
@@ -199,17 +263,23 @@ test('agent mode loads workspaces and saves the workspace and agent', async () =
       }),
       saveAutoForward: (input) => {
         saved.push(input)
+        if (input.agentWorkspaceId !== undefined) {
+          state = { ...state, autoForward: bridge({ agentWorkspaceId: input.agentWorkspaceId }) }
+        }
         return { ok: true }
       }
     }
   })
   const view = await mount(panel, { host })
-  assert.equal(view.find({ label: 'Workspace' }), null)
+  assert.equal(view.valueOf({ label: 'Workspace' }), '__focused__')
   await view.press({ text: 'Load workspaces' })
   assert.ok(view.find({ label: 'Workspace' }))
   await view.select({ label: 'Workspace' }, 'ws-2')
+  assert.equal(view.valueOf({ label: 'Workspace' }), 'ws-2')
+  await view.select({ label: 'Workspace' }, '__focused__')
+  assert.equal(view.valueOf({ label: 'Workspace' }), '__focused__')
   await view.select({ label: 'Agent' }, 'codex')
-  assert.deepEqual(saved, [{ agentWorkspaceId: 'ws-2' }, { agentKind: 'codex' }])
+  assert.deepEqual(saved, [{ agentWorkspaceId: 'ws-2' }, { agentWorkspaceId: '' }, { agentKind: 'codex' }])
   assert.deepEqual(view.errors, [])
   await view.unmount()
 })
@@ -266,4 +336,36 @@ test('bridge status shows the last forward and rate-limit drops', async () => {
   assert.ok(view.find({ text: /Last forward succeeded/ }))
   assert.equal(view.find({ text: /dropped by the rate limit/ }), null)
   await view.unmount()
+})
+
+test('the panel syncs Orca locale and switches language without reopening', async () => {
+  let state = baseState()
+  const saved: string[] = []
+  const locales: string[] = []
+  const host = mockHost({
+    requests: {
+      getState: (input) => {
+        locales.push(input?.hostLocale ?? '')
+        return state
+      },
+      saveLanguage: ({ language }) => {
+        saved.push(language)
+        state = { ...state, language }
+        return { ok: true }
+      }
+    }
+  })
+  const view = await mount(panel, { host, locale: 'ko-KR' })
+  assert.ok(view.find({ text: 'Stryl로 연결' }))
+  await view.select({ label: '언어' }, 'en')
+  assert.ok(view.find({ text: 'Connect with Stryl' }))
+  await view.select({ label: 'Language' }, 'ja')
+  assert.ok(view.find({ text: 'Stryl に接続' }))
+  await view.select({ label: '言語' }, 'ko')
+  assert.ok(view.find({ label: '서버 URL' }))
+  await view.select({ label: '언어' }, 'auto')
+  assert.equal(view.valueOf({ label: '언어' }), 'auto')
+  assert.deepEqual(saved, ['en', 'ja', 'ko', 'auto'])
+  assert.deepEqual(locales, Array(5).fill('ko-KR'))
+  assert.deepEqual(view.errors, [])
 })

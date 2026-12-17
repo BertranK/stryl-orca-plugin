@@ -2,8 +2,8 @@
   "manifestVersion": 2,
   "id": "stryl-bot",
   "name": "Stryl Bot",
-  "version": "0.1.0",
-  "description": "Connects Orca to a Stryl workspace as a bot: live @mention and DM feed, desktop notifications, quick replies, an opt-in auto-reply bridge to a webhook or an Orca agent, and the Stryl MCP server for agents.",
+  "version": "0.2.0",
+  "description": "Connects Orca to Stryl with a live @mention and DM feed, desktop notifications, quick replies and the Stryl MCP server. Orca agents reply automatically by default. Switch to Off or Webhook anytime.",
   "license": "Apache-2.0",
   "engines": {
     "orca": ">=1.4.276"
@@ -27,6 +27,15 @@
       }
     ],
     "settings": [
+      {
+        "key": "language",
+        "title": "Language",
+        "description": "Follow the Orca UI language or choose a language for Stryl Bot.",
+        "type": "string",
+        "default": "auto",
+        "enum": ["auto","en","ko","ja","zh-CN","zh-TW","es","fr","de","pt","ru","ar","hi","id","vi","th","tr","it","pl","nl","uk"],
+        "enumLabels": ["Auto (Orca)","English","한국어","日本語","简体中文","繁體中文","Español","Français","Deutsch","Português","Русский","العربية","हिन्दी","Bahasa Indonesia","Tiếng Việt","ไทย","Türkçe","Italiano","Polski","Nederlands","Українська"]
+      },
       {
         "key": "serverUrl",
         "title": "Stryl server URL",
@@ -53,16 +62,16 @@
       {
         "key": "autoForwardMode",
         "title": "Auto-reply bridge",
-        "description": "Hand each new @mention or DM to a webhook (its URL is saved in the Stryl Bot panel, encrypted) or to an Orca agent that answers with the stryl MCP tools. Off by default.",
+        "description": "By default, an Orca agent answers new @mentions and DMs using the stryl MCP tools. Switch to Off or Webhook anytime. Save the webhook URL in the Stryl Bot panel for encrypted storage.",
         "type": "string",
-        "default": "off",
+        "default": "agent",
         "enum": ["off", "webhook", "agent"],
         "enumLabels": ["Off", "Webhook", "Orca agent"]
       },
       {
         "key": "agentWorkspaceId",
         "title": "Agent bridge workspace",
-        "description": "Id of the Orca workspace the agent bridge launches agents in. Pick it in the Stryl Bot panel.",
+        "description": "Leave blank to use the currently focused Orca workspace, or choose a fixed workspace in the Stryl Bot panel.",
         "type": "string",
         "default": "",
         "maxLength": 512

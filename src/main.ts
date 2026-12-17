@@ -1,9 +1,10 @@
+import { isLanguage, resolveLocale, translate, type Language, type MessageKey } from './i18n'
 // Stryl Bot worker. Orca starts it while the plugin is enabled (it owns a status bar item), and
 // it keeps one outbound WebSocket to <server>/v1/bots/ws authenticated with an Authorization
 // header. The token lives in orca.secrets only: never in storage, settings, posts or logs.
 import type { OrcaWorkerApi } from 'orca/worker'
 //
-// The optional auto-reply bridge (setting `autoForwardMode`) hands each new @mention or DM to a
+// The auto-reply bridge (setting `autoForwardMode`) hands each new @mention or DM to a
 // webhook (URL kept in orca.secrets) or to an agent Orca launches with `agent.launch`. It never
 // forwards the bot's own messages or an event it has already seen, honours the channel allow-list
 // and caps forwards per minute, so a reply can never loop back into another forward.
@@ -34,6 +35,8 @@ import {
   type AutoForwardInput,
   type BotState,
   type ConnectionStatus,
+  type DeviceAuthState,
+  type PendingAuth,
   type FeedItem,
   type ForwardResult,
   type ReplyResult,
@@ -105,9 +108,9 @@ export const DEFAULT_HEARTBEAT_MS = 25_000
 export const BACKOFF_BASE_MS = 1_000
 export const BACKOFF_MAX_MS = 60_000
 /** Close codes after which reconnecting would only fail again: the person must act. */
-export const AUTH_CLOSE_CODES: Record<number, string> = {
-  4001: 'The bot token was revoked or has expired. Save a new token, then connect.',
-  4003: 'This bot was deleted on the Stryl server. Create a bot and save its token.'
+export const AUTH_CLOSE_CODES: Record<number, MessageKey> = {
+  4001: 'revoked',
+  4003: 'deleted'
 }
 const STATUS_ITEM = 'stryl-bot-status'
 const SEEN_LIMIT = 500
@@ -223,6 +226,35 @@ interface BotSettings {
 
 const WORKSPACE_ID_MAX = 512
 
+interface DeviceSession {
+  code: string
+  timer?: unknown
+  abort?: () => void
+}
+
+function seconds(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > 2147483) {
+    throw new Error('Invalid device authorization time.')
+  }
+  return value
+}
+
+function pendingAuth(body: Record<string, unknown>, base: string, now: number): PendingAuth {
+  const code = body.user_code
+  const uri = new URL(base).origin + '/bot-connect'
+  // Match the canonical Stage 1 URLs exactly. Only the public code may enter the browser.
+  if (typeof code !== 'string' || !/^[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{4}-[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{4}$/.test(code)
+    || body.verification_uri !== uri || body.verification_uri_complete !== uri + '?code=' + code) {
+    throw new Error('Invalid approval link.')
+  }
+  return {
+    status: 'pending', userCode: code, verificationUri: uri,
+    verificationUriComplete: body.verification_uri_complete,
+    expiresAt: now + seconds(body.expires_in) * 1000,
+    interval: Math.max(3, seconds(body.interval))
+  }
+}
+
 function isWorkspaceId(value: unknown): value is string {
   return (
     typeof value === 'string' &&
@@ -242,7 +274,11 @@ class StrylBot {
   private lastPongAt = 0
   private heartbeatMs = DEFAULT_HEARTBEAT_MS
   private status: ConnectionStatus = 'disconnected'
-  private detail: string | null = null
+  private detail: MessageKey | null = null
+  private retry: { reason: string; seconds: number } | null = null
+  private hostLocale = ''
+  private language: Language = 'auto'
+
   private botUserId: string | null = null
   private workspaceId: string | null = null
   private feed: FeedItem[] = []
@@ -251,10 +287,30 @@ class StrylBot {
   private feedLoaded: Promise<void> | null = null
   private forwardTimes: number[] = []
   private forwardDropped = 0
-  private lastForward: ForwardResult | null = null
+  private lastForward: (ForwardResult & { key: MessageKey; count?: number }) | null = null
+  private deviceSession: DeviceSession | null = null
+  private deviceAuth: DeviceAuthState | null = null
+  private botUsername: string | null = null
+  private workspaceName: string | null = null
 
   constructor(private readonly orca: OrcaWorkerApi) {
     this.deps = { ...defaultDependencies(), ...(overrides ?? {}) }
+  }
+
+  t(key: MessageKey, args?: Record<string, string | number>): string {
+    return translate(resolveLocale(this.language, this.hostLocale), key, args)
+  }
+
+  private statusDetail(): string | null {
+    if (this.retry) return `${this.retry.reason} ${this.t('retry', { n: this.retry.seconds })}`
+    return this.detail ? this.t(this.detail) : null
+  }
+
+  async saveLanguage(value: unknown): Promise<ActionResult> {
+    if (!isLanguage(value)) return { ok: false, error: this.t('invalid') }
+    await this.orca.settings.set('language', value)
+    await this.publish()
+    return { ok: true }
   }
 
   /** True while a socket is open or a reconnect is scheduled. */
@@ -263,7 +319,7 @@ class StrylBot {
   }
 
   log(message: string, ...secrets: (string | null | undefined)[]): void {
-    this.orca.log(redact(message, ...secrets))
+    this.orca.log(redact(message, this.deviceSession?.code, ...secrets))
   }
 
   async loadFeed(): Promise<void> {
@@ -280,9 +336,14 @@ class StrylBot {
   }
 
   async settings(): Promise<BotSettings> {
-    const all = (await this.orca.settings.get().catch(() => ({}))) as Record<string, unknown>
+    const all = (await this.orca.settings.get().catch(() => ({ serverUrl: '' }))) as Record<string, unknown>
+    const language = isLanguage(all.language) ? all.language : 'auto'
+    if (language !== this.language) {
+      this.language = language
+      this.updateStatusBar()
+    }
     return {
-      serverUrl: typeof all.serverUrl === 'string' ? all.serverUrl : '',
+      serverUrl: typeof all.serverUrl === 'string' ? all.serverUrl : 'https://app.stryl.dev',
       autoConnect: all.autoConnect !== false,
       notifyMentions: all.notifyMentions !== false,
       autoForwardMode: toAutoForwardMode(all.autoForwardMode),
@@ -302,12 +363,20 @@ class StrylBot {
     return typeof value === 'string' && value.trim() ? value.trim() : null
   }
 
-  async state(): Promise<BotState> {
+  async state(hostLocale?: string): Promise<BotState> {
+    if (typeof hostLocale === 'string' && hostLocale !== this.hostLocale) {
+      this.hostLocale = hostLocale
+      if (this.language === 'auto') this.updateStatusBar()
+    }
     await this.loadFeed()
     const settings = await this.settings()
     return {
+      language: this.language,
       status: this.status,
-      detail: this.detail,
+      deviceAuth: this.deviceAuth,
+      botUsername: this.botUsername,
+      workspaceName: this.workspaceName,
+      detail: this.statusDetail(),
       serverUrl: settings.serverUrl,
       hasToken: (await this.token()) !== null,
       autoConnect: settings.autoConnect,
@@ -323,7 +392,7 @@ class StrylBot {
         channels: parseChannelList(settings.autoForwardChannels) ?? [],
         ratePerMinute: AUTO_FORWARD_PER_MINUTE,
         dropped: this.forwardDropped,
-        last: this.lastForward
+        last: this.forwardResult()
       }
     }
   }
@@ -336,29 +405,42 @@ class StrylBot {
     }
   }
 
-  private setStatus(status: ConnectionStatus, detail: string | null = null): void {
+  private setStatus(status: ConnectionStatus, detail: MessageKey | null = null, retry: typeof this.retry = null): void {
+    this.retry = retry
     this.status = status
     this.detail = detail
-    const view: Record<ConnectionStatus, { text: string; tone: string; icon: string }> = {
-      not_configured: { text: 'Stryl: set up', tone: 'warning', icon: 'settings' },
-      disconnected: { text: 'Stryl: off', tone: 'neutral', icon: 'bot' },
-      connecting: { text: 'Stryl: connecting', tone: 'accent', icon: 'refresh' },
-      connected: { text: 'Stryl: online', tone: 'success', icon: 'bot' },
-      reconnecting: { text: 'Stryl: reconnecting', tone: 'warning', icon: 'refresh' },
-      auth_failed: { text: 'Stryl: sign in again', tone: 'danger', icon: 'warning' },
-      error: { text: 'Stryl: error', tone: 'danger', icon: 'error' }
+    this.updateStatusBar()
+    void this.publish()
+  }
+
+  private updateStatusBar(): void {
+    const detail = this.statusDetail()
+    const view: Record<ConnectionStatus, { tone: string; icon: string }> = {
+      not_configured: { tone: 'warning', icon: 'settings' },
+      disconnected: { tone: 'neutral', icon: 'bot' },
+      connecting: { tone: 'accent', icon: 'refresh' },
+      connected: { tone: 'success', icon: 'bot' },
+      reconnecting: { tone: 'warning', icon: 'refresh' },
+      auth_failed: { tone: 'danger', icon: 'warning' },
+      error: { tone: 'danger', icon: 'error' }
     }
-    const item = view[status]
+    const item = view[this.status]
+    const label = this.statusLabel()
     void this.orca.host
       .call('statusBar.update', {
         id: STATUS_ITEM,
-        text: item.text,
+        text: `Stryl: ${label}`,
         tone: item.tone as 'neutral',
         icon: item.icon as 'bot',
-        tooltip: detail ? `Stryl Bot: ${detail}`.slice(0, 200) : 'Stryl Bot connection'
+        tooltip: detail ? `Stryl Bot: ${detail}`.slice(0, 200) : `Stryl Bot: ${label}`
       })
       .catch(() => undefined)
-    void this.publish()
+  }
+
+  private statusLabel(): string {
+    const label = this.t(this.status)
+    if (resolveLocale(this.language, this.hostLocale) !== 'en') return label
+    return label.toLowerCase()
   }
 
   private clearTimers(): void {
@@ -381,6 +463,7 @@ class StrylBot {
   }
 
   async connect(): Promise<ActionResult> {
+    if (this.deviceAuth?.status === 'saving') return { ok: false, error: this.t('saving') }
     this.manualStop = false
     this.clearTimers()
     this.dropSocket()
@@ -389,19 +472,20 @@ class StrylBot {
   }
 
   private async open(): Promise<ActionResult> {
+    const generation = ++this.generation
     const settings = await this.settings()
+    if (this.generation !== generation) return { ok: false }
     const parsed = parseServerUrl(settings.serverUrl)
     if (!parsed.ok) {
       this.setStatus('not_configured', parsed.error)
-      return { ok: false, error: parsed.error }
+      return { ok: false, error: this.t(parsed.error) }
     }
     const token = await this.token()
+    if (this.generation !== generation) return { ok: false }
     if (!token) {
-      const error = 'Save a bot token first.'
-      this.setStatus('not_configured', error)
-      return { ok: false, error }
+      this.setStatus('not_configured', 'saveToken')
+      return { ok: false, error: this.t('saveToken') }
     }
-    const generation = ++this.generation
     this.setStatus(this.attempt > 0 ? 'reconnecting' : 'connecting')
     let socket: SocketLike
     try {
@@ -411,7 +495,7 @@ class StrylBot {
       const message = redact((error as Error).message, token)
       this.log(`connect failed: ${message}`)
       this.scheduleReconnect(message)
-      return { ok: false, error: message }
+      return { ok: false, error: `${this.t('failed')} ${message}` }
     }
     this.socket = socket
     socket.onopen = () => {
@@ -511,8 +595,7 @@ class StrylBot {
     })
     const settings = await this.settings()
     if (settings.notifyMentions) {
-      const title =
-        item.event === 'dm' ? `DM from ${item.senderName}` : `@mention from ${item.senderName}`
+      const title = this.t(item.event, { name: item.senderName })
       const body = item.text.length > 200 ? `${item.text.slice(0, 199)}…` : item.text
       await this.orca.host
         .call('notifications.show', { title: title.slice(0, 120), body })
@@ -534,16 +617,28 @@ class StrylBot {
     return true
   }
 
+  // Keep only redacted diagnostics. Translate when publishing so changing language
+  // also updates the last outcome without repeating the forward.
+  private forwardResult(): ForwardResult | null {
+    if (!this.lastForward) return null
+    const { key, count, detail, ...result } = this.lastForward
+    const label = this.t(key, count === undefined ? {} : { n: count })
+    return { ...result, detail: [label, detail].filter(Boolean).join(' · ').slice(0, 300) }
+  }
+
   private recordForward(
     target: ForwardResult['target'],
     item: FeedItem,
     ok: boolean,
-    detail: string,
+    key: MessageKey,
+    diagnostic: string | number = '',
     ...secrets: (string | null | undefined)[]
   ): void {
-    const safe = redact(detail, ...secrets).slice(0, 300)
-    this.lastForward = { at: this.deps.now(), ok, target, eventId: item.eventId, detail: safe }
-    this.log(`auto-forward ${target} ${item.eventId}: ${ok ? 'ok' : 'failed'}: ${safe}`)
+    const count = typeof diagnostic === 'number' ? diagnostic : undefined
+    const safe = redact(typeof diagnostic === 'string' ? diagnostic : '', ...secrets).slice(0, 300)
+    this.lastForward = { at: this.deps.now(), ok, target, eventId: item.eventId, key, count, detail: safe }
+    const description = translate('en', key, count === undefined ? {} : { n: count })
+    this.log(`auto-forward ${target} ${item.eventId}: ${ok ? 'ok' : 'failed'}: ${description} ${safe}`)
   }
 
   /** Hands one new event to the webhook or agent bridge, after every loop and flood guard. */
@@ -555,18 +650,13 @@ class StrylBot {
     if (!this.botUserId || item.senderId === this.botUserId) return
     const channels = parseChannelList(settings.autoForwardChannels)
     if (channels === null) {
-      this.recordForward(target, item, false, 'The channel allow-list is not valid; nothing was forwarded.')
+      this.recordForward(target, item, false, 'badChannels')
       return
     }
     if (channels.length > 0 && !channels.includes(item.channelId)) return
     if (!this.takeForwardSlot(this.deps.now())) {
       this.forwardDropped += 1
-      this.recordForward(
-        target,
-        item,
-        false,
-        `Rate limit: more than ${AUTO_FORWARD_PER_MINUTE} forwards in a minute, so this event was dropped.`
-      )
+      this.recordForward(target, item, false, 'rate', AUTO_FORWARD_PER_MINUTE)
       return
     }
     if (target === 'webhook') await this.forwardToWebhook(item)
@@ -576,21 +666,23 @@ class StrylBot {
   private async forwardToWebhook(item: FeedItem): Promise<void> {
     const saved = await this.webhookUrl()
     if (!saved) {
-      this.recordForward('webhook', item, false, 'Save a webhook URL in the Stryl Bot panel.')
+      this.recordForward('webhook', item, false, 'needHook')
       return
     }
     const parsed = parseWebhookUrl(saved)
     if (!parsed.ok) {
-      this.recordForward('webhook', item, false, parsed.error, saved)
+      this.recordForward('webhook', item, false, parsed.error, '', saved)
       return
     }
     const token = await this.token()
     const controller = typeof AbortController === 'function' ? new AbortController() : null
     let timer: unknown = null
+    let timedOut = false
     const timeout = new Promise<never>((_, reject) => {
       timer = this.deps.setTimeout(() => {
+        timedOut = true
         controller?.abort()
-        reject(new Error(`no answer within ${Math.round(WEBHOOK_TIMEOUT_MS / 1000)} s`))
+        reject(new Error())
       }, WEBHOOK_TIMEOUT_MS)
     })
     timeout.catch(() => undefined)
@@ -607,17 +699,14 @@ class StrylBot {
         }),
         timeout
       ])
-      if (response.ok) {
-        this.recordForward('webhook', item, true, `Delivered (HTTP ${response.status}).`)
-      } else {
-        this.recordForward('webhook', item, false, `The webhook answered HTTP ${response.status}.`)
-      }
+      this.recordForward('webhook', item, response.ok, 'webhook', `HTTP ${response.status}`)
     } catch (error) {
       this.recordForward(
         'webhook',
         item,
         false,
-        `Webhook failed: ${(error as Error).message || 'network error'}`,
+        timedOut ? 'timeout' : 'webhook',
+        timedOut ? Math.round(WEBHOOK_TIMEOUT_MS / 1000) : (error as Error).message,
         saved,
         parsed.url,
         token
@@ -628,24 +717,30 @@ class StrylBot {
   }
 
   private async forwardToAgent(item: FeedItem, settings: BotSettings): Promise<void> {
-    if (!isWorkspaceId(settings.agentWorkspaceId)) {
-      this.recordForward('agent', item, false, 'Pick the workspace to launch agents in.')
-      return
+    let workspaceId = settings.agentWorkspaceId
+    if (!isWorkspaceId(workspaceId)) {
+      const context = await this.orca.host.call('workspace.readContext', {}).catch(() => null)
+      if (!isWorkspaceId(context?.workspaceId)) {
+        this.recordForward('agent', item, false, 'pick')
+        return
+      }
+      workspaceId = context.workspaceId
     }
     try {
       const result = await this.orca.host.call('agent.launch', {
-        workspaceId: settings.agentWorkspaceId,
+        workspaceId,
         agent: settings.agentKind,
         prompt: buildAgentPrompt(item)
       })
-      const terminal = typeof result?.terminalId === 'string' ? ` in terminal ${result.terminalId}` : ''
-      this.recordForward('agent', item, true, `Launched ${settings.agentKind}${terminal}.`)
+      const terminal = typeof result?.terminalId === 'string' ? ` · ${result.terminalId}` : ''
+      this.recordForward('agent', item, true, 'agent', `${settings.agentKind}${terminal}`)
     } catch (error) {
       this.recordForward(
         'agent',
         item,
         false,
-        `Agent launch failed: ${(error as Error).message || 'unknown error'}`,
+        'launchError',
+        (error as Error).message,
         await this.token()
       )
     }
@@ -653,20 +748,20 @@ class StrylBot {
 
   async saveWebhookUrl(raw: unknown): Promise<ActionResult> {
     const parsed = parseWebhookUrl(raw)
-    if (!parsed.ok) return { ok: false, error: parsed.error }
+    if (!parsed.ok) return { ok: false, error: this.t(parsed.error) }
     const protection = await this.orca.host
       .call('secrets.protection')
       .catch(() => ({ status: 'os-keyring' as const }))
     if (protection.status === 'unavailable') {
       return {
         ok: false,
-        error: 'This computer has no OS key store, so Orca cannot keep the webhook URL encrypted.'
+        error: this.t('keyStore')
       }
     }
     try {
       await this.orca.secrets.set(WEBHOOK_SECRET_KEY, parsed.url)
     } catch (error) {
-      return { ok: false, error: redact((error as Error).message, String(raw), parsed.url) }
+      return { ok: false, error: redact(`${this.t('failed')} ${(error as Error).message}`, String(raw), parsed.url) }
     }
     this.log('webhook URL saved')
     void this.publish()
@@ -684,31 +779,31 @@ class StrylBot {
     const changes: [string, string][] = []
     if (input?.mode !== undefined) {
       if (!(AUTO_FORWARD_MODES as readonly unknown[]).includes(input.mode)) {
-        return { ok: false, error: 'Unknown auto-forward mode.' }
+        return { ok: false, error: `${this.t('mode')}: ${this.t('invalid')}` }
       }
       changes.push(['autoForwardMode', input.mode])
     }
     if (input?.agentKind !== undefined) {
       if (!(AGENT_KINDS as readonly unknown[]).includes(input.agentKind)) {
-        return { ok: false, error: 'Unknown agent.' }
+        return { ok: false, error: `${this.t('agentLabel')}: ${this.t('invalid')}` }
       }
       changes.push(['agentKind', input.agentKind])
     }
     if (input?.agentWorkspaceId !== undefined) {
       const id = typeof input.agentWorkspaceId === 'string' ? input.agentWorkspaceId.trim() : null
       if (id === null || (id !== '' && !isWorkspaceId(id))) {
-        return { ok: false, error: 'That is not a workspace id.' }
+        return { ok: false, error: `${this.t('workspace')}: ${this.t('invalid')}` }
       }
       changes.push(['agentWorkspaceId', id])
     }
     if (input?.channels !== undefined) {
       const ids = parseChannelList(input.channels)
       if (ids === null) {
-        return { ok: false, error: 'List channel ids separated by commas, such as C123, C456.' }
+        return { ok: false, error: this.t('badChannels') }
       }
       changes.push(['autoForwardChannels', ids.join(', ')])
     }
-    if (changes.length === 0) return { ok: false, error: 'Nothing to save.' }
+    if (changes.length === 0) return { ok: false, error: this.t('invalid') }
     for (const [key, value] of changes) await this.orca.settings.set(key, value)
     void this.publish()
     return { ok: true }
@@ -730,7 +825,7 @@ class StrylBot {
     } catch (error) {
       return {
         ok: false,
-        error: redact(`Could not list workspaces: ${(error as Error).message}`),
+        error: redact(`${this.t('load')} · ${this.t('failed')} ${(error as Error).message}`),
         workspaces: []
       }
     }
@@ -751,34 +846,183 @@ class StrylBot {
       this.setStatus('disconnected')
       return
     }
-    this.scheduleReconnect(`Connection closed (${code}${reason ? `: ${redact(reason)}` : ''}).`)
+    this.scheduleReconnect(`${code}${reason ? `: ${redact(reason)}` : ''}`)
   }
 
   private scheduleReconnect(detail: string): void {
     if (this.manualStop) return
     const delay = backoffDelay(this.attempt, this.deps.random())
     this.attempt += 1
-    this.setStatus('reconnecting', `${detail} Retrying in ${Math.ceil(delay / 1000)} s.`)
+    this.setStatus('reconnecting', null, { reason: detail, seconds: Math.ceil(delay / 1000) })
     this.reconnectTimer = this.deps.setTimeout(() => {
       this.reconnectTimer = null
       if (!this.manualStop) void this.open()
     }, delay)
   }
 
-  async disconnect(): Promise<ActionResult> {
+  private endAuth(next: DeviceAuthState | null = null): void {
+    const session = this.deviceSession
+    this.deviceSession = null
+    if (session) {
+      session.code = ''
+      if (session.timer !== undefined) this.deps.clearTimeout(session.timer)
+      session.abort?.()
+    }
+    this.deviceAuth = next
+  }
+
+  cancelDeviceAuth(): ActionResult {
+    if (this.deviceAuth?.status === 'saving') return { ok: false, error: this.t('saving') }
+    this.endAuth()
+    void this.publish()
+    return { ok: true }
+  }
+
+  private async devicePost(session: DeviceSession, base: string, action: 'start' | 'poll', timeout = 10_000) {
+    const controller = new AbortController()
+    const cancelled = new Promise<never>((_, reject) => {
+      session.abort = () => {
+        controller.abort()
+        reject(new Error('Device authorization interrupted.'))
+      }
+    })
+    const timer = this.deps.setTimeout(session.abort!, timeout)
+    try {
+      const request = this.deps.fetch(base + '/v1/bots/device-auth/' + action, {
+        method: 'POST', redirect: 'error', signal: controller.signal,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(action === 'start'
+          ? { client_name: 'Stryl Bot for Orca', client_version: '0.2.0' }
+          : { device_code: session.code })
+      }).then(async (response) => ({
+        status: response.status, body: await response.json() as Record<string, unknown>
+      }))
+      return await Promise.race([request, cancelled])
+    } finally {
+      this.deps.clearTimeout(timer)
+      session.abort = undefined
+    }
+  }
+
+  async startDeviceAuth(): Promise<ActionResult> {
+    if (this.deviceAuth?.status === 'saving') return { ok: false, error: this.t('saving') }
+    this.endAuth()
+    const session: DeviceSession = { code: '' }
+    this.deviceSession = session
+    try {
+      const base = parseServerUrl((await this.settings()).serverUrl)
+      const protection = await this.orca.host.call('secrets.protection')
+      if (session !== this.deviceSession || !base.ok) throw new Error()
+      if (protection.status !== 'os-keyring') {
+        this.endAuth()
+        void this.publish()
+        return { ok: false, error: this.t('keyStore') }
+      }
+      const { status, body } = await this.devicePost(session, base.baseUrl, 'start')
+      if (session !== this.deviceSession || status !== 200 || body.ok !== true ||
+          typeof body.device_code !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(body.device_code)) {
+        throw new Error()
+      }
+      session.code = body.device_code
+      this.schedulePoll(session, base.baseUrl, pendingAuth(body, base.baseUrl, this.deps.now()))
+      return { ok: true }
+    } catch {
+      if (session === this.deviceSession) {
+        this.endAuth()
+        void this.publish()
+      }
+      return { ok: false, error: this.t('authError') }
+    }
+  }
+
+  private schedulePoll(session: DeviceSession, base: string, state: PendingAuth): void {
+    this.deviceAuth = state
+    const remaining = state.expiresAt - this.deps.now()
+    session.timer = this.deps.setTimeout(() => {
+      if (session === this.deviceSession) void this.poll(session, base, state)
+    }, Math.min(remaining, state.interval * 1000))
+    void this.publish()
+  }
+
+  private async poll(session: DeviceSession, base: string, state: PendingAuth): Promise<void> {
+    try {
+      const left = state.expiresAt - this.deps.now()
+      if (left <= 0) throw new Error()
+      const { status, body } = await this.devicePost(session, base, 'poll', Math.min(left, 10_000))
+      if (session !== this.deviceSession) return
+      if ((status === 202 && body.status === 'pending') || (status === 429 && body.error === 'slow_down')) {
+        const interval = Math.max(status === 202 ? state.interval : 3, seconds(body.interval))
+        this.schedulePoll(session, base, { ...state, interval })
+        return
+      }
+      if (status === 403 && body.error === 'access_denied') {
+        this.endAuth({ status: 'denied' })
+      } else if (status === 410 && body.error === 'expired_token') {
+        this.endAuth({ status: 'expired' })
+      } else if (status === 200 && body.ok === true && body.status === 'approved') {
+        await this.acceptApproval(session, base, body)
+        return
+      } else {
+        throw new Error()
+      }
+    } catch {
+      // A lost approval cannot be retrieved. Never echo response bodies or transport errors.
+      if (session !== this.deviceSession) return
+      this.endAuth({ status: this.deps.now() >= state.expiresAt ? 'expired' : 'error' })
+    }
+    void this.publish()
+  }
+
+  private async acceptApproval(session: DeviceSession, base: string, body: Record<string, unknown>): Promise<void> {
+    const server = parseServerUrl(body.server_url)
+    const token = body.bot_token
+    const username = (body.bot as { username?: unknown } | null)?.username
+    const workspace = (body.workspace as { name?: unknown } | null)?.name
+    if (!server.ok || server.baseUrl !== new URL(base).origin || body.server_url !== server.baseUrl ||
+        typeof token !== 'string' || !/^bot_\S{1,4092}$/.test(token) || token.includes(session.code) ||
+        typeof username !== 'string' || !username || typeof workspace !== 'string' || !workspace ||
+        [username, workspace].some((name) => name.includes(session.code) || name.includes(token))) {
+      throw new Error('Invalid approval.')
+    }
+    session.code = ''
+    const protection = await this.orca.host.call('secrets.protection')
+    const configured = parseServerUrl((await this.settings()).serverUrl)
+    if (session !== this.deviceSession || protection.status !== 'os-keyring' ||
+        !configured.ok || configured.baseUrl !== base) throw new Error()
+    this.deviceAuth = { status: 'saving' }
+    this.stopSocket()
+    this.setStatus('disconnected')
+    await this.orca.settings.set('serverUrl', server.baseUrl)
+    if (session !== this.deviceSession) return
+    await this.orca.secrets.set(TOKEN_SECRET_KEY, token)
+    if (session !== this.deviceSession) return
+    this.botUsername = username
+    this.workspaceName = workspace
+    this.endAuth()
+    await this.connect()
+  }
+
+  private stopSocket(): void {
     this.manualStop = true
     this.generation += 1
     this.clearTimers()
     this.dropSocket(1000, 'disconnect')
+    this.botUserId = this.workspaceId = null
+  }
+
+  async disconnect(): Promise<ActionResult> {
+    this.endAuth()
+    this.stopSocket()
     this.setStatus('disconnected')
     return { ok: true }
   }
 
   async saveToken(raw: unknown): Promise<ActionResult> {
+    if (this.deviceAuth?.status === 'saving') return { ok: false, error: this.t('saving') }
     const token = typeof raw === 'string' ? raw.trim() : ''
-    if (!token) return { ok: false, error: 'Paste the bot token first.' }
+    if (!token) return { ok: false, error: this.t('pasteToken') }
     if (token.length > 4096 || /\s/.test(token)) {
-      return { ok: false, error: 'That does not look like a bot token.' }
+      return { ok: false, error: `${this.t('token')}: ${this.t('invalid')}` }
     }
     const protection = await this.orca.host
       .call('secrets.protection')
@@ -786,14 +1030,16 @@ class StrylBot {
     if (protection.status === 'unavailable') {
       return {
         ok: false,
-        error: 'This computer has no OS key store, so Orca cannot keep the token encrypted.'
+        error: this.t('keyStore')
       }
     }
     try {
+      this.endAuth()
       await this.orca.secrets.set(TOKEN_SECRET_KEY, token)
     } catch (error) {
-      return { ok: false, error: redact((error as Error).message, token) }
+      return { ok: false, error: redact(`${this.t('failed')} ${(error as Error).message}`, token) }
     }
+    this.botUsername = this.workspaceName = null
     this.log('bot token saved')
     if (this.status === 'not_configured' || this.status === 'auth_failed') {
       this.setStatus('disconnected')
@@ -804,18 +1050,33 @@ class StrylBot {
   }
 
   async clearToken(): Promise<ActionResult> {
+    if (this.deviceAuth?.status === 'saving') return { ok: false, error: this.t('saving') }
     await this.disconnect()
+    this.botUsername = this.workspaceName = null
     await this.orca.secrets.delete(TOKEN_SECRET_KEY).catch(() => undefined)
-    this.setStatus('not_configured', 'Save a bot token to connect.')
+    this.setStatus('not_configured')
     return { ok: true }
   }
 
   async saveServerUrl(raw: unknown): Promise<ActionResult> {
+    if (this.deviceAuth?.status === 'saving') return { ok: false, error: this.t('saving') }
     const parsed = parseServerUrl(raw)
-    if (!parsed.ok) return { ok: false, error: parsed.error }
+    if (!parsed.ok) return { ok: false, error: this.t(parsed.error) }
+    const previous = parseServerUrl((await this.settings()).serverUrl)
+    if ((!previous.ok || new URL(previous.baseUrl).origin !== new URL(parsed.baseUrl).origin) && await this.token()) {
+      return { ok: false, error: this.t('switchServer') }
+    }
+    this.endAuth()
     await this.orca.settings.set('serverUrl', parsed.baseUrl)
     void this.publish()
     return { ok: true }
+  }
+
+  serverChanged(): void {
+    if (this.deviceAuth?.status === 'saving') return
+    this.endAuth()
+    if (this.active) void this.connect()
+    else void this.publish()
   }
 
   async sendReply(input: {
@@ -825,15 +1086,15 @@ class StrylBot {
   }): Promise<ReplyResult> {
     const channel = str(input?.channelId)
     const text = typeof input?.text === 'string' ? input.text.trim() : ''
-    if (!channel) return { ok: false, error: 'Pick a message to reply to.' }
-    if (!text) return { ok: false, error: 'Write a reply first.' }
+    if (!channel) return { ok: false, error: this.t('selectMessage') }
+    if (!text) return { ok: false, error: this.t('write') }
     if (text.length > MAX_REPLY_LENGTH) {
-      return { ok: false, error: `Replies are limited to ${MAX_REPLY_LENGTH} characters.` }
+      return { ok: false, error: this.t('maxReply', { n: MAX_REPLY_LENGTH }) }
     }
     const parsed = parseServerUrl((await this.settings()).serverUrl)
-    if (!parsed.ok) return { ok: false, error: parsed.error }
+    if (!parsed.ok) return { ok: false, error: this.t(parsed.error) }
     const token = await this.token()
-    if (!token) return { ok: false, error: 'Save a bot token first.' }
+    if (!token) return { ok: false, error: this.t('saveToken') }
     const body: Record<string, string> = { channel, text }
     const threadTs = str(input?.threadTs)
     if (threadTs) body.thread_ts = threadTs
@@ -853,21 +1114,21 @@ class StrylBot {
           await this.disconnect()
           this.setStatus('auth_failed', AUTH_CLOSE_CODES[4001])
         }
-        return { ok: false, error: redact(`Stryl refused the reply: ${code}`, token) }
+        return { ok: false, error: redact(`${this.t('refused')}: ${code}`, token) }
       }
       return { ok: true, ts: str(payload.ts) ?? undefined }
     } catch (error) {
-      return { ok: false, error: redact(`Could not reach Stryl: ${(error as Error).message}`, token) }
+      return { ok: false, error: redact(`Stryl: ${this.t('failed')} ${(error as Error).message}`, token) }
     }
   }
 
   async summary(): Promise<string> {
     const state = await this.state()
     const lines = [
-      `Stryl Bot: ${state.status}${state.detail ? ` (${state.detail})` : ''}`,
-      `Recent mentions and DMs: ${state.feed.length}`,
-      `Auto-reply bridge: ${state.autoForward.mode}`,
-      'Open the Stryl Bot panel from the right sidebar to connect, reply or change settings.'
+      `Stryl Bot: ${this.statusLabel()}${state.detail ? ` (${state.detail})` : ''}`,
+      `${this.t('feed')}: ${state.feed.length}`,
+      `${this.t('bridge')}: ${this.t(state.autoForward.mode)}`,
+      this.t('help')
     ]
     return lines.join('\n')
   }
@@ -877,7 +1138,7 @@ class StrylBot {
     const settings = await this.settings()
     const configured = parseServerUrl(settings.serverUrl).ok && (await this.token()) !== null
     if (!configured) {
-      this.setStatus('not_configured', 'Set the server URL and bot token in the Stryl Bot panel.')
+      this.setStatus('not_configured')
       return
     }
     if (settings.autoConnect) await this.connect()
@@ -885,6 +1146,7 @@ class StrylBot {
   }
 
   stop(): void {
+    this.endAuth()
     this.manualStop = true
     this.generation += 1
     this.clearTimers()
@@ -898,7 +1160,10 @@ export default function activate(orca: OrcaWorkerApi): void {
   const bot = new StrylBot(orca)
   current = bot
 
-  orca.panels.handle('getState', () => bot.state())
+  orca.panels.handle('getState', (input) => bot.state(input?.hostLocale))
+  orca.panels.handle('saveLanguage', (input) => bot.saveLanguage(input?.language))
+  orca.panels.handle('startDeviceAuth', () => bot.startDeviceAuth())
+  orca.panels.handle('cancelDeviceAuth', () => bot.cancelDeviceAuth())
   orca.panels.handle('saveToken', (input) => bot.saveToken(input?.token))
   orca.panels.handle('clearToken', () => bot.clearToken())
   orca.panels.handle('saveServerUrl', (input) => bot.saveServerUrl(input?.serverUrl))
@@ -913,16 +1178,16 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.commands.register('stryl-bot.openPanel', () => bot.summary())
   orca.commands.register('stryl-bot.connect', async () => {
     const result = await bot.connect()
-    return result.ok ? 'Stryl Bot: connecting…' : `Stryl Bot: ${result.error}`
+    return result.ok ? `Stryl Bot: ${bot.t('connecting')}…` : `Stryl Bot: ${result.error}`
   })
   orca.commands.register('stryl-bot.disconnect', async () => {
     await bot.disconnect()
-    return 'Stryl Bot: disconnected.'
+    return `Stryl Bot: ${bot.t('disconnected')}`
   })
 
   orca.settings.onDidChange(({ key }) => {
-    if (key === 'serverUrl' && bot.active) {
-      void bot.connect()
+    if (key === 'serverUrl') {
+      bot.serverChanged()
     } else {
       void bot.state().then((state) => orca.panels.post('stateChanged', state))
     }

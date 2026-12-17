@@ -1,6 +1,7 @@
 // The panel <-> worker contract, declared once: src/panel.tsx and src/main.ts both read it.
 // Nothing here ever carries the bot token: the panel hands it to the worker once (saveToken)
 // and the worker keeps it in orca.secrets only. The same goes for the auto-forward webhook URL.
+import type { Language } from './i18n'
 import type { AgentKind, AutoForwardMode } from './config'
 
 export type ConnectionStatus =
@@ -57,8 +58,23 @@ export interface AutoForwardState {
   last: ForwardResult | null
 }
 
+export interface PendingAuth {
+  status: 'pending'
+  userCode: string
+  verificationUri: string
+  verificationUriComplete: string
+  expiresAt: number
+  interval: number
+}
+
+export type DeviceAuthState = PendingAuth | { status: 'denied' | 'expired' | 'error' | 'saving' }
+
 /** Everything the panel draws. `hasToken` is a flag, never the token. */
 export interface BotState {
+  language: Language
+  deviceAuth: DeviceAuthState | null
+  botUsername: string | null
+  workspaceName: string | null
   status: ConnectionStatus
   detail: string | null
   serverUrl: string
@@ -113,7 +129,10 @@ export const WORKSPACE_OPTION_LIMIT = 200
 
 declare module 'orca' {
   interface PluginRequests {
-    getState: { output: BotState }
+    getState: { input: { hostLocale: string } | undefined; output: BotState }
+    saveLanguage: { input: { language: Language }; output: ActionResult }
+    startDeviceAuth: { output: ActionResult }
+    cancelDeviceAuth: { output: ActionResult }
     saveToken: { input: { token: string }; output: ActionResult }
     clearToken: { output: ActionResult }
     saveServerUrl: { input: { serverUrl: string }; output: ActionResult }

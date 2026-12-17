@@ -1,9 +1,10 @@
+import type { MessageKey } from './i18n'
 // Pure helpers shared by the worker and the panel: server and webhook URL validation, secret
 // redaction, and the auto-forward settings' value sets.
 
 export type ServerUrlResult =
   | { ok: true; baseUrl: string; wsUrl: string; mcpUrl: string; postMessageUrl: string }
-  | { ok: false; error: string }
+  | { ok: false; error: MessageKey }
 
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]'])
 
@@ -14,35 +15,35 @@ const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]'])
  */
 export function parseServerUrl(raw: unknown): ServerUrlResult {
   if (typeof raw !== 'string' || raw.trim() === '') {
-    return { ok: false, error: 'Enter your Stryl server URL.' }
+    return { ok: false, error: 'invalidServer' }
   }
   const text = raw.trim()
   if (text.length > 2048 || /[\s\u0000-\u001f\\]/.test(text)) {
-    return { ok: false, error: 'The server URL contains characters that are not allowed.' }
+    return { ok: false, error: 'invalidServer' }
   }
   let url: URL
   try {
     url = new URL(text)
   } catch {
-    return { ok: false, error: 'The server URL is not a valid URL.' }
+    return { ok: false, error: 'invalidServer' }
   }
   const host = url.hostname.toLowerCase()
   if (url.protocol === 'http:') {
     if (!LOOPBACK_HOSTS.has(host)) {
       return {
         ok: false,
-        error: 'Use https://. Plain http:// is only allowed for localhost, 127.0.0.1 or [::1].'
+        error: 'https'
       }
     }
   } else if (url.protocol !== 'https:') {
-    return { ok: false, error: 'Only https:// (or loopback http://) server URLs are allowed.' }
+    return { ok: false, error: 'https' }
   }
-  if (!host) return { ok: false, error: 'The server URL has no host.' }
+  if (!host) return { ok: false, error: 'invalidServer' }
   if (url.username || url.password) {
-    return { ok: false, error: 'Do not put credentials in the server URL; save the token instead.' }
+    return { ok: false, error: 'credentials' }
   }
   if (url.search || url.hash || text.includes('?') || text.includes('#')) {
-    return { ok: false, error: 'The server URL must not have a query string or fragment.' }
+    return { ok: false, error: 'query' }
   }
   const path = url.pathname.replace(/\/+$/, '')
   const baseUrl = `${url.protocol}//${url.host}${path}`
@@ -110,7 +111,7 @@ export function isBlockedWebhookHost(rawHost: string): boolean {
   return false
 }
 
-export type WebhookUrlResult = { ok: true; url: string; host: string } | { ok: false; error: string }
+export type WebhookUrlResult = { ok: true; url: string; host: string } | { ok: false; error: MessageKey }
 
 /**
  * Accepts the address of an Orca bot webhook (or any receiver): `https://`, or `http://` only for
@@ -120,38 +121,38 @@ export type WebhookUrlResult = { ok: true; url: string; host: string } | { ok: f
  */
 export function parseWebhookUrl(raw: unknown): WebhookUrlResult {
   if (typeof raw !== 'string' || raw.trim() === '') {
-    return { ok: false, error: 'Enter the webhook URL.' }
+    return { ok: false, error: 'invalidHook' }
   }
   const text = raw.trim()
   if (text.length > 2048 || /[\s\u0000-\u001f\\]/.test(text)) {
-    return { ok: false, error: 'The webhook URL contains characters that are not allowed.' }
+    return { ok: false, error: 'invalidHook' }
   }
   let url: URL
   try {
     url = new URL(text)
   } catch {
-    return { ok: false, error: 'The webhook URL is not a valid URL.' }
+    return { ok: false, error: 'invalidHook' }
   }
   const host = url.hostname.toLowerCase()
   if (url.protocol === 'http:') {
     if (!LOOPBACK_HOSTS.has(host)) {
       return {
         ok: false,
-        error: 'Use https:// for the webhook. Plain http:// is only allowed for localhost, 127.0.0.1 or [::1].'
+        error: 'hookHttps'
       }
     }
   } else if (url.protocol !== 'https:') {
-    return { ok: false, error: 'Only https:// (or loopback http://) webhook URLs are allowed.' }
+    return { ok: false, error: 'hookHttps' }
   }
-  if (!host) return { ok: false, error: 'The webhook URL has no host.' }
+  if (!host) return { ok: false, error: 'invalidHook' }
   if (url.username || url.password) {
-    return { ok: false, error: 'Do not put credentials before the host in the webhook URL.' }
+    return { ok: false, error: 'credentials' }
   }
   if (url.hash || text.includes('#')) {
-    return { ok: false, error: 'The webhook URL must not have a fragment.' }
+    return { ok: false, error: 'fragment' }
   }
   if (isBlockedWebhookHost(host)) {
-    return { ok: false, error: 'Link-local and cloud metadata addresses are not allowed as webhooks.' }
+    return { ok: false, error: 'metadata' }
   }
   return { ok: true, url: url.toString(), host }
 }
@@ -181,6 +182,7 @@ export function redact(message: string, ...secrets: (string | null | undefined)[
     }
   }
   out = out.replace(/(bearer\s+)[^\s"',;]+/gi, '$1[redacted]')
+  out = out.replace(/(\bdevice_code\b["']?\s*[:=]\s*["']?)[A-Za-z0-9_-]+/gi, '$1[redacted]')
   out = out.replace(SECRET_QUERY, '$1[redacted]')
   // Credentials written before a host (`https://user:pass@host`).
   out = out.replace(/(\bhttps?:\/\/)[^\s/@"']+:[^\s/@"']+@/gi, '$1[redacted]@')
@@ -204,7 +206,7 @@ export const AGENT_KINDS = [
 export type AgentKind = (typeof AGENT_KINDS)[number]
 
 export function toAutoForwardMode(value: unknown): AutoForwardMode {
-  return (AUTO_FORWARD_MODES as readonly unknown[]).includes(value) ? (value as AutoForwardMode) : 'off'
+  return (AUTO_FORWARD_MODES as readonly unknown[]).includes(value) ? (value as AutoForwardMode) : 'agent'
 }
 
 export function toAgentKind(value: unknown): AgentKind {

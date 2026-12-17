@@ -2,9 +2,30 @@
 // No scenario stores a token or a webhook URL, so the worker never opens a network connection
 // and never forwards anything during check.
 import { defineCheck } from 'orca/testing'
+import type { BotState } from './protocol'
+
+const pending: BotState = {
+  language: 'ja',
+  status: 'not_configured', detail: null, serverUrl: 'https://app.stryl.dev',
+  hasToken: false, autoConnect: true, notifyMentions: true,
+  botUserId: null, workspaceId: null, botUsername: null, workspaceName: null, feed: [],
+  autoForward: {
+    mode: 'agent', hasWebhookUrl: false, agentWorkspaceId: '', agentKind: 'claude',
+    channels: [], ratePerMinute: 6, dropped: 0, last: null
+  },
+  deviceAuth: {
+    status: 'pending', userCode: 'ABCD-EFGH', interval: 3, expiresAt: Date.now() + 300_000,
+    verificationUri: 'https://app.stryl.dev/bot-connect',
+    verificationUriComplete: 'https://app.stryl.dev/bot-connect?code=ABCD-EFGH'
+  }
+}
 
 export default defineCheck({
   fresh: {},
+  disabledBridge: { settings: { autoForwardMode: 'off' } },
+  korean: { settings: { language: 'ko' } },
+  traditional: { settings: { language: 'zh-TW' } },
+  pendingDeviceAuth: { requests: { getState: pending } },
   configuredNoToken: {
     settings: { serverUrl: 'https://your-stryl-server.example.com' }
   },
