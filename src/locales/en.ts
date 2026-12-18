@@ -48,7 +48,7 @@ const en = {
   load: "Load workspaces",
   agentLabel: "Agent",
   channels: "Only these channels",
-  all: "All channels (or C123, C456)",
+  all: "All channels (comma-separated channel IDs)",
   saveChannels: "Save channels",
   limit: "No forwards yet. Limit per minute is {n}. Excess events are dropped.",
   dropped: "{n} events dropped by the rate limit.",
@@ -77,7 +77,7 @@ const en = {
   deleted: "Bot deleted. Create a new bot.",
   switchServer: "Clear the token before changing servers.",
   retry: "Retrying in {n} s.",
-  badChannels: "Invalid channel allow-list. Use C123, C456.",
+  badChannels: "Invalid channel allow-list. Separate channel IDs with commas.",
   needHook: "Save a webhook URL first.",
   launchError: "Agent launch failed",
   timeout: "no answer within {n} s",
@@ -88,7 +88,14 @@ const en = {
   agentAutoOption: "Auto (Bot default)",
   resolvedAgentHint: "Using {agent}",
   forwardPending: "Checking agent launch…",
-  forwardFailedAlert: "Stryl Bot: {agent} failed to start"
+  forwardFailedAlert: "Stryl Bot: {agent} failed to start",
+  unknownSender: "Unknown user",
+  savedWorkspace: "Saved workspace (load to view)",
+  channelsAdvanced: "Channel filter (advanced)",
+  allChannelsSummary: "All channels",
+  channelsFiltered: "Limited to {n} channel(s)",
+  notDelivered: "Not delivered: the agent opened but the prompt did not reach it",
+  notDeliveredHint: "Orca started the agent without the prompt, so it is idle at an empty input and will not reply. Switch auto-reply to Webhook until Orca fixes prompt passing."
 }
 
 export type Messages = typeof en

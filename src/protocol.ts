@@ -15,6 +15,39 @@ export type ConnectionStatus =
 
 export type BotEventKind = 'mention' | 'dm'
 
+export interface BotEventMention {
+  user_id: string
+  display_name: string
+  is_bot?: boolean
+}
+
+/** Incoming `bot.ready` WebSocket frame from Stryl server (`/v1/bots/ws`). */
+export interface BotReady {
+  type: 'bot.ready'
+  bot_user_id: string
+  bot_display_name?: string
+  workspace_id: string
+  workspace_name?: string
+  heartbeat_interval_ms?: number
+}
+
+/** Incoming `bot.event` WebSocket frame from Stryl server (`/v1/bots/ws`). */
+export interface BotEvent {
+  type?: 'bot.event'
+  event_id: string
+  event: BotEventKind
+  workspace_id?: string
+  channel_id: string
+  message_id?: string
+  thread_ts?: string | null
+  sender_id?: string
+  sender_name?: string
+  text?: string
+  display_text?: string
+  mentions?: BotEventMention[]
+  created_at?: string
+}
+
 /** One @mention or DM, as kept in the recent feed (storage key `feed`). */
 export interface FeedItem {
   eventId: string
@@ -26,11 +59,13 @@ export interface FeedItem {
   senderId: string
   senderName: string
   text: string
+  mentions?: BotEventMention[]
   createdAt: string
   receivedAt: number
 }
 
-export type ForwardStatus = 'pending' | 'ok' | 'failed'
+/** `undelivered`: the agent launched, but nothing shows the prompt reached it. */
+export type ForwardStatus = 'pending' | 'ok' | 'failed' | 'undelivered'
 
 /** The outcome of the last automatic forward (webhook POST or agent launch). */
 export interface ForwardResult {
@@ -77,7 +112,9 @@ export type DeviceAuthState = PendingAuth | { status: 'denied' | 'expired' | 'er
 export interface BotState {
   language: Language
   deviceAuth: DeviceAuthState | null
-  botUsername: string | null
+  botDisplayName: string | null
+  /** @deprecated Legacy fallback only; UI should prefer botDisplayName. */
+  botUsername?: string | null
   workspaceName: string | null
   status: ConnectionStatus
   detail: string | null

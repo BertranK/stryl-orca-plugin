@@ -50,7 +50,7 @@ export default {
   load: "Muat ruang kerja",
   agentLabel: "Agen",
   channels: "Hanya kanal ini",
-  all: "Semua (atau C123, C456)",
+  all: "Semua kanal (ID kanal dipisahkan koma)",
   saveChannels: "Simpan kanal",
   limit: "Belum ada penerusan. Maksimal {n} per menit, sisanya diabaikan.",
   dropped: "Peristiwa yang melampaui batas: {n}.",
@@ -79,7 +79,7 @@ export default {
   deleted: "Bot dihapus. Buat yang baru.",
   switchServer: "Hapus token sebelum mengganti server.",
   retry: "Coba lagi dalam {n} dtk.",
-  badChannels: "Daftar salah. Contoh C123, C456.",
+  badChannels: "Daftar kanal yang diizinkan tidak valid. Pisahkan ID kanal dengan koma.",
   needHook: "Simpan URL webhook dahulu.",
   launchError: "Agen gagal dimulai",
   timeout: "tanpa respons selama {n} dtk",
@@ -90,5 +90,12 @@ export default {
   agentAutoOption: "Otomatis (default bot)",
   resolvedAgentHint: "Menggunakan {agent}",
   forwardPending: "Memeriksa peluncuran agen…",
-  forwardFailedAlert: "Stryl Bot: gagal menjalankan {agent}"
+  forwardFailedAlert: "Stryl Bot: gagal menjalankan {agent}",
+  unknownSender: "Pengguna tidak dikenal",
+  savedWorkspace: "Ruang kerja tersimpan (muat untuk melihat)",
+  channelsAdvanced: "Filter kanal (lanjutan)",
+  allChannelsSummary: "Semua kanal",
+  channelsFiltered: "Dibatasi ke {n} kanal",
+  notDelivered: "Tidak terkirim: agen terbuka tetapi prompt tidak sampai",
+  notDeliveredHint: "Orca menjalankan agen tanpa prompt, jadi agen diam di input kosong dan tidak akan membalas. Ganti balasan otomatis ke Webhook sampai Orca memperbaiki pengiriman prompt."
 } satisfies Messages

@@ -28,9 +28,12 @@ import {
 import {
   AGENT_SELECTION_KINDS,
   AUTO_AGENT,
+  isRawUserId,
   parseChannelList,
   parseServerUrl,
   parseWebhookUrl,
+  resolveBotDisplayName,
+  sanitizeDisplayLabel,
   type AgentSelectionKind,
   type AutoForwardMode
 } from './config'
@@ -191,6 +194,10 @@ function FeedList({ feed }: { feed: FeedItem[] }) {
       />
     )
   }
+  const senderLabel = (entry: FeedItem): string => {
+    const cleaned = sanitizeDisplayLabel(entry.senderName, 120)
+    return cleaned && !isRawUserId(cleaned) ? cleaned : t('unknownSender')
+  }
   const selected = read(replyTo)
   const item = feed.find((entry) => entry.eventId === selected) ?? null
   return (
@@ -198,7 +205,7 @@ function FeedList({ feed }: { feed: FeedItem[] }) {
       <List label={t('feed')}>
         {feed.map((entry) => (
           <ListItem
-            title={t(entry.event === 'dm' ? 'dm' : 'mention', { name: entry.senderName })}
+            title={t(entry.event === 'dm' ? 'dm' : 'mention', { name: senderLabel(entry) })}
             description={entry.text.length > 140 ? `${entry.text.slice(0, 139)}…` : entry.text}
             icon={entry.event === 'dm' ? 'agent' : 'bell'}
             current={entry.eventId === selected}
@@ -209,7 +216,7 @@ function FeedList({ feed }: { feed: FeedItem[] }) {
       {item ? (
         <Stack gap="xs">
           <Textarea
-            label={t('reply', { name: item.senderName })}
+            label={t('reply', { name: senderLabel(item) })}
             value={read(replyDraft)}
             rows={3}
             maxLength={4000}
@@ -248,6 +255,16 @@ function LastForward({ bridge }: { bridge: AutoForwardState }) {
             {t('forwardPending')} <RelativeTime at={last.at} muted />
           </Text>
           {last.detail ? <Text muted size="xs">{last.detail}</Text> : null}
+        </Stack>
+      ) : status === 'undelivered' ? (
+        <Stack gap="xs">
+          <Text tone="warning" size="sm">
+            {t('notDelivered')} <RelativeTime at={last.at} muted />
+          </Text>
+          <Callout tone="warning">
+            <Text size="xs">{t('notDeliveredHint')}</Text>
+            {last.detail ? <Text muted size="xs">{last.detail}</Text> : null}
+          </Callout>
         </Stack>
       ) : status === 'failed' ? (
         <Stack gap="xs">
@@ -291,7 +308,7 @@ function BridgeCard({ bridge, isBusy }: { bridge: AutoForwardState; isBusy: bool
       .slice(0, 200)
   }))
   if (bridge.agentWorkspaceId && !workspaceOptions.some((option) => option.value === bridge.agentWorkspaceId)) {
-    workspaceOptions.unshift({ value: bridge.agentWorkspaceId, label: bridge.agentWorkspaceId.slice(0, 200) })
+    workspaceOptions.unshift({ value: bridge.agentWorkspaceId, label: t('savedWorkspace') })
   }
   // Keep the panel-only value distinct even if a host workspace has the same ID.
   let focused = '__focused__'
@@ -388,19 +405,30 @@ function BridgeCard({ bridge, isBusy }: { bridge: AutoForwardState; isBusy: bool
         ) : null}
         {bridge.mode !== 'off' ? (
           <Stack gap="xs">
-            <Input
-              label={t('channels')}
-              value={channels}
-              placeholder={t('all')}
-              invalid={!channelsOk}
-              onChange={(value) => set(channelsDraft, value)}
-              onSubmit={() => saveChannels()}
-            />
-            <Row>
-              <Button size="sm" disabled={isBusy || !channelsOk || read(channelsDraft) === null} onPress={saveChannels}>
-                {t('saveChannels')}
-              </Button>
-            </Row>
+            <Collapsible
+              title={t('channelsAdvanced')}
+              description={
+                bridge.channels.length > 0
+                  ? t('channelsFiltered', { n: bridge.channels.length })
+                  : t('allChannelsSummary')
+              }
+            >
+              <Stack gap="xs">
+                <Input
+                  label={t('channels')}
+                  value={channels}
+                  placeholder={t('all')}
+                  invalid={!channelsOk}
+                  onChange={(value) => set(channelsDraft, value)}
+                  onSubmit={() => saveChannels()}
+                />
+                <Row>
+                  <Button size="sm" disabled={isBusy || !channelsOk || read(channelsDraft) === null} onPress={saveChannels}>
+                    {t('saveChannels')}
+                  </Button>
+                </Row>
+              </Stack>
+            </Collapsible>
             <LastForward bridge={bridge} />
           </Stack>
         ) : null}
@@ -422,6 +450,8 @@ export default function Panel() {
   const message = read(notice)
   const auth = current.deviceAuth?.status
   const authorizing = auth === 'pending' || auth === 'saving'
+  const botDisplayName = resolveBotDisplayName(current)
+  const workspaceName = sanitizeDisplayLabel(current.workspaceName)
   return (
     <Stack gap="md">
       <Row justify="between">
@@ -448,8 +478,10 @@ export default function Panel() {
       {message ? <Text tone={message.tone} size="sm">{message.text}</Text> : null}
       <Card title={t('link')}>
         <Stack gap="sm">
-          {current.botUsername && current.workspaceName ? (
-            <Text>{`@${current.botUsername} · ${current.workspaceName}`}</Text>
+          {botDisplayName && workspaceName ? (
+            <Text>{`${botDisplayName} · ${workspaceName}`}</Text>
+          ) : botDisplayName ? (
+            <Text>{botDisplayName}</Text>
           ) : null}
           {auth === 'denied' ? <Text tone="danger">{t('denied')}</Text> : null}
           {auth === 'expired' ? <Text tone="warning">{t('expired')}</Text> : null}

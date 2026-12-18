@@ -8,7 +8,7 @@ const pending: BotState = {
   language: 'ja',
   status: 'not_configured', detail: null, serverUrl: 'https://app.stryl.dev',
   hasToken: false, autoConnect: true, notifyMentions: true,
-  botUserId: null, workspaceId: null, botUsername: null, workspaceName: null, feed: [],
+  botUserId: null, workspaceId: null, botDisplayName: null, botUsername: null, workspaceName: null, feed: [],
   autoForward: {
     mode: 'agent', hasWebhookUrl: false, agentWorkspaceId: '', agentKind: 'auto', resolvedAgentKind: 'claude',
     channels: [], ratePerMinute: 6, dropped: 0, last: null
@@ -79,6 +79,8 @@ export default defineCheck({
         ...pending,
         status: 'connected',
         hasToken: true,
+        botDisplayName: 'Stryl Manager',
+        workspaceName: 'Alpha',
         deviceAuth: null,
         autoForward: {
           ...pending.autoForward,

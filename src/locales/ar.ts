@@ -50,7 +50,7 @@ export default {
   load: "تحميل مساحات العمل",
   agentLabel: "الوكيل",
   channels: "هذه القنوات فقط",
-  all: "الكل (أو C123, C456)",
+  all: "جميع القنوات (معرّفات القنوات مفصولة بفواصل)",
   saveChannels: "حفظ القنوات",
   limit: "لا تحويلات بعد. الحد {n} في الدقيقة ويُتجاهل الباقي.",
   dropped: "عدد الأحداث المتجاهلة بسبب الحد: {n}.",
@@ -79,7 +79,7 @@ export default {
   deleted: "حُذف البوت. أنشئ آخر.",
   switchServer: "احذف الرمز قبل تغيير الخادم.",
   retry: "إعادة المحاولة بعد {n} ث.",
-  badChannels: "قائمة غير صالحة. استخدم C123, C456.",
+  badChannels: "قائمة القنوات المسموح بها غير صالحة. افصل بين المعرّفات بفواصل.",
   needHook: "احفظ رابط الويب هوك أولًا.",
   launchError: "فشل تشغيل الوكيل",
   timeout: "لا رد خلال {n} ث",
@@ -90,5 +90,12 @@ export default {
   agentAutoOption: "تلقائي (افتراضي البوت)",
   resolvedAgentHint: "يستخدم {agent}",
   forwardPending: "جارٍ التحقق من تشغيل الوكيل…",
-  forwardFailedAlert: "Stryl Bot: فشل تشغيل {agent}"
+  forwardFailedAlert: "Stryl Bot: فشل تشغيل {agent}",
+  unknownSender: "مستخدم غير معروف",
+  savedWorkspace: "مساحة عمل محفوظة (قم بالتحميل للعرض)",
+  channelsAdvanced: "تصفية القنوات (متقدم)",
+  allChannelsSummary: "جميع القنوات",
+  channelsFiltered: "محدود بـ {n} قناة",
+  notDelivered: "لم يتم التسليم: فُتح الوكيل لكن الموجّه لم يصل إليه",
+  notDeliveredHint: "شغّل Orca الوكيل بدون الموجّه، فهو ينتظر عند إدخال فارغ ولن يرد. بدّل الرد التلقائي إلى Webhook حتى يصلح Orca تمرير الموجّه."
 } satisfies Messages

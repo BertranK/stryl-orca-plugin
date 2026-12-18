@@ -50,7 +50,7 @@ export default {
   load: "워크스페이스 불러오기",
   agentLabel: "에이전트",
   channels: "선택한 채널만",
-  all: "모든 채널 (또는 C123, C456)",
+  all: "모든 채널 (쉼표로 구분한 채널 ID)",
   saveChannels: "채널 저장",
   limit: "아직 전달 내역이 없어요. 분당 {n}건을 넘으면 건너뛰어요.",
   dropped: "한도 초과로 {n}건을 건너뛰었어요.",
@@ -79,7 +79,7 @@ export default {
   deleted: "봇이 삭제됐어요. 새 봇을 만드세요.",
   switchServer: "서버를 변경하기 전에 토큰을 삭제하세요.",
   retry: "{n}초 후 다시 시도해요.",
-  badChannels: "채널 목록 오류. C123, C456 형식으로 입력하세요.",
+  badChannels: "채널 허용 목록이 올바르지 않아요. 채널 ID를 쉼표로 구분해 입력하세요.",
   needHook: "먼저 웹훅 URL을 저장하세요.",
   launchError: "에이전트 실행 실패",
   timeout: "{n}초 동안 응답 없음",
@@ -90,5 +90,12 @@ export default {
   agentAutoOption: "자동 (봇 기본값)",
   resolvedAgentHint: "현재 사용: {agent}",
   forwardPending: "에이전트 실행 확인 중…",
-  forwardFailedAlert: "Stryl Bot: {agent} 실행 실패"
+  forwardFailedAlert: "Stryl Bot: {agent} 실행 실패",
+  unknownSender: "알 수 없는 사용자",
+  savedWorkspace: "저장된 워크스페이스 (불러오기 대기)",
+  channelsAdvanced: "채널 필터 (고급)",
+  allChannelsSummary: "모든 채널",
+  channelsFiltered: "{n}개 채널로 제한됨",
+  notDelivered: "전달 안 됨: 에이전트는 열렸지만 프롬프트가 전달되지 않았어요",
+  notDeliveredHint: "Orca가 프롬프트 없이 에이전트를 실행해 빈 입력창에서 대기 중이라 답장하지 않아요. Orca가 프롬프트 전달을 고칠 때까지 자동 답장을 웹훅으로 바꾸세요."
 } satisfies Messages

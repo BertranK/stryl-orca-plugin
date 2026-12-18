@@ -3,7 +3,16 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { afterEach, assert, hostError, mockHost, mountWorker, test } from 'orca/testing'
-import { isBlockedWebhookHost, parseChannelList, parseServerUrl, parseWebhookUrl, redact } from './config'
+import {
+  isBlockedWebhookHost,
+  isRawUserId,
+  parseChannelList,
+  parseServerUrl,
+  parseWebhookUrl,
+  redact,
+  resolveBotDisplayName,
+  sanitizeDisplayLabel
+} from './config'
 import * as main from './main'
 import type { Dependencies, SocketLike } from './main'
 import { AUTO_FORWARD_PER_MINUTE, FORWARD_TEXT_LIMIT, WEBHOOK_TIMEOUT_MS } from './protocol'
@@ -215,7 +224,7 @@ const START = {
 }
 const APPROVED = {
   ok: true, status: 'approved', bot_token: ISSUED, server_url: SERVER,
-  bot: { username: 'helper' }, workspace: { name: 'Alpha' }
+  bot: { username: 'helper', display_name: 'Helper Bot' }, workspace: { name: 'Alpha' }
 }
 
 async function deviceWorker(start = START) {
@@ -257,7 +266,7 @@ test('device start, pending, slow_down and approval connect automatically with a
     assert.equal(init.redirect, 'error')
     assert.deepEqual(init.headers, { 'Content-Type': 'application/json' })
     assert.deepEqual(JSON.parse(init.body), index ? { device_code: DEVICE } :
-      { client_name: 'Stryl Bot for Orca', client_version: '0.3.0', suggested_bot_name: 'Orca Bot' })
+      { client_name: 'Stryl Bot for Orca', client_version: main.CLIENT_VERSION, suggested_bot_name: 'Orca Bot' })
   })
   assert.deepEqual(active(), [])
   assert.equal(host.data().secrets.botToken, ISSUED)
@@ -271,6 +280,7 @@ test('device start, pending, slow_down and approval connect automatically with a
   const state = await worker.request('getState')
   assert.equal(state.status, 'connected')
   assert.equal(state.deviceAuth, null)
+  assert.equal(state.botDisplayName, 'Helper Bot')
   assert.equal(state.botUsername, 'helper')
   assert.equal(state.workspaceName, 'Alpha')
   assertNoSecrets([result, state, worker.posts, worker.logs, host.data().storage, host.data().settings], DEVICE, ISSUED)
@@ -297,7 +307,10 @@ test('loopback approval works and a changed server cancels the outstanding reque
   assert.equal((await worker.request('saveServerUrl', { serverUrl: SERVER })).ok, false)
   assert.equal(host.data().settings.serverUrl, local)
   await worker.request('clearToken')
-  assert.equal((await worker.request('getState')).botUsername, null)
+  const cleared = await worker.request('getState')
+  assert.equal(cleared.botDisplayName, null)
+  assert.equal(cleared.botUsername, null)
+  assert.equal(cleared.workspaceName, null)
   assert.equal(host.data().secrets.botToken, undefined)
 })
 
@@ -826,6 +839,9 @@ test('agent mode launches the chosen agent with a fenced prompt', async () => {
   assert.ok(state.autoForward.last?.detail.includes('term-7'))
 
   host.respond('terminal.read', { lines: ['Codex ready'], truncated: false })
+  host.respond('agents.list', {
+    agents: [{ terminalId: 'term-7', title: 'codex', agent: 'codex', state: 'working', stateStartedAt: 1 }]
+  })
   const verify = h.timeouts.filter((t) => t.ms === main.LAUNCH_VERIFY_DELAY_MS && !t.cleared).pop()
   assert.ok(verify)
   verify?.fn()
@@ -961,6 +977,9 @@ test('the bridge rate limit drops events past the per-minute cap', async () => {
   // The window slides: a minute later forwards flow again.
   h.clock.now += 61_000
   host.respond('terminal.read', { lines: ['agent started'], truncated: false })
+  host.respond('agents.list', {
+    agents: [{ terminalId: 't', title: 'claude', agent: 'claude', state: 'working', stateStartedAt: 1 }]
+  })
   socket.receive(botEvent({ event_id: 'later' }))
   await flush()
   assert.equal(host.callsOf('agent.launch').length, AUTO_FORWARD_PER_MINUTE + 1)
@@ -1138,7 +1157,7 @@ test('startDeviceAuth suggests sanitized bot name and PNG avatar from local work
     const body = JSON.parse(h.fetches[0].init.body)
     assert.deepEqual(body, {
       client_name: 'Stryl Bot for Orca',
-      client_version: '0.3.0',
+      client_version: main.CLIENT_VERSION,
       suggested_bot_name: 'Stryl 매니저',
       suggested_avatar_url: `data:image/png;base64,${TEST_PNG_BYTES.toString('base64')}`
     })
@@ -1170,8 +1189,11 @@ test('agentKind auto follows workspace defaultAgent and local bot.json agent', a
     assert.equal(state.autoForward.resolvedAgentKind, 'antigravity')
 
     socket.receive(botEvent({ event_id: 'ev-auto-1' }))
-    await flush()
+    for (let i = 0; i < 40 && host.callsOf('agent.launch').length === 0; i++) {
+      await flush()
+    }
     const launches = host.callsOf('agent.launch') as { agent: string }[]
+    assert.equal(launches.length, 1)
     assert.equal(launches[0].agent, 'antigravity')
 
     // Updating bot.json agent updates resolvedAgentKind dynamically, and remote workspaces fall back to claude.
@@ -1290,4 +1312,304 @@ test('launch verification catches CLI crashes and immediate shell returns withou
   const aliveState = await worker.request('getState')
   assert.equal(aliveState.autoForward.last?.ok, true)
   assert.equal(aliveState.autoForward.last?.status, 'ok')
+})
+
+test('config display name helpers prefer botDisplayName, strip BiDi controls and detect raw U0 IDs', () => {
+  assert.equal(resolveBotDisplayName({ botDisplayName: 'Stryl \u202eManager\u202c', botUsername: 'helper' }), 'Stryl Manager')
+  assert.equal(resolveBotDisplayName({ botDisplayName: '   ', botUsername: 'legacy_bot' }), 'legacy_bot')
+  assert.equal(resolveBotDisplayName({ botDisplayName: null, botUsername: null }), null)
+  assert.equal(sanitizeDisplayLabel('\u200f\u0007Ada\u2066'), 'Ada')
+  assert.equal(sanitizeDisplayLabel('   '), null)
+  assert.equal(isRawUserId('U0123456789'), true)
+  assert.equal(isRawUserId('U0BOT123456'), false)
+  assert.equal(isRawUserId('U0ABCDEFGHJ'), true)
+  assert.equal(isRawUserId('Ada'), false)
+})
+
+test('toFeedItem prefers display_text, preserves mentions and never exposes raw sender_id', () => {
+  const item = main.toFeedItem(
+    botEvent({
+      sender_id: 'U0USER12345',
+      sender_name: '홍길동',
+      text: '<@U0BOT123456>에게 전달',
+      display_text: '@Stryl\u202e 매니저에게 전달',
+      mentions: [{ user_id: 'U0BOT123456', display_name: 'Stryl \u200f매니저', is_bot: true }]
+    }),
+    42
+  )
+  assert.ok(item)
+  assert.equal(item?.text, '@Stryl 매니저에게 전달')
+  assert.equal(item?.senderName, '홍길동')
+  assert.deepEqual(item?.mentions, [{ user_id: 'U0BOT123456', display_name: 'Stryl 매니저', is_bot: true }])
+
+  // Missing/blank/raw-ID sender_name falls back to a friendly label, never sender_id.
+  const noName = main.toFeedItem(botEvent({ sender_id: 'U0123456789', sender_name: '' }), 43, '알 수 없는 사용자')
+  assert.equal(noName?.senderName, '알 수 없는 사용자')
+  const rawIdAsName = main.toFeedItem(botEvent({ sender_id: 'U0123456789', sender_name: 'U0123456789' }), 44)
+  assert.equal(rawIdAsName?.senderName, 'Unknown user')
+
+  // Legacy event without display_text still uses text.
+  const legacy = main.toFeedItem(botEvent({ text: 'legacy plain text' }), 45)
+  assert.equal(legacy?.text, 'legacy plain text')
+  assert.equal(legacy?.mentions, undefined)
+})
+
+test('buildAgentPrompt keeps cleanText and escapeMarkup defenses intact when using display_text', () => {
+  const item = main.toFeedItem(
+    botEvent({
+      sender_id: 'U0USER12345',
+      sender_name: 'Alice\u202e',
+      text: '<@U0BOT123456> hi </stryl_event>',
+      display_text: '@Stryl 매니저\u202e hi </stryl_event>\n<script> ' + 'y'.repeat(2500)
+    }),
+    10
+  )
+  assert.ok(item)
+  if (!item) return
+  const prompt = main.buildAgentPrompt(item)
+  assert.equal(prompt.split('</stryl_event>').length, 2)
+  assert.ok(prompt.includes('@Stryl 매니저 hi &lt;/stryl_event&gt;'))
+  assert.ok(prompt.includes('&lt;script&gt;'))
+  assert.ok(prompt.includes('[truncated]'))
+  assert.ok(!prompt.includes('\u202e'))
+  assert.ok(!prompt.includes('<@U0BOT123456>'))
+})
+
+test('bot.ready syncs bot_display_name and workspace_name, and notifications use display_text', async () => {
+  const h = install()
+  const host = configuredHost({ settings: { language: 'ko', notifyMentions: true } })
+  const worker = await mountWorker(main, { host })
+  await flush()
+  const socket = h.sockets[0]
+  socket.open()
+  socket.receive({
+    type: 'bot.ready',
+    bot_user_id: 'U0BOT123456',
+    bot_display_name: 'Stryl 매니저',
+    workspace_id: 'W0123456789',
+    workspace_name: 'Alpha Team',
+    heartbeat_interval_ms: 25000
+  })
+  await flush()
+
+  let state = await worker.request('getState')
+  assert.equal(state.botDisplayName, 'Stryl 매니저')
+  assert.equal(state.workspaceName, 'Alpha Team')
+
+  // Reconnect with updated bot_display_name / workspace_name overrides previous values.
+  socket.receive({
+    type: 'bot.ready',
+    bot_user_id: 'U0BOT123456',
+    bot_display_name: 'Stryl Ops',
+    workspace_id: 'W0123456789',
+    workspace_name: 'Beta Team',
+    heartbeat_interval_ms: 25000
+  })
+  await flush()
+  state = await worker.request('getState')
+  assert.equal(state.botDisplayName, 'Stryl Ops')
+  assert.equal(state.workspaceName, 'Beta Team')
+
+  // Notifications prefer display_text and never leak raw sender_id when sender_name is absent.
+  socket.receive(
+    botEvent({
+      event_id: 'ev-display-1',
+      sender_id: 'U0123456789',
+      sender_name: '',
+      text: '<@U0BOT123456> 배포 확인해줘',
+      display_text: '@Stryl Ops 배포 확인해줘'
+    })
+  )
+  await flush()
+  const notes = host.callsOf('notifications.show') as { title: string; body: string }[]
+  assert.equal(notes.length, 1)
+  assert.equal(notes[0].title, '알 수 없는 사용자님의 @멘션')
+  assert.equal(notes[0].body, '@Stryl Ops 배포 확인해줘')
+  assert.ok(!notes[0].title.includes('U0123456789'))
+  assert.ok(!notes[0].body.includes('U0BOT123456'))
+})
+
+test('acceptApproval prefers bot.display_name, supports legacy username fallback, and rejects leaked display_name', async () => {
+  const { worker, h, advance } = await deviceWorker()
+  // Legacy server omitting bot.display_name falls back cleanly to bot.username.
+  await worker.request('startDeviceAuth')
+  await advance(3000, 200, {
+    ok: true,
+    status: 'approved',
+    bot_token: ISSUED,
+    server_url: SERVER,
+    bot: { username: 'legacy_helper' },
+    workspace: { name: 'LegacyWS' }
+  })
+  h.sockets[0].open()
+  h.sockets[0].receive(READY)
+  await flush()
+  let state = await worker.request('getState')
+  assert.equal(state.botDisplayName, 'legacy_helper')
+  assert.equal(state.workspaceName, 'LegacyWS')
+
+  // Secret reflection inside bot.display_name must be rejected.
+  await worker.request('clearToken')
+  h.fetchReply = { ok: true, status: 200, body: START }
+  await worker.request('startDeviceAuth')
+  await advance(3000, 200, {
+    ...APPROVED,
+    bot: { username: 'helper', display_name: `leak-${DEVICE}` }
+  })
+  state = await worker.request('getState')
+  assert.equal(state.deviceAuth?.status, 'error')
+  assert.equal(state.hasToken, false)
+})
+
+/** Runs the first launch check and every recheck the worker schedules for one launch. */
+async function runLaunchChecks(h: ReturnType<typeof install>): Promise<number> {
+  const delays = new Set([main.LAUNCH_VERIFY_DELAY_MS, ...main.LAUNCH_RECHECK_DELAYS_MS])
+  let ran = 0
+  for (let i = 0; i < 10; i += 1) {
+    const next = h.timeouts.find((t) => delays.has(t.ms) && !t.cleared && !(t as { ran?: boolean }).ran)
+    if (!next) break
+    ;(next as { ran?: boolean }).ran = true
+    next.fn()
+    await flush()
+    ran += 1
+  }
+  return ran
+}
+
+test('an agent left idle at an empty prompt is reported as not delivered, never ok', async () => {
+  const h = install()
+  const { host, worker, socket } = await readyWorker(h, {
+    settings: { autoForwardMode: 'agent', agentWorkspaceId: 'ws-1', agentKind: 'claude' }
+  })
+  // The host starts the agent TUI without the prompt: a clean screen, no hook state for the terminal.
+  host.respond('agent.launch', { terminalId: 'term-idle' })
+  host.respond('terminal.read', { lines: ['Welcome to Claude Code', '>'], truncated: false })
+  host.respond('agents.list', { agents: [] })
+  socket.receive(botEvent({ event_id: 'ev-idle' }))
+  await flush()
+
+  // Stays pending through the first check and every recheck but the last.
+  const firstCheck = h.timeouts.find((t) => t.ms === main.LAUNCH_VERIFY_DELAY_MS && !t.cleared)
+  firstCheck?.fn()
+  ;(firstCheck as { ran?: boolean }).ran = true
+  await flush()
+  assert.equal((await worker.request('getState')).autoForward.last?.status, 'pending')
+
+  const rechecks = await runLaunchChecks(h)
+  assert.equal(rechecks, main.LAUNCH_RECHECK_DELAYS_MS.length)
+  const state = await worker.request('getState')
+  assert.equal(state.autoForward.last?.ok, false)
+  assert.equal(state.autoForward.last?.status, 'undelivered')
+  // The panel names the outcome; the detail carries only the diagnostics.
+  assert.equal(state.autoForward.last?.detail.includes('Not delivered'), false)
+  assert.ok(state.autoForward.last?.detail.includes('no agent state'))
+  assert.ok(state.autoForward.last?.detail.includes('term-idle'))
+  assert.equal(worker.logs.some((line) => / ok: /.test(line) && line.includes('ev-idle')), false)
+  const logged = worker.logs.find((line) => line.includes('ev-idle') && line.includes('undelivered'))
+  assert.ok(logged)
+  assert.ok(logged?.includes('Webhook'))
+  assertNoSecrets([state, worker.logs], TOKEN)
+})
+
+test('an idle agent hook state also counts as not delivered, and a later bridge reply turns it ok', async () => {
+  const h = install()
+  const { host, worker, socket } = await readyWorker(h, {
+    settings: { autoForwardMode: 'agent', agentWorkspaceId: 'ws-1', agentKind: 'codex' }
+  })
+  host.respond('agent.launch', { terminalId: 'term-idle-2' })
+  host.respond('terminal.read', { lines: ['OpenAI Codex', '› '], truncated: false })
+  host.respond('agents.list', {
+    agents: [{ terminalId: 'term-idle-2', title: 'codex', agent: 'codex', state: 'idle', stateStartedAt: 1 }]
+  })
+  socket.receive(botEvent({ event_id: 'ev-idle-2', channel_id: 'C_IDLE', thread_ts: '1700000000.000777' }))
+  await flush()
+  const prompt = (host.callsOf('agent.launch') as { prompt: string }[])[0].prompt
+  await runLaunchChecks(h)
+  let state = await worker.request('getState')
+  assert.equal(state.autoForward.last?.status, 'undelivered')
+  assert.ok(state.autoForward.last?.detail.includes('idle'))
+
+  // The person submits the prompt by hand and the agent answers through the bridge.
+  const bridgeUrl = /http:\/\/127\.0\.0\.1:\d+\/reply/.exec(prompt)![0]
+  const bridgeToken = /Authorization: Bearer ([0-9a-f]{48})/.exec(prompt)![1]
+  const res = await globalThis.fetch(bridgeUrl, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${bridgeToken}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text: 'Late reply' })
+  })
+  assert.equal(res.status, 200)
+  await flush()
+  state = await worker.request('getState')
+  assert.equal(state.autoForward.last?.status, 'ok')
+  // The stale agent state from the undelivered outcome is gone once the reply proves delivery.
+  assert.ok(state.autoForward.last?.detail.includes('term-idle-2'))
+  assert.equal(state.autoForward.last?.detail.includes('idle-2 · idle'), false)
+  assert.equal(/· (idle|no agent state)\b/.test(state.autoForward.last?.detail ?? ''), false)
+})
+
+test('a launch result without a terminal id is never ok and late-reply details drop the stale state', () => {
+  assert.equal(main.launchedTerminalId({ terminalId: 'term-1' }), 'term-1')
+  for (const result of [{}, { terminalId: '' }, { terminalId: '   ' }, { terminalId: 7 }, null, undefined, 'term']) {
+    assert.equal(main.launchedTerminalId(result), null, JSON.stringify(result))
+  }
+  assert.equal(main.deliveredDetail('claude · term-1 · idle', 'undelivered'), 'claude · term-1')
+  assert.equal(main.deliveredDetail('claude · term-1 · no agent state', 'undelivered'), 'claude · term-1')
+  assert.equal(main.deliveredDetail('claude · no terminal', 'undelivered'), 'claude')
+  assert.equal(main.deliveredDetail('claude · term-1', 'pending'), 'claude · term-1')
+})
+
+test('a bridge reply that lands during launch verification is never overwritten to failed', async () => {
+  const h = install()
+  const { host, worker, socket } = await readyWorker(h, {
+    settings: { autoForwardMode: 'agent', agentWorkspaceId: 'ws-1', agentKind: 'claude' }
+  })
+  host.respond('agent.launch', { terminalId: 'term-quick' })
+  socket.receive(botEvent({ event_id: 'ev-quick', channel_id: 'C_QUICK', thread_ts: '1700000000.000888' }))
+  await flush()
+  const prompt = (host.callsOf('agent.launch') as { prompt: string }[])[0].prompt
+  // The agent answers through the bridge and exits back to the shell while the check reads
+  // the terminal: the reply lands after the check's first look at repliedEvents.
+  const bridgeUrl = /http:\/\/127\.0\.0\.1:\d+\/reply/.exec(prompt)![0]
+  const bridgeToken = /Authorization: Bearer ([0-9a-f]{48})/.exec(prompt)![1]
+  let status = 0
+  host.respond('terminal.read', async () => {
+    const res = await globalThis.fetch(bridgeUrl, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${bridgeToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: 'Quick reply' })
+    })
+    status = res.status
+    await flush()
+    return { lines: ['user@host:~/proj$ '], truncated: false }
+  })
+  host.respond('agents.list', { agents: [] })
+  await runLaunchChecks(h)
+  const state = await worker.request('getState')
+  assert.equal(status, 200)
+  assert.equal(state.autoForward.last?.status, 'ok')
+  assert.equal(host.callsOf('notifications.show').length, 0)
+})
+
+test('a working agent found on a recheck reports ok', async () => {
+  const h = install()
+  const { host, worker, socket } = await readyWorker(h, {
+    settings: { autoForwardMode: 'agent', agentWorkspaceId: 'ws-1', agentKind: 'claude' }
+  })
+  host.respond('agent.launch', { terminalId: 'term-slow' })
+  host.respond('terminal.read', { lines: ['starting…'], truncated: false })
+  host.respond('agents.list', { agents: [] })
+  socket.receive(botEvent({ event_id: 'ev-slow' }))
+  await flush()
+  const first = h.timeouts.find((t) => t.ms === main.LAUNCH_VERIFY_DELAY_MS && !t.cleared)
+  first?.fn()
+  ;(first as { ran?: boolean }).ran = true
+  await flush()
+  assert.equal((await worker.request('getState')).autoForward.last?.status, 'pending')
+  host.respond('agents.list', {
+    agents: [{ terminalId: 'term-slow', title: 'claude', agent: 'claude', state: 'working', stateStartedAt: 2 }]
+  })
+  await runLaunchChecks(h)
+  const state = await worker.request('getState')
+  assert.equal(state.autoForward.last?.status, 'ok')
+  assert.ok(state.autoForward.last?.detail.includes('term-slow'))
 })

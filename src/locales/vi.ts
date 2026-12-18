@@ -50,7 +50,7 @@ export default {
   load: "Tải không gian",
   agentLabel: "Tác tử",
   channels: "Chỉ các kênh này",
-  all: "Tất cả (hoặc C123, C456)",
+  all: "Tất cả kênh (ID kênh cách nhau bằng dấu phẩy)",
   saveChannels: "Lưu kênh",
   limit: "Chưa chuyển tiếp. Tối đa {n} mỗi phút, bỏ qua phần dư.",
   dropped: "Số sự kiện bỏ qua do giới hạn: {n}.",
@@ -79,7 +79,7 @@ export default {
   deleted: "Bot đã bị xóa. Hãy tạo bot mới.",
   switchServer: "Xóa token trước khi đổi máy chủ.",
   retry: "Thử lại sau {n} giây.",
-  badChannels: "Danh sách sai. Ví dụ C123, C456.",
+  badChannels: "Danh sách kênh cho phép không hợp lệ. Phân tách ID kênh bằng dấu phẩy.",
   needHook: "Lưu URL webhook trước.",
   launchError: "Không thể khởi chạy tác tử",
   timeout: "không phản hồi trong {n} giây",
@@ -90,5 +90,12 @@ export default {
   agentAutoOption: "Tự động (mặc định của bot)",
   resolvedAgentHint: "Đang dùng {agent}",
   forwardPending: "Đang kiểm tra khởi chạy tác nhân…",
-  forwardFailedAlert: "Stryl Bot: không thể khởi chạy {agent}"
+  forwardFailedAlert: "Stryl Bot: không thể khởi chạy {agent}",
+  unknownSender: "Người dùng không xác định",
+  savedWorkspace: "Không gian làm việc đã lưu (tải để xem)",
+  channelsAdvanced: "Bộ lọc kênh (nâng cao)",
+  allChannelsSummary: "Tất cả kênh",
+  channelsFiltered: "Giới hạn ở {n} kênh",
+  notDelivered: "Chưa gửi được: tác tử đã mở nhưng lời nhắc không đến",
+  notDeliveredHint: "Orca khởi chạy tác tử mà không có lời nhắc nên nó đang chờ ở ô nhập trống và sẽ không trả lời. Hãy chuyển trả lời tự động sang Webhook cho đến khi Orca sửa việc truyền lời nhắc."
 } satisfies Messages

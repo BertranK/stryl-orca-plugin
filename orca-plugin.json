@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "stryl-bot",
   "name": "Stryl Bot",
-  "version": "0.3.0",
+  "version": "0.3.2",
   "description": "Connects Orca to Stryl with a live @mention and DM feed, desktop notifications, quick replies and the Stryl MCP server. Orca agents reply automatically by default. Switch to Off or Webhook anytime.",
   "license": "Apache-2.0",
   "engines": {
@@ -89,12 +89,11 @@
       },
       {
         "key": "autoForwardChannels",
-        "title": "Auto-reply channels",
+        "title": "Auto-reply channels (advanced)",
         "description": "Optional channel ids, separated by commas. When set, only @mentions and DMs in these channels are forwarded; empty forwards every channel.",
         "type": "string",
         "default": "",
-        "maxLength": 4096,
-        "placeholder": "C123, C456"
+        "maxLength": 4096
       }
     ],
     "statusBarItems": [

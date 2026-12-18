@@ -50,7 +50,7 @@ export default {
   load: "載入工作區",
   agentLabel: "代理",
   channels: "僅限以下頻道",
-  all: "所有頻道（或 C123, C456）",
+  all: "所有頻道（以逗號分隔的頻道 ID）",
   saveChannels: "儲存頻道",
   limit: "尚無轉送紀錄。每分鐘最多 {n} 則，超過將捨棄。",
   dropped: "已捨棄 {n} 則超限事件。",
@@ -79,7 +79,7 @@ export default {
   deleted: "機器人已刪除，請重新建立。",
   switchServer: "變更伺服器前請清除權杖。",
   retry: "{n} 秒後重試。",
-  badChannels: "頻道清單無效。範例 C123, C456",
+  badChannels: "頻道允許清單無效。請以逗號分隔頻道 ID。",
   needHook: "請先儲存 Webhook URL。",
   launchError: "代理啟動失敗",
   timeout: "{n} 秒內無回應",
@@ -90,5 +90,12 @@ export default {
   agentAutoOption: "自動（機器人預設）",
   resolvedAgentHint: "目前使用：{agent}",
   forwardPending: "正在檢查代理啟動…",
-  forwardFailedAlert: "Stryl Bot：{agent} 啟動失敗"
+  forwardFailedAlert: "Stryl Bot：{agent} 啟動失敗",
+  unknownSender: "未知使用者",
+  savedWorkspace: "已儲存的工作區（點擊載入檢視）",
+  channelsAdvanced: "頻道篩選（進階）",
+  allChannelsSummary: "所有頻道",
+  channelsFiltered: "已限制為 {n} 個頻道",
+  notDelivered: "未送達：代理已開啟，但提示詞未送達",
+  notDeliveredHint: "Orca 啟動代理時沒有傳入提示詞，它停在空白輸入處，不會回覆。在 Orca 修正提示詞傳遞之前，請將自動回覆切換為 Webhook。"
 } satisfies Messages

@@ -13,11 +13,22 @@ test('the Stryl Web locales have exactly the English keys and placeholders', () 
     const description = translate(resolveLocale(locale), 'description', { off: messages.off, webhook: messages.webhook })
     assert.ok(description.includes(messages.off) && description.includes(messages.webhook), locale)
     assert.ok(messages.focusedWorkspace !== messages.pick, locale)
-    for (const key of ['agentAutoOption', 'resolvedAgentHint', 'forwardPending', 'forwardFailedAlert'] as const) {
+    for (const key of ['agentAutoOption', 'resolvedAgentHint', 'forwardPending', 'forwardFailedAlert', 'unknownSender', 'savedWorkspace', 'channelsAdvanced', 'allChannelsSummary', 'channelsFiltered'] as const) {
       assert.ok(messages[key].trim(), `${locale}.${key}`)
     }
     assert.ok(messages.resolvedAgentHint.includes('{agent}'), `${locale}.resolvedAgentHint`)
     assert.ok(messages.forwardFailedAlert.includes('{agent}'), `${locale}.forwardFailedAlert`)
+    assert.ok(messages.channelsFiltered.includes('{n}'), `${locale}.channelsFiltered`)
+    const filteredText = translate(resolveLocale(locale), 'channelsFiltered', { n: 2 })
+    assert.ok(filteredText.includes('2') && !filteredText.includes('{n}'), `${locale}.channelsFiltered.interpolate`)
+    for (const key of ['all', 'badChannels', 'allChannelsSummary', 'channelsAdvanced', 'savedWorkspace'] as const) {
+      assert.ok(!/C123|C456/.test(messages[key]), `${locale}.${key} must not expose raw channel ID examples`)
+    }
+    if (locale !== 'en') {
+      for (const key of ['unknownSender', 'savedWorkspace', 'channelsAdvanced', 'allChannelsSummary', 'channelsFiltered'] as const) {
+        assert.notEqual(messages[key], catalogs.en[key], `${locale}.${key} should be translated`)
+      }
+    }
     for (const key of keys) {
       assert.ok(messages[key].trim(), `${locale}.${key}`)
       assert.deepEqual(placeholders(messages[key]), placeholders(catalogs.en[key]), `${locale}.${key}`)

@@ -11,13 +11,17 @@ import type { OrcaWorkerApi } from 'orca/worker'
 import {
   AUTO_FORWARD_MODES,
   AUTO_AGENT,
+  BIDI_CONTROL_PATTERN,
   FALLBACK_AGENT_KIND,
   isAgentSelectionKind,
+  isRawUserId,
   isSafeId,
   parseChannelList,
   parseServerUrl,
   parseWebhookUrl,
   redact,
+  resolveBotDisplayName,
+  sanitizeDisplayLabel,
   toAgentKind,
   toAutoForwardMode,
   type AgentKind,
@@ -37,6 +41,9 @@ import {
   WORKSPACE_OPTION_LIMIT,
   type ActionResult,
   type AutoForwardInput,
+  type BotEvent,
+  type BotEventMention,
+  type BotReady,
   type BotState,
   type ConnectionStatus,
   type DeviceAuthState,
@@ -110,11 +117,21 @@ export function setDependencies(next: Partial<Dependencies> | null): void {
   overrides = next
 }
 
-export const CLIENT_VERSION = '0.3.0'
+export const CLIENT_VERSION = '0.3.2'
 export const DEFAULT_HEARTBEAT_MS = 25_000
 export const BACKOFF_BASE_MS = 1_000
 export const BACKOFF_MAX_MS = 60_000
 export const LAUNCH_VERIFY_DELAY_MS = 3_500
+/**
+ * Later checks after the first one, while the agent shows no sign of working on the prompt.
+ * The forward stays pending until a check sees the agent work or the last one gives up.
+ */
+export const LAUNCH_RECHECK_DELAYS_MS: readonly number[] = [6_500, 10_000]
+/**
+ * Orca agent hook states that prove a turn ran, so the prompt reached the agent. An agent left
+ * idle at an empty prompt (the launch dropped the prompt) has no hook entry at all.
+ */
+const AGENT_TURN_STATES = new Set(['working', 'blocked', 'waiting', 'done'])
 /** Close codes after which reconnecting would only fail again: the person must act. */
 export const AUTH_CLOSE_CODES: Record<number, MessageKey> = {
   4001: 'revoked',
@@ -133,24 +150,61 @@ function str(value: unknown): string | null {
   return typeof value === 'string' && value.length > 0 ? value : null
 }
 
+function parseMentions(raw: unknown): BotEventMention[] | undefined {
+  if (!Array.isArray(raw)) return undefined
+  const out: BotEventMention[] = []
+  for (const entry of raw.slice(0, 50)) {
+    if (!entry || typeof entry !== 'object') continue
+    const rec = entry as Record<string, unknown>
+    const userId = str(rec.user_id)
+    const displayName = sanitizeDisplayLabel(rec.display_name, 120)
+    if (!userId || !displayName) continue
+    out.push({
+      user_id: userId,
+      display_name: displayName,
+      ...(typeof rec.is_bot === 'boolean' ? { is_bot: rec.is_bot } : {})
+    })
+  }
+  return out
+}
+
 /** Turns a `bot.event` message into a feed item, or null when it is malformed. */
-export function toFeedItem(msg: Record<string, unknown>, receivedAt: number): FeedItem | null {
-  const event = msg.event
+export function toFeedItem(
+  msg: BotEvent | Record<string, unknown>,
+  receivedAt: number,
+  fallbackSenderName = 'Unknown user'
+): FeedItem | null {
+  const rawMsg = msg as Record<string, unknown>
+  const event = rawMsg.event
   if (event !== 'mention' && event !== 'dm') return null
-  const eventId = str(msg.event_id)
-  const channelId = str(msg.channel_id)
+  const eventId = str(rawMsg.event_id)
+  const channelId = str(rawMsg.channel_id)
   if (!eventId || !channelId) return null
+  const cleanedSender = sanitizeDisplayLabel(rawMsg.sender_name, 120)
+  const senderName =
+    cleanedSender && !isRawUserId(cleanedSender)
+      ? cleanedSender
+      : sanitizeDisplayLabel(fallbackSenderName, 120) ?? 'Unknown user'
+  const rawText =
+    typeof rawMsg.display_text === 'string'
+      ? rawMsg.display_text
+      : typeof rawMsg.text === 'string'
+        ? rawMsg.text
+        : ''
+  const text = rawText.replace(BIDI_CONTROL_PATTERN, '').slice(0, 4000)
+  const mentions = parseMentions(rawMsg.mentions)
   return {
     eventId,
     event,
-    workspaceId: str(msg.workspace_id) ?? '',
+    workspaceId: str(rawMsg.workspace_id) ?? '',
     channelId,
-    messageId: str(msg.message_id) ?? '',
-    threadTs: str(msg.thread_ts),
-    senderId: str(msg.sender_id) ?? '',
-    senderName: str(msg.sender_name) ?? str(msg.sender_id) ?? 'someone',
-    text: typeof msg.text === 'string' ? msg.text.slice(0, 4000) : '',
-    createdAt: str(msg.created_at) ?? '',
+    messageId: str(rawMsg.message_id) ?? '',
+    threadTs: str(rawMsg.thread_ts),
+    senderId: str(rawMsg.sender_id) ?? '',
+    senderName,
+    text,
+    ...(mentions !== undefined ? { mentions } : {}),
+    createdAt: str(rawMsg.created_at) ?? '',
     receivedAt
   }
 }
@@ -180,9 +234,11 @@ function escapeMarkup(value: string): string {
     .replace(/"/g, '&quot;')
 }
 
-/** Drops control characters other than tab and newline, and caps the length. */
+/** Drops control and BiDi characters other than tab and newline, and caps the length. */
 function cleanText(value: string, limit: number): string {
-  const text = value.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '')
+  const text = value
+    .replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, '')
+    .replace(BIDI_CONTROL_PATTERN, '')
   return text.length > limit ? `${text.slice(0, limit)}… [truncated]` : text
 }
 
@@ -229,6 +285,25 @@ export function detectLaunchFailure(lines: readonly string[]): LaunchFailureChec
     return { reason: lastLine.slice(0, 160), shellPromptOnly: true }
   }
   return null
+}
+
+/**
+ * The terminal an `agent.launch` result names, or null when it names none: then nothing can be
+ * checked, so the forward must be reported as not delivered, never as ok.
+ */
+export function launchedTerminalId(result: unknown): string | null {
+  const id = result && typeof result === 'object' ? (result as { terminalId?: unknown }).terminalId : undefined
+  return typeof id === 'string' && id.trim() ? id : null
+}
+
+/**
+ * The detail to keep when a pending or undelivered forward turns ok: an undelivered detail ends
+ * with the agent state that is no longer true (`· idle`, `· no agent state`, `· no terminal`).
+ */
+export function deliveredDetail(detail: string, status: ForwardStatus | undefined): string {
+  if (status !== 'undelivered') return detail
+  const parts = detail.split(' · ')
+  return parts.length > 1 ? parts.slice(0, -1).join(' · ') : detail
 }
 
 /**
@@ -355,6 +430,7 @@ class StrylBot {
   private lastForward: (ForwardResult & { status: ForwardStatus; key: MessageKey; count?: number }) | null = null
   private deviceSession: DeviceSession | null = null
   private deviceAuth: DeviceAuthState | null = null
+  private botDisplayName: string | null = null
   private botUsername: string | null = null
   private workspaceName: string | null = null
   private replyBridge: ReplyBridge | null = null
@@ -471,6 +547,10 @@ class StrylBot {
       language: this.language,
       status: this.status,
       deviceAuth: this.deviceAuth,
+      botDisplayName: resolveBotDisplayName({
+        botDisplayName: this.botDisplayName,
+        botUsername: this.botUsername
+      }),
       botUsername: this.botUsername,
       workspaceName: this.workspaceName,
       detail: this.statusDetail(),
@@ -652,11 +732,16 @@ class StrylBot {
     }
     switch (msg.type) {
       case 'bot.ready': {
-        this.botUserId = str(msg.bot_user_id)
-        this.workspaceId = str(msg.workspace_id)
+        const ready = msg as Partial<BotReady>
+        this.botUserId = str(ready.bot_user_id)
+        this.workspaceId = str(ready.workspace_id)
+        const readyBotName = sanitizeDisplayLabel(ready.bot_display_name)
+        if (readyBotName) this.botDisplayName = readyBotName
+        const readyWorkspaceName = sanitizeDisplayLabel(ready.workspace_name)
+        if (readyWorkspaceName) this.workspaceName = readyWorkspaceName
         this.attempt = 0
         this.lastPongAt = this.deps.now()
-        const interval = Number(msg.heartbeat_interval_ms)
+        const interval = Number(ready.heartbeat_interval_ms)
         this.startHeartbeat(
           Number.isFinite(interval) && interval >= 1_000 && interval <= 300_000
             ? interval
@@ -678,7 +763,7 @@ class StrylBot {
 
   private async onBotEvent(msg: Record<string, unknown>): Promise<void> {
     await this.loadFeed()
-    const item = toFeedItem(msg, this.deps.now())
+    const item = toFeedItem(msg, this.deps.now(), this.t('unknownSender'))
     if (!item) return
     if (this.seen.has(item.eventId)) return
     this.seen.add(item.eventId)
@@ -720,6 +805,8 @@ class StrylBot {
   private forwardResult(): ForwardResult | null {
     if (!this.lastForward) return null
     const { key, count, detail, ...result } = this.lastForward
+    // The panel names an undelivered forward itself: repeating the label in the detail is noise.
+    if (result.status === 'undelivered') return { ...result, detail: detail.slice(0, 300) }
     const label = this.t(key, count === undefined ? {} : { n: count })
     return { ...result, detail: [label, detail].filter(Boolean).join(' · ').slice(0, 300) }
   }
@@ -737,8 +824,9 @@ class StrylBot {
     const safe = redact(typeof diagnostic === 'string' ? diagnostic : '', ...secrets).slice(0, 300)
     this.lastForward = { at: this.deps.now(), ok, status, target, eventId: item.eventId, key, count, detail: safe }
     const description = translate('en', key, count === undefined ? {} : { n: count })
-    const logOutcome = status === 'pending' ? 'pending' : ok ? 'ok' : 'failed'
-    this.log(`auto-forward ${target} ${item.eventId}: ${logOutcome}: ${description} ${safe}`)
+    const logOutcome = status === 'pending' || status === 'undelivered' ? status : ok ? 'ok' : 'failed'
+    const hint = status === 'undelivered' ? ` (${translate('en', 'notDeliveredHint')})` : ''
+    this.log(`auto-forward ${target} ${item.eventId}: ${logOutcome}: ${description} ${safe}${hint}`)
   }
 
   /** Hands one new event to the webhook or agent bridge, after every loop and flood guard. */
@@ -827,8 +915,9 @@ class StrylBot {
             const oldest = this.repliedEvents.values().next().value
             if (oldest !== undefined) this.repliedEvents.delete(oldest)
           }
-          if (this.lastForward?.eventId === eventId && this.lastForward.status === 'pending') {
-            this.recordForward('agent', { eventId } as FeedItem, 'ok', 'agent', this.lastForward.detail)
+          const status = this.lastForward?.status
+          if (this.lastForward?.eventId === eventId && (status === 'pending' || status === 'undelivered')) {
+            this.recordForward('agent', { eventId } as FeedItem, 'ok', 'agent', deliveredDetail(this.lastForward.detail, status))
             void this.publish()
           }
         }
@@ -849,17 +938,57 @@ class StrylBot {
       .catch(() => undefined)
   }
 
+  private scheduleLaunchVerify(
+    item: FeedItem,
+    workspaceId: string,
+    agentKind: AgentKind,
+    terminalId: string,
+    bridgeToken: string | undefined,
+    attempt: number
+  ): void {
+    const delay = attempt === 0 ? LAUNCH_VERIFY_DELAY_MS : LAUNCH_RECHECK_DELAYS_MS[attempt - 1]
+    const timer = this.deps.setTimeout(() => {
+      this.launchVerifyTimers.delete(timer)
+      void this.verifyAgentLaunch(item, workspaceId, agentKind, terminalId, bridgeToken, attempt)
+    }, delay)
+    this.launchVerifyTimers.add(timer)
+  }
+
+  /** Records an outcome for the event, or only logs it when a newer forward owns the panel. */
+  private settleForward(
+    item: FeedItem,
+    status: ForwardStatus,
+    key: MessageKey,
+    detail: string,
+    ...secrets: (string | null | undefined)[]
+  ): boolean {
+    if (!this.lastForward || this.lastForward.eventId === item.eventId) {
+      this.recordForward('agent', item, status, key, detail, ...secrets)
+      return true
+    }
+    const hint = status === 'undelivered' ? ` (${translate('en', 'notDeliveredHint')})` : ''
+    this.log(`auto-forward agent ${item.eventId}: ${status}: ${translate('en', key)} ${detail}${hint}`, ...secrets)
+    return false
+  }
+
+  /**
+   * Success needs positive evidence: a reply through the bridge, or an Orca agent hook state for
+   * the launched terminal. A clean terminal alone is not enough, because the host can start the
+   * agent without its prompt and leave it idle at an empty input.
+   */
   private async verifyAgentLaunch(
     item: FeedItem,
     workspaceId: string,
     agentKind: AgentKind,
     terminalId: string,
-    bridgeToken?: string
+    bridgeToken?: string,
+    attempt = 0
   ): Promise<void> {
     if (this.stopped) return
     const token = await this.token()
+    const pendingHere = () => this.lastForward?.eventId === item.eventId && this.lastForward.status === 'pending'
     if (this.repliedEvents.has(item.eventId)) {
-      if (this.lastForward?.eventId === item.eventId && this.lastForward.status === 'pending') {
+      if (pendingHere()) {
         this.recordForward('agent', item, 'ok', 'agent', `${agentKind} · ${terminalId}`, token, bridgeToken)
         await this.publish()
       }
@@ -870,35 +999,38 @@ class StrylBot {
       .catch(() => null)
     if (this.stopped) return
     const lines = Array.isArray(read?.lines) ? read.lines : []
-    let failure = detectLaunchFailure(lines)
-    if (failure?.shellPromptOnly) {
-      const agentsRes = await this.orca.host.call('agents.list', { workspaceId }).catch(() => null)
-      if (this.stopped) return
-      const agents = Array.isArray(agentsRes?.agents) ? agentsRes.agents : []
-      const stillRunning = agents.some(
-        (entry) =>
-          entry &&
-          entry.terminalId === terminalId &&
-          (entry.state === 'working' || entry.state === 'waiting' || entry.state === 'blocked')
-      )
-      if (stillRunning) failure = null
-    }
-    if (failure) {
+    const failure = detectLaunchFailure(lines)
+    const agentsRes = await this.orca.host.call('agents.list', { workspaceId }).catch(() => null)
+    if (this.stopped) return
+    const agents = Array.isArray(agentsRes?.agents) ? agentsRes.agents : []
+    const entry = agents.find((candidate) => candidate && candidate.terminalId === terminalId)
+    const turnRan = typeof entry?.state === 'string' && AGENT_TURN_STATES.has(entry.state)
+    // A reply through the bridge, even one that arrived during the reads above, proves delivery.
+    const replied = this.repliedEvents.has(item.eventId)
+    if (failure && !replied && !(failure.shellPromptOnly && turnRan)) {
       if (bridgeToken) this.replyBridge?.revoke(bridgeToken)
       const detail = `${agentKind} · ${terminalId} · ${failure.reason}`
-      if (!this.lastForward || this.lastForward.eventId === item.eventId) {
-        this.recordForward('agent', item, 'failed', 'launchError', detail, token, bridgeToken)
-      } else {
-        this.log(`auto-forward agent ${item.eventId}: failed: ${detail}`, token, bridgeToken)
-      }
+      this.settleForward(item, 'failed', 'launchError', detail, token, bridgeToken)
       await this.notifyLaunchFailure(agentKind, failure.reason, token, bridgeToken)
       await this.publish()
       return
     }
-    if (this.lastForward?.eventId === item.eventId && this.lastForward.status === 'pending') {
-      this.recordForward('agent', item, 'ok', 'agent', `${agentKind} · ${terminalId}`, token, bridgeToken)
-      await this.publish()
+    if (turnRan || replied) {
+      if (pendingHere()) {
+        this.recordForward('agent', item, 'ok', 'agent', `${agentKind} · ${terminalId}`, token, bridgeToken)
+        await this.publish()
+      }
+      return
     }
+    if (attempt < LAUNCH_RECHECK_DELAYS_MS.length) {
+      this.scheduleLaunchVerify(item, workspaceId, agentKind, terminalId, bridgeToken, attempt + 1)
+      return
+    }
+    // The bridge grant stays valid: if the person submits the prompt by hand and the agent
+    // replies through the bridge, the outcome still turns into ok.
+    const state = typeof entry?.state === 'string' ? entry.state.slice(0, 32) : 'no agent state'
+    this.settleForward(item, 'undelivered', 'notDelivered', `${agentKind} · ${terminalId} · ${state}`, token, bridgeToken)
+    await this.publish()
   }
 
   private async forwardToAgent(item: FeedItem, settings: BotSettings): Promise<void> {
@@ -931,16 +1063,13 @@ class StrylBot {
         agent: agentKind,
         prompt: buildAgentPrompt(item, grant)
       })
-      const terminalId = typeof result?.terminalId === 'string' ? result.terminalId : ''
+      const terminalId = launchedTerminalId(result)
       if (terminalId) {
         this.recordForward('agent', item, 'pending', 'forwardPending', `${agentKind} · ${terminalId}`, token, grant?.token)
-        const timer = this.deps.setTimeout(() => {
-          this.launchVerifyTimers.delete(timer)
-          void this.verifyAgentLaunch(item, workspaceId, agentKind, terminalId, grant?.token)
-        }, LAUNCH_VERIFY_DELAY_MS)
-        this.launchVerifyTimers.add(timer)
+        this.scheduleLaunchVerify(item, workspaceId, agentKind, terminalId, grant?.token, 0)
       } else {
-        this.recordForward('agent', item, 'ok', 'agent', agentKind, token, grant?.token)
+        // Without a terminal there is nothing to check: never report that as delivered.
+        this.recordForward('agent', item, 'undelivered', 'notDelivered', `${agentKind} · no terminal`, token, grant?.token)
       }
     } catch (error) {
       if (grant) this.replyBridge?.revoke(grant.token)
@@ -1200,12 +1329,29 @@ class StrylBot {
   private async acceptApproval(session: DeviceSession, base: string, body: Record<string, unknown>): Promise<void> {
     const server = parseServerUrl(body.server_url)
     const token = body.bot_token
-    const username = (body.bot as { username?: unknown } | null)?.username
-    const workspace = (body.workspace as { name?: unknown } | null)?.name
-    if (!server.ok || server.baseUrl !== new URL(base).origin || body.server_url !== server.baseUrl ||
-        typeof token !== 'string' || !/^bot_\S{1,4092}$/.test(token) || token.includes(session.code) ||
-        typeof username !== 'string' || !username || typeof workspace !== 'string' || !workspace ||
-        [username, workspace].some((name) => name.includes(session.code) || name.includes(token))) {
+    const botObj =
+      body.bot && typeof body.bot === 'object'
+        ? (body.bot as { username?: unknown; display_name?: unknown })
+        : null
+    const rawUsername = typeof botObj?.username === 'string' ? botObj.username : ''
+    const rawDisplayName = typeof botObj?.display_name === 'string' ? botObj.display_name : ''
+    const rawWorkspace = (body.workspace as { name?: unknown } | null)?.name
+    const username = sanitizeDisplayLabel(botObj?.username)
+    const displayName = sanitizeDisplayLabel(botObj?.display_name)
+    const resolvedBotName = displayName ?? username
+    const workspace = sanitizeDisplayLabel(rawWorkspace)
+    if (
+      !server.ok ||
+      server.baseUrl !== new URL(base).origin ||
+      body.server_url !== server.baseUrl ||
+      typeof token !== 'string' ||
+      !/^bot_\S{1,4092}$/.test(token) ||
+      token.includes(session.code) ||
+      !resolvedBotName ||
+      typeof rawWorkspace !== 'string' ||
+      !workspace ||
+      [rawUsername, rawDisplayName, rawWorkspace].some((name) => name.includes(session.code) || name.includes(token))
+    ) {
       throw new Error('Invalid approval.')
     }
     session.code = ''
@@ -1220,6 +1366,7 @@ class StrylBot {
     if (session !== this.deviceSession) return
     await this.orca.secrets.set(TOKEN_SECRET_KEY, token)
     if (session !== this.deviceSession) return
+    this.botDisplayName = resolvedBotName
     this.botUsername = username
     this.workspaceName = workspace
     this.endAuth()
@@ -1263,7 +1410,7 @@ class StrylBot {
     } catch (error) {
       return { ok: false, error: redact(`${this.t('failed')} ${(error as Error).message}`, token) }
     }
-    this.botUsername = this.workspaceName = null
+    this.botDisplayName = this.botUsername = this.workspaceName = null
     this.log('bot token saved')
     if (this.status === 'not_configured' || this.status === 'auth_failed') {
       this.setStatus('disconnected')
@@ -1276,7 +1423,7 @@ class StrylBot {
   async clearToken(): Promise<ActionResult> {
     if (this.deviceAuth?.status === 'saving') return { ok: false, error: this.t('saving') }
     await this.disconnect()
-    this.botUsername = this.workspaceName = null
+    this.botDisplayName = this.botUsername = this.workspaceName = null
     await this.orca.secrets.delete(TOKEN_SECRET_KEY).catch(() => undefined)
     this.setStatus('not_configured')
     return { ok: true }

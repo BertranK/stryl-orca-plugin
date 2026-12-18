@@ -246,3 +246,45 @@ export function parseChannelList(raw: unknown): string[] | null {
   if (ids.length > 200 || !ids.every((id) => ID_PATTERN.test(id))) return null
   return [...new Set(ids)]
 }
+
+/** Unicode BiDi control characters stripped from display labels and rendered text. */
+export const BIDI_CONTROL_PATTERN = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g
+
+/** Strict Crockford Base32 Stryl user/bot ID pattern (`U0` + 9 chars). */
+const RAW_USER_ID_PATTERN = /^U0[0-9A-HJKMNP-TV-Z]{9}$/
+
+/**
+ * Bot identity metadata shared across config/state boundaries.
+ * `botDisplayName` is primary; `botUsername` is kept strictly as a legacy read fallback.
+ */
+export interface BotIdentityConfig {
+  botDisplayName?: string | null
+  /** @deprecated Legacy config read fallback only. Never prefix with `@` in UI. */
+  botUsername?: string | null
+  workspaceName?: string | null
+}
+
+/** Returns true when `value` matches a raw Crockford Base32 Stryl user/bot ID (`U0...`). */
+export function isRawUserId(value: unknown): boolean {
+  return typeof value === 'string' && RAW_USER_ID_PATTERN.test(value.trim())
+}
+
+/** Strips Unicode control and BiDi characters from a display label and caps its length. */
+export function sanitizeDisplayLabel(raw: unknown, maxLength = 120): string | null {
+  if (typeof raw !== 'string') return null
+  const cleaned = raw
+    .replace(/[\u0000-\u001f\u007f-\u009f]/g, '')
+    .replace(BIDI_CONTROL_PATTERN, '')
+    .trim()
+  if (!cleaned) return null
+  return cleaned.slice(0, maxLength)
+}
+
+/**
+ * Resolves the user-facing bot display name, preferring `botDisplayName` and falling back
+ * to legacy `botUsername` only when `botDisplayName` is absent or blank.
+ */
+export function resolveBotDisplayName(config: BotIdentityConfig | null | undefined): string | null {
+  if (!config) return null
+  return sanitizeDisplayLabel(config.botDisplayName) ?? sanitizeDisplayLabel(config.botUsername)
+}

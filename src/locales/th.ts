@@ -50,7 +50,7 @@ export default {
   load: "โหลดพื้นที่ทำงาน",
   agentLabel: "เอเจนต์",
   channels: "เฉพาะช่องเหล่านี้",
-  all: "ทุกช่อง (หรือ C123, C456)",
+  all: "ทุกช่อง (รหัสช่องคั่นด้วยเครื่องหมายจุลภาค)",
   saveChannels: "บันทึกช่อง",
   limit: "ยังไม่ได้ส่งต่อ จำกัด {n} ครั้งต่อนาที ส่วนเกินจะถูกละทิ้ง",
   dropped: "ละทิ้ง {n} เหตุการณ์ที่เกินขีดจำกัด",
@@ -79,7 +79,7 @@ export default {
   deleted: "บอตถูกลบแล้ว สร้างใหม่",
   switchServer: "ลบโทเคนก่อนเปลี่ยนเซิร์ฟเวอร์",
   retry: "ลองใหม่ใน {n} วินาที",
-  badChannels: "รายการไม่ถูกต้อง เช่น C123, C456",
+  badChannels: "รายการช่องที่อนุญาตไม่ถูกต้อง โปรดคั่นรหัสช่องด้วยเครื่องหมายจุลภาค",
   needHook: "บันทึก URL เว็บฮุกก่อน",
   launchError: "เริ่มเอเจนต์ไม่สำเร็จ",
   timeout: "ไม่ตอบกลับภายใน {n} วินาที",
@@ -90,5 +90,12 @@ export default {
   agentAutoOption: "อัตโนมัติ (ค่าเริ่มต้นของบอท)",
   resolvedAgentHint: "กำลังใช้ {agent}",
   forwardPending: "กำลังตรวจสอบการเปิดใช้งานเอเจนต์…",
-  forwardFailedAlert: "Stryl Bot: เปิดใช้งาน {agent} ไม่สำเร็จ"
+  forwardFailedAlert: "Stryl Bot: เปิดใช้งาน {agent} ไม่สำเร็จ",
+  unknownSender: "ผู้ใช้ที่ไม่รู้จัก",
+  savedWorkspace: "พื้นที่ทำงานที่บันทึกไว้ (โหลดเพื่อดู)",
+  channelsAdvanced: "ตัวกรองช่อง (ขั้นสูง)",
+  allChannelsSummary: "ทุกช่อง",
+  channelsFiltered: "จำกัดเฉพาะ {n} ช่อง",
+  notDelivered: "ส่งไม่ถึง: เปิดเอเจนต์แล้วแต่พรอมต์ไปไม่ถึง",
+  notDeliveredHint: "Orca เริ่มเอเจนต์โดยไม่มีพรอมต์ เอเจนต์จึงรออยู่ที่ช่องป้อนว่างและจะไม่ตอบ เปลี่ยนการตอบอัตโนมัติเป็น Webhook จนกว่า Orca จะแก้การส่งพรอมต์"
 } satisfies Messages

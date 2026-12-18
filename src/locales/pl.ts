@@ -50,7 +50,7 @@ export default {
   load: "Wczytaj obszary",
   agentLabel: "Agent",
   channels: "Tylko te kanały",
-  all: "Wszystkie (lub C123, C456)",
+  all: "Wszystkie kanały (identyfikatory kanałów rozdzielone przecinkami)",
   saveChannels: "Zapisz kanały",
   limit: "Brak przekazań. Limit na minutę to {n}, reszta jest pomijana.",
   dropped: "Pominięte zdarzenia z powodu limitu: {n}.",
@@ -79,7 +79,7 @@ export default {
   deleted: "Bot usunięty. Utwórz nowy.",
   switchServer: "Usuń token przed zmianą serwera.",
   retry: "Ponowna próba za {n} s.",
-  badChannels: "Błędna lista. Przykład C123, C456.",
+  badChannels: "Nieprawidłowa lista dozwolonych kanałów. Rozdziel identyfikatory przecinkami.",
   needHook: "Najpierw zapisz URL webhooka.",
   launchError: "Błąd uruchamiania agenta",
   timeout: "brak odpowiedzi przez {n} s",
@@ -90,5 +90,12 @@ export default {
   agentAutoOption: "Automatycznie (domyślny bota)",
   resolvedAgentHint: "Używany: {agent}",
   forwardPending: "Sprawdzanie uruchomienia agenta…",
-  forwardFailedAlert: "Stryl Bot: nie udało się uruchomić {agent}"
+  forwardFailedAlert: "Stryl Bot: nie udało się uruchomić {agent}",
+  unknownSender: "Nieznany użytkownik",
+  savedWorkspace: "Zapisany obszar roboczy (załaduj, aby wyświetlić)",
+  channelsAdvanced: "Filtr kanałów (zaawansowane)",
+  allChannelsSummary: "Wszystkie kanały",
+  channelsFiltered: "Ograniczono do {n} kanału(ów)",
+  notDelivered: "Nie dostarczono: agent się otworzył, ale prompt do niego nie dotarł",
+  notDeliveredHint: "Orca uruchomiła agenta bez promptu, więc czeka z pustym polem i nie odpowie. Przełącz automatyczną odpowiedź na Webhook, dopóki Orca nie naprawi przekazywania promptu."
 } satisfies Messages

@@ -26,6 +26,7 @@ function baseState(overrides: Partial<BotState> = {}): BotState {
     language: 'auto',
     autoForward: bridge(),
     deviceAuth: null,
+    botDisplayName: null,
     botUsername: null,
     workspaceName: null,
     status: 'disconnected',
@@ -61,7 +62,7 @@ test('saves a token through the worker and clears the field', async () => {
   })
   const view = await mount(panel, { host })
   assert.ok(view.find({ text: 'Not set up' }) === null)
-  await view.toggle({ type: 'Collapsible' })
+  await view.toggle({ type: 'Collapsible', text: /Manual setup/ })
   await view.type({ label: 'Bot token' }, TOKEN)
   await view.press({ text: 'Save token' })
   assert.deepEqual(saved, [TOKEN])
@@ -116,8 +117,24 @@ test('device approval opens only on press, can reopen after cancellation and sto
     assert.ok(view.find({ text: new RegExp(status) }))
     assert.ok(view.find({ text: 'Connect with Stryl' }))
   }
-  await view.post('stateChanged', baseState({ status: 'connected', botUsername: 'helper', workspaceName: 'Alpha' }))
-  assert.ok(view.find({ text: '@helper · Alpha' }))
+  await view.post('stateChanged', baseState({
+    status: 'connected',
+    botDisplayName: 'Stryl Manager',
+    botUsername: 'helper',
+    workspaceName: 'Alpha',
+    workspaceId: 'W0123456789'
+  }))
+  assert.ok(view.find({ text: 'Stryl Manager · Alpha' }))
+  assert.equal(view.find({ text: /@helper/ }), null)
+  assert.equal(view.find({ text: /W0123456789/ }), null)
+  await view.post('stateChanged', baseState({
+    status: 'connected',
+    botDisplayName: null,
+    botUsername: 'helper',
+    workspaceName: 'Alpha'
+  }))
+  assert.ok(view.find({ text: 'helper · Alpha' }))
+  assert.equal(view.find({ text: /@helper/ }), null)
   assert.deepEqual(view.refusals, [])
   assert.deepEqual(view.errors, [])
   assert.deepEqual(view.warnings, [])
@@ -339,7 +356,7 @@ test('agent panel displays resolved bot default hint, pending verification and f
   await view.unmount()
 })
 
-test('channel allow-list is checked before saving', async () => {
+test('channel allow-list is isolated in a collapsed advanced section and checked before saving', async () => {
   const saved: unknown[] = []
   const host = mockHost({
     requests: {
@@ -351,6 +368,11 @@ test('channel allow-list is checked before saving', async () => {
     }
   })
   const view = await mount(panel, { host })
+  const channelCollapsible = view.find({ type: 'Collapsible', text: /Channel filter/ })
+  assert.ok(channelCollapsible)
+  assert.equal(channelCollapsible?.props.description, 'All channels')
+  assert.equal(view.find({ label: 'Only these channels' }), null)
+  await view.toggle({ type: 'Collapsible', text: /Channel filter/ })
   await view.type({ label: 'Only these channels' }, 'C1; nope')
   await assert.rejects(() => view.press({ text: 'Save channels' }), /disabled/)
   assert.deepEqual(saved, [])
@@ -393,6 +415,35 @@ test('bridge status shows the last forward and rate-limit drops', async () => {
   await view.unmount()
 })
 
+test('an undelivered agent forward shows a not-delivered warning, never success', async () => {
+  const host = mockHost({
+    requests: {
+      getState: () =>
+        baseState({
+          autoForward: bridge({
+            mode: 'agent',
+            last: {
+              at: 1765756800000,
+              ok: false,
+              status: 'undelivered',
+              target: 'agent',
+              eventId: 'ev-idle',
+              detail: 'claude · term-idle · no agent state'
+            }
+          })
+        })
+    }
+  })
+  const view = await mount(panel, { host })
+  assert.ok(view.find({ text: /Not delivered/ }))
+  // Named once: no callout title or detail prefix repeats the label.
+  assert.equal(JSON.stringify(view.tree()).split('Not delivered').length - 1, 1)
+  assert.ok(view.find({ text: /Switch auto-reply to Webhook/ }))
+  assert.ok(view.find({ text: /term-idle/ }))
+  assert.equal(view.find({ text: /Last forward succeeded/ }), null)
+  await view.unmount()
+})
+
 test('the panel syncs Orca locale and switches language without reopening', async () => {
   let state = baseState()
   const saved: string[] = []
@@ -423,4 +474,87 @@ test('the panel syncs Orca locale and switches language without reopening', asyn
   assert.deepEqual(saved, ['en', 'ja', 'ko', 'auto'])
   assert.deepEqual(locales, Array(5).fill('ko-KR'))
   assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+test('unloaded agentWorkspaceId renders a localized friendly label without exposing the raw ID', async () => {
+  const host = mockHost({
+    requests: {
+      getState: () => baseState({ autoForward: bridge({ mode: 'agent', agentWorkspaceId: 'ws-internal-id-999' }) }),
+      listWorkspaces: () => ({
+        ok: true,
+        workspaces: [{ id: 'ws-internal-id-999', name: 'my-project', branch: 'main', project: 'repo' }]
+      })
+    }
+  })
+  const view = await mount(panel, { host })
+  const selectBefore = view.find({ label: 'Workspace' })
+  const optionsBefore = selectBefore?.props.options as { value: string; label: string }[]
+  const savedOption = optionsBefore.find((o) => o.value === 'ws-internal-id-999')
+  assert.deepEqual(savedOption, { value: 'ws-internal-id-999', label: 'Saved workspace (load to view)' })
+  assert.equal(view.valueOf({ label: 'Workspace' }), 'ws-internal-id-999')
+  assert.equal(view.find({ text: /ws-internal-id-999/ }), null)
+
+  await view.press({ text: 'Load workspaces' })
+  const selectAfter = view.find({ label: 'Workspace' })
+  const optionsAfter = selectAfter?.props.options as { value: string; label: string }[]
+  assert.equal(optionsAfter.find((o) => o.value === 'ws-internal-id-999')?.label, 'repo · my-project · main')
+  await view.unmount()
+
+  const koView = await mount(panel, {
+    host: mockHost({
+      requests: {
+        getState: () => baseState({ language: 'ko', autoForward: bridge({ mode: 'agent', agentWorkspaceId: 'ws-internal-id-999' }) })
+      }
+    })
+  })
+  const koSelect = koView.find({ label: '워크스페이스' })
+  const koOptions = koSelect?.props.options as { value: string; label: string }[]
+  assert.equal(koOptions.find((o) => o.value === 'ws-internal-id-999')?.label, '저장된 워크스페이스 (불러오기 대기)')
+  await koView.unmount()
+})
+
+test('collapsed channel filter hides raw channel IDs behind count summary and feed replaces raw sender IDs', async () => {
+  const host = mockHost({
+    requests: {
+      getState: () =>
+        baseState({
+          status: 'connected',
+          botDisplayName: 'Stryl 매니저',
+          workspaceName: 'Alpha',
+          autoForward: bridge({ mode: 'agent', channels: ['C0123456789', 'C0987654321'] }),
+          feed: [
+            {
+              eventId: 'ev-1',
+              event: 'mention',
+              workspaceId: 'W0123456789',
+              channelId: 'C0123456789',
+              messageId: 'M0123456789',
+              threadTs: null,
+              senderId: 'U0123456789',
+              senderName: 'U0123456789',
+              text: '@Stryl 매니저 안녕하세요',
+              createdAt: '2026-12-18T00:00:00Z',
+              receivedAt: 1
+            }
+          ]
+        })
+    }
+  })
+  const view = await mount(panel, { host })
+  assert.ok(view.find({ text: 'Stryl 매니저 · Alpha' }))
+  const channelCollapsible = view.find({ type: 'Collapsible', text: /Channel filter/ })
+  assert.ok(channelCollapsible)
+  assert.equal(channelCollapsible?.props.description, 'Limited to 2 channel(s)')
+  assert.equal(view.find({ label: 'Only these channels' }), null)
+  assert.equal(view.find({ text: /C0123456789/ }), null)
+  assert.equal(view.find({ text: /U0123456789/ }), null)
+  const feedItem = view.find({ type: 'ListItem', text: /@mention from Unknown user/ })
+  assert.ok(feedItem)
+  assert.equal(feedItem?.props.title, '@mention from Unknown user')
+  assert.equal(feedItem?.props.description, '@Stryl 매니저 안녕하세요')
+
+  await view.toggle({ type: 'Collapsible', text: /Channel filter/ })
+  assert.equal(view.valueOf({ label: 'Only these channels' }), 'C0123456789, C0987654321')
+  await view.unmount()
 })

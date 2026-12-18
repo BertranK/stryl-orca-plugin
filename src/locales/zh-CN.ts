@@ -50,7 +50,7 @@ export default {
   load: "加载工作区",
   agentLabel: "智能体",
   channels: "仅限以下频道",
-  all: "所有频道（或 C123, C456）",
+  all: "所有频道（用逗号分隔的频道 ID）",
   saveChannels: "保存频道",
   limit: "暂无转发。每分钟最多 {n} 条，超出将丢弃。",
   dropped: "已丢弃 {n} 条超限事件。",
@@ -79,7 +79,7 @@ export default {
   deleted: "机器人已删除，请新建。",
   switchServer: "更换服务器前请清除令牌。",
   retry: "{n} 秒后重试。",
-  badChannels: "频道列表无效。示例 C123, C456",
+  badChannels: "频道允许列表无效。请用逗号分隔频道 ID。",
   needHook: "请先保存 Webhook URL。",
   launchError: "智能体启动失败",
   timeout: "{n} 秒内无响应",
@@ -90,5 +90,12 @@ export default {
   agentAutoOption: "自动（机器人默认）",
   resolvedAgentHint: "当前使用：{agent}",
   forwardPending: "正在检查智能体启动…",
-  forwardFailedAlert: "Stryl Bot：{agent} 启动失败"
+  forwardFailedAlert: "Stryl Bot：{agent} 启动失败",
+  unknownSender: "未知用户",
+  savedWorkspace: "已保存的工作区（点击加载查看）",
+  channelsAdvanced: "频道筛选（高级）",
+  allChannelsSummary: "所有频道",
+  channelsFiltered: "已限制为 {n} 个频道",
+  notDelivered: "未送达：智能体已打开，但提示词未送达",
+  notDeliveredHint: "Orca 启动智能体时没有传入提示词，它停在空输入处，不会回复。在 Orca 修复提示词传递之前，请将自动回复切换为 Webhook。"
 } satisfies Messages

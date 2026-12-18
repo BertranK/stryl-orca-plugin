@@ -50,7 +50,7 @@ export default {
   load: "Arbeitsbereiche laden",
   agentLabel: "Agent",
   channels: "Nur diese Kanäle",
-  all: "Alle (oder C123, C456)",
+  all: "Alle Kanäle (kommagetrennte Kanal-IDs)",
   saveChannels: "Kanäle speichern",
   limit: "Noch keine Weiterleitung. Maximal {n} pro Minute, der Rest entfällt.",
   dropped: "Wegen Limit verworfene Ereignisse: {n}.",
@@ -79,7 +79,7 @@ export default {
   deleted: "Bot gelöscht. Neuen erstellen.",
   switchServer: "Vor dem Serverwechsel Token löschen.",
   retry: "Neuer Versuch in {n} s.",
-  badChannels: "Ungültige Liste. Beispiel C123, C456.",
+  badChannels: "Ungültige Kanal-Freigabeliste. Kanal-IDs mit Kommas trennen.",
   needHook: "Erst Webhook-URL speichern.",
   launchError: "Agentenstart fehlgeschlagen",
   timeout: "keine Antwort in {n} s",
@@ -90,5 +90,12 @@ export default {
   agentAutoOption: "Automatisch (Bot-Standard)",
   resolvedAgentHint: "Verwendet {agent}",
   forwardPending: "Agentenstart wird geprüft…",
-  forwardFailedAlert: "Stryl Bot: Start von {agent} fehlgeschlagen"
+  forwardFailedAlert: "Stryl Bot: Start von {agent} fehlgeschlagen",
+  unknownSender: "Unbekannter Benutzer",
+  savedWorkspace: "Gespeicherter Arbeitsbereich (zum Anzeigen laden)",
+  channelsAdvanced: "Kanalfilter (erweitert)",
+  allChannelsSummary: "Alle Kanäle",
+  channelsFiltered: "Auf {n} Kanal/Kanäle begrenzt",
+  notDelivered: "Nicht zugestellt: Der Agent wurde geöffnet, aber der Prompt kam nicht an",
+  notDeliveredHint: "Orca hat den Agenten ohne Prompt gestartet, er wartet mit leerer Eingabe und antwortet nicht. Stelle die automatische Antwort auf Webhook um, bis Orca die Prompt-Übergabe behebt."
 } satisfies Messages

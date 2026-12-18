@@ -50,7 +50,7 @@ export default {
   load: "Werkruimten laden",
   agentLabel: "Agent",
   channels: "Alleen deze kanalen",
-  all: "Alle (of C123, C456)",
+  all: "Alle kanalen (door komma’s gescheiden kanaal-ID’s)",
   saveChannels: "Kanalen opslaan",
   limit: "Nog niets doorgestuurd. Maximaal {n} per minuut, de rest vervalt.",
   dropped: "Overgeslagen wegens limiet: {n}.",
@@ -79,7 +79,7 @@ export default {
   deleted: "Bot verwijderd. Maak een nieuwe.",
   switchServer: "Wis het token vóór een serverwissel.",
   retry: "Nieuwe poging over {n} s.",
-  badChannels: "Ongeldige lijst. Gebruik C123, C456.",
+  badChannels: "Ongeldige lijst met toegestane kanalen. Scheid kanaal-ID’s met komma’s.",
   needHook: "Sla eerst de webhook-URL op.",
   launchError: "Agent starten mislukt",
   timeout: "geen antwoord binnen {n} s",
@@ -90,5 +90,12 @@ export default {
   agentAutoOption: "Automatisch (botstandaard)",
   resolvedAgentHint: "Gebruikt {agent}",
   forwardPending: "Start van agent controleren…",
-  forwardFailedAlert: "Stryl Bot: starten van {agent} mislukt"
+  forwardFailedAlert: "Stryl Bot: starten van {agent} mislukt",
+  unknownSender: "Onbekende gebruiker",
+  savedWorkspace: "Opgeslagen werkruimte (laden om te bekijken)",
+  channelsAdvanced: "Kanaalfilter (geavanceerd)",
+  allChannelsSummary: "Alle kanalen",
+  channelsFiltered: "Beperkt tot {n} kanaal/kanalen",
+  notDelivered: "Niet afgeleverd: de agent is geopend maar de prompt kwam niet aan",
+  notDeliveredHint: "Orca startte de agent zonder prompt, dus hij wacht bij een lege invoer en antwoordt niet. Zet automatisch antwoorden op Webhook tot Orca het doorgeven van de prompt oplost."
 } satisfies Messages

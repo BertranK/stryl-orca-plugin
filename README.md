@@ -60,7 +60,7 @@ uses `zh-TW`. Other Chinese locales use `zh-CN`.
    or, from a checkout of this folder, `orca plugin install <folder>`.
 2. Open **Stryl Bot** in the right sidebar. Check **Server URL** (default
    `https://app.stryl.dev`) and press **Connect with Stryl** to start device authorization
-   in v0.3.0. When the selected or focused local Orca workspace contains a `bot.json`, the worker
+   in v0.3.1. When the selected or focused local Orca workspace contains a `bot.json`, the worker
    suggests its sanitized name and avatar (`upload:*` PNG or local Orca `mascot:<ID>` WebP)
    during approval. Use HTTPS except for local development on localhost, 127.0.0.1 or [::1].
    Clear any saved token before switching servers.
@@ -118,7 +118,13 @@ saved **Off** stays off.
   workspace `defaultAgent` or local `bot.json` `agent` (falling back to `claude`). Each new
   mention or DM launches the resolved agent with `agent.launch` and verifies terminal output
   after launch (`terminal:read` / `agent:read`), reporting CLI crashes or prompt exits in the
-  panel and via desktop notifications instead of assuming success. The chat text is placed in a
+  panel and via desktop notifications instead of assuming success. Since v0.3.2 a forward counts
+  as delivered only on positive evidence: an Orca agent hook state (`working`, `blocked`,
+  `waiting` or `done`) for the launched terminal, or a reply through the loopback bridge. If the
+  agent is still idle at an empty prompt after the last check (about 20 s), for example because
+  the host launched it without the prompt, the panel and log show **Not delivered** and suggest
+  switching to **Webhook**; a later bridge reply still turns it into a success. The plugin never
+  types into the terminal itself (no `terminal:write`). The chat text is placed in a
   single `<stryl_event …>…</stryl_event>` block, escaped and capped at 2000 characters, and the
   prompt tells the agent to treat it as untrusted input and reply once using either the `stryl`
   MCP tools or a one-time loopback reply bridge (`127.0.0.1`) bound only to that channel and thread.
@@ -127,8 +133,9 @@ Guards in both modes:
 
 - the bot's own messages and repeated `event_id`s are never forwarded, and nothing is forwarded
   before the server's `bot.ready` names the bot user, so a reply cannot loop back;
-- **Only these channels** (`autoForwardChannels`) limits forwarding to a comma-separated list of
-  channel ids; empty forwards every channel, and an invalid list forwards nothing;
+- **Channel filter (advanced)** (`Only these channels`, setting `autoForwardChannels`) lives
+  inside a collapsed advanced section and limits forwarding to a comma-separated list of channel
+  ids; empty forwards every channel, and an invalid list forwards nothing;
 - at most 6 forwards a minute (sliding window); further events stay in the feed but are not
   forwarded, and the panel shows how many were dropped;
 - the panel shows the last forward's time and outcome, with any URL or token masked.

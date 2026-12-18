@@ -50,7 +50,7 @@ export default {
   load: "Çalışma alanlarını yükle",
   agentLabel: "Aracı",
   channels: "Yalnızca bu kanallar",
-  all: "Tümü (veya C123, C456)",
+  all: "Tüm kanallar (virgülle ayrılmış kanal kimlikleri)",
   saveChannels: "Kanalları kaydet",
   limit: "Henüz iletim yok. Dakikada en fazla {n}, fazlası atılır.",
   dropped: "Sınır nedeniyle atılan olay sayısı: {n}.",
@@ -79,7 +79,7 @@ export default {
   deleted: "Bot silindi. Yenisini oluşturun.",
   switchServer: "Sunucu değiştirmeden önce belirteci silin.",
   retry: "{n} sn sonra yeniden denenecek.",
-  badChannels: "Geçersiz liste. Örnek C123, C456.",
+  badChannels: "Geçersiz kanal izin listesi. Kanal kimliklerini virgülle ayırın.",
   needHook: "Önce web kancası URL’sini kaydedin.",
   launchError: "Aracı başlatılamadı",
   timeout: "{n} sn içinde yanıt yok",
@@ -90,5 +90,12 @@ export default {
   agentAutoOption: "Otomatik (Bot varsayılanı)",
   resolvedAgentHint: "Kullanılan: {agent}",
   forwardPending: "Ajan başlatma denetleniyor…",
-  forwardFailedAlert: "Stryl Bot: {agent} başlatılamadı"
+  forwardFailedAlert: "Stryl Bot: {agent} başlatılamadı",
+  unknownSender: "Bilinmeyen kullanıcı",
+  savedWorkspace: "Kayıtlı çalışma alanı (görmek için yükleyin)",
+  channelsAdvanced: "Kanal filtresi (gelişmiş)",
+  allChannelsSummary: "Tüm kanallar",
+  channelsFiltered: "{n} kanalla sınırlı",
+  notDelivered: "İletilmedi: ajan açıldı ama istem ona ulaşmadı",
+  notDeliveredHint: "Orca ajanı istem olmadan başlattı; boş girişte bekliyor ve yanıt vermeyecek. Orca istem aktarımını düzeltene kadar otomatik yanıtı Webhook'a geçirin."
 } satisfies Messages

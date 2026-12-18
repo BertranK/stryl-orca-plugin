@@ -50,7 +50,7 @@ export default {
   load: "Загрузить пространства",
   agentLabel: "Агент",
   channels: "Только эти каналы",
-  all: "Все (или C123, C456)",
+  all: "Все каналы (ID каналов через запятую)",
   saveChannels: "Сохранить каналы",
   limit: "Пересылок нет. Лимит за минуту — {n}, остальные пропускаются.",
   dropped: "Пропущено из-за лимита: {n}.",
@@ -79,7 +79,7 @@ export default {
   deleted: "Бот удалён. Создайте нового.",
   switchServer: "Удалите токен перед сменой сервера.",
   retry: "Повтор через {n} с.",
-  badChannels: "Неверный список. Пример C123, C456.",
+  badChannels: "Неверный список разрешённых каналов. Укажите ID через запятую.",
   needHook: "Сначала сохраните URL вебхука.",
   launchError: "Ошибка запуска агента",
   timeout: "нет ответа за {n} с",
@@ -90,5 +90,12 @@ export default {
   agentAutoOption: "Авто (по умолчанию бота)",
   resolvedAgentHint: "Используется: {agent}",
   forwardPending: "Проверка запуска агента…",
-  forwardFailedAlert: "Stryl Bot: не удалось запустить {agent}"
+  forwardFailedAlert: "Stryl Bot: не удалось запустить {agent}",
+  unknownSender: "Неизвестный пользователь",
+  savedWorkspace: "Сохранённое рабочее пространство (загрузите для просмотра)",
+  channelsAdvanced: "Фильтр каналов (расширенная настройка)",
+  allChannelsSummary: "Все каналы",
+  channelsFiltered: "Ограничено каналами: {n}",
+  notDelivered: "Не доставлено: агент открылся, но промпт до него не дошёл",
+  notDeliveredHint: "Orca запустил агента без промпта: он ждёт с пустым вводом и не ответит. Переключите автоответ на Webhook, пока Orca не исправит передачу промпта."
 } satisfies Messages

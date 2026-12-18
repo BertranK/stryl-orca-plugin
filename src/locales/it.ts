@@ -50,7 +50,7 @@ export default {
   load: "Carica spazi",
   agentLabel: "Agente",
   channels: "Solo questi canali",
-  all: "Tutti (o C123, C456)",
+  all: "Tutti i canali (ID canale separati da virgole)",
   saveChannels: "Salva canali",
   limit: "Nessun inoltro. Massimo {n} al minuto, il resto viene scartato.",
   dropped: "Eventi scartati per il limite: {n}.",
@@ -79,7 +79,7 @@ export default {
   deleted: "Bot eliminato. Creane uno nuovo.",
   switchServer: "Elimina il token prima di cambiare server.",
   retry: "Nuovo tentativo tra {n} s.",
-  badChannels: "Elenco non valido. Usa C123, C456.",
+  badChannels: "Elenco canali consentiti non valido. Separa gli ID con virgole.",
   needHook: "Salva prima l’URL del webhook.",
   launchError: "Avvio agente fallito",
   timeout: "nessuna risposta entro {n} s",
@@ -90,5 +90,12 @@ export default {
   agentAutoOption: "Automatico (predefinito del bot)",
   resolvedAgentHint: "In uso: {agent}",
   forwardPending: "Verifica dell’avvio dell’agente…",
-  forwardFailedAlert: "Stryl Bot: avvio di {agent} non riuscito"
+  forwardFailedAlert: "Stryl Bot: avvio di {agent} non riuscito",
+  unknownSender: "Utente sconosciuto",
+  savedWorkspace: "Area di lavoro salvata (carica per visualizzare)",
+  channelsAdvanced: "Filtro canali (avanzato)",
+  allChannelsSummary: "Tutti i canali",
+  channelsFiltered: "Limitato a {n} canale/i",
+  notDelivered: "Non consegnato: l'agente si è aperto ma il prompt non è arrivato",
+  notDeliveredHint: "Orca ha avviato l'agente senza il prompt, quindi resta fermo con l'input vuoto e non risponderà. Passa la risposta automatica a Webhook finché Orca non corregge il passaggio del prompt."
 } satisfies Messages

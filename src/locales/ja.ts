@@ -50,7 +50,7 @@ export default {
   load: "ワークスペースを読み込む",
   agentLabel: "エージェント",
   channels: "対象チャンネルのみ",
-  all: "全チャンネル（または C123, C456）",
+  all: "全チャンネル（カンマ区切りのチャンネル ID）",
   saveChannels: "チャンネルを保存",
   limit: "転送履歴はありません。毎分 {n} 件を超える分は破棄されます。",
   dropped: "上限を超えた {n} 件を破棄しました。",
@@ -79,7 +79,7 @@ export default {
   deleted: "ボットは削除されました。新規作成してください。",
   switchServer: "サーバー変更前にトークンを削除してください。",
   retry: "{n} 秒後に再試行します。",
-  badChannels: "チャンネル一覧が無効です。例 C123, C456",
+  badChannels: "チャンネル許可リストが無効です。チャンネル ID をカンマ区切りで入力してください。",
   needHook: "先に Webhook URL を保存してください。",
   launchError: "エージェントの起動に失敗",
   timeout: "{n} 秒間応答なし",
@@ -90,5 +90,12 @@ export default {
   agentAutoOption: "自動（ボットの既定）",
   resolvedAgentHint: "使用中: {agent}",
   forwardPending: "エージェント起動を確認中…",
-  forwardFailedAlert: "Stryl Bot: {agent} の起動に失敗"
+  forwardFailedAlert: "Stryl Bot: {agent} の起動に失敗",
+  unknownSender: "不明なユーザー",
+  savedWorkspace: "保存済みのワークスペース（読み込み待ち）",
+  channelsAdvanced: "チャンネルフィルター（詳細）",
+  allChannelsSummary: "全チャンネル",
+  channelsFiltered: "{n} 件のチャンネルに制限",
+  notDelivered: "未配信: エージェントは起動しましたがプロンプトが届きませんでした",
+  notDeliveredHint: "Orca がプロンプトなしでエージェントを起動したため、空の入力で待機中で返信しません。Orca がプロンプトの受け渡しを修正するまで自動返信を Webhook に切り替えてください。"
 } satisfies Messages

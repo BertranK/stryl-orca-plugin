@@ -50,7 +50,7 @@ export default {
   load: "कार्यक्षेत्र लोड करें",
   agentLabel: "एजेंट",
   channels: "केवल ये चैनल",
-  all: "सभी (या C123, C456)",
+  all: "सभी चैनल (अल्पविराम से अलग चैनल ID)",
   saveChannels: "चैनल सहेजें",
   limit: "अभी कुछ नहीं भेजा। प्रति मिनट {n} की सीमा है, बाकी छोड़ दिए जाएँगे।",
   dropped: "सीमा के कारण छोड़ी गई घटनाएँ: {n}।",
@@ -79,7 +79,7 @@ export default {
   deleted: "बॉट हटाया गया। नया बनाएँ।",
   switchServer: "सर्वर बदलने से पहले टोकन हटाएँ।",
   retry: "{n} सेकंड बाद फिर प्रयास होगा।",
-  badChannels: "अमान्य सूची। उदाहरण C123, C456।",
+  badChannels: "अमान्य चैनल अनुमति सूची। चैनल ID को अल्पविराम से अलग करें।",
   needHook: "पहले वेबहुक URL सहेजें।",
   launchError: "एजेंट शुरू नहीं हुआ",
   timeout: "{n} सेकंड में उत्तर नहीं मिला",
@@ -90,5 +90,12 @@ export default {
   agentAutoOption: "स्वचालित (बॉट डिफ़ॉल्ट)",
   resolvedAgentHint: "उपयोग में: {agent}",
   forwardPending: "एजेंट लॉन्च की जांच हो रही है…",
-  forwardFailedAlert: "Stryl Bot: {agent} शुरू नहीं हो सका"
+  forwardFailedAlert: "Stryl Bot: {agent} शुरू नहीं हो सका",
+  unknownSender: "अज्ञात उपयोगकर्ता",
+  savedWorkspace: "सहेजा गया कार्यक्षेत्र (देखने के लिए लोड करें)",
+  channelsAdvanced: "चैनल फ़िल्टर (उन्नत)",
+  allChannelsSummary: "सभी चैनल",
+  channelsFiltered: "{n} चैनल तक सीमित",
+  notDelivered: "डिलीवर नहीं हुआ: एजेंट खुला, लेकिन प्रॉम्प्ट उस तक नहीं पहुँचा",
+  notDeliveredHint: "Orca ने एजेंट को बिना प्रॉम्प्ट के शुरू किया, इसलिए वह खाली इनपुट पर रुका है और जवाब नहीं देगा। जब तक Orca प्रॉम्प्ट भेजना ठीक न करे, ऑटो-रिप्लाई को Webhook पर बदलें।"
 } satisfies Messages
