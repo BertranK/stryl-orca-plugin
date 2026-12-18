@@ -10,7 +10,7 @@ const pending: BotState = {
   hasToken: false, autoConnect: true, notifyMentions: true,
   botUserId: null, workspaceId: null, botUsername: null, workspaceName: null, feed: [],
   autoForward: {
-    mode: 'agent', hasWebhookUrl: false, agentWorkspaceId: '', agentKind: 'claude',
+    mode: 'agent', hasWebhookUrl: false, agentWorkspaceId: '', agentKind: 'auto', resolvedAgentKind: 'claude',
     channels: [], ratePerMinute: 6, dropped: 0, last: null
   },
   deviceAuth: {
@@ -71,6 +71,29 @@ export default defineCheck({
           receivedAt: 1765757100000
         }
       ]
+    }
+  },
+  failedForward: {
+    requests: {
+      getState: {
+        ...pending,
+        status: 'connected',
+        hasToken: true,
+        deviceAuth: null,
+        autoForward: {
+          ...pending.autoForward,
+          agentKind: 'auto',
+          resolvedAgentKind: 'antigravity',
+          last: {
+            at: 1765757200000,
+            ok: false,
+            status: 'failed',
+            target: 'agent',
+            eventId: 'ev-err',
+            detail: 'Agent launch failed · claude · term-9 · MCP config file not found'
+          }
+        }
+      }
     }
   }
 })

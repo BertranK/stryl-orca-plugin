@@ -86,5 +86,9 @@ export default {
   maxReply: "En fazla {n} karakter.",
   help: "Bağlanmak, yanıtlamak veya ayarlar için sağdan Stryl Bot’u açın.",
   selectMessage: "Yanıtlanacak mesajı seçin.",
-  refused: "Stryl yanıtı reddetti"
+  refused: "Stryl yanıtı reddetti",
+  agentAutoOption: "Otomatik (Bot varsayılanı)",
+  resolvedAgentHint: "Kullanılan: {agent}",
+  forwardPending: "Ajan başlatma denetleniyor…",
+  forwardFailedAlert: "Stryl Bot: {agent} başlatılamadı"
 } satisfies Messages

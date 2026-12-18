@@ -86,5 +86,9 @@ export default {
   maxReply: "Maximum {n} caractères.",
   help: "Ouvrez Stryl Bot à droite pour vous connecter, répondre ou configurer.",
   selectMessage: "Choisissez un message.",
-  refused: "Réponse refusée par Stryl"
+  refused: "Réponse refusée par Stryl",
+  agentAutoOption: "Automatique (par défaut du bot)",
+  resolvedAgentHint: "Utilise {agent}",
+  forwardPending: "Vérification du lancement de l’agent…",
+  forwardFailedAlert: "Stryl Bot : échec du lancement de {agent}"
 } satisfies Messages

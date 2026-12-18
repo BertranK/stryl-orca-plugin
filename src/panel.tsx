@@ -25,7 +25,15 @@ import {
   Textarea,
   type PanelContext
 } from 'orca'
-import { AGENT_KINDS, parseChannelList, parseServerUrl, parseWebhookUrl, type AutoForwardMode } from './config'
+import {
+  AGENT_SELECTION_KINDS,
+  AUTO_AGENT,
+  parseChannelList,
+  parseServerUrl,
+  parseWebhookUrl,
+  type AgentSelectionKind,
+  type AutoForwardMode
+} from './config'
 import { isLanguage, nativeNames, resolveLocale, translate, type MessageKey } from './i18n'
 import type { AutoForwardState, BotState, ConnectionStatus, FeedItem, WorkspaceOption } from './protocol'
 
@@ -231,12 +239,35 @@ function LastForward({ bridge }: { bridge: AutoForwardState }) {
       </Text>
     )
   }
+  const status = last.status ?? (last.ok ? 'ok' : 'failed')
   return (
     <Stack gap="xs">
-      <Text tone={last.ok ? 'success' : 'danger'} size="sm">
-        {last.ok ? t('delivered') : t('rejected')} <RelativeTime at={last.at} muted />
-      </Text>
-      <Text muted size="xs">{last.detail}</Text>
+      {status === 'pending' ? (
+        <Stack gap="xs">
+          <Text tone="accent" size="sm">
+            {t('forwardPending')} <RelativeTime at={last.at} muted />
+          </Text>
+          {last.detail ? <Text muted size="xs">{last.detail}</Text> : null}
+        </Stack>
+      ) : status === 'failed' ? (
+        <Stack gap="xs">
+          <Text tone="danger" size="sm">
+            {t('rejected')} <RelativeTime at={last.at} muted />
+          </Text>
+          {last.detail ? (
+            <Callout tone="danger" title={t('rejected')}>
+              <Text size="xs">{last.detail}</Text>
+            </Callout>
+          ) : null}
+        </Stack>
+      ) : (
+        <Stack gap="xs">
+          <Text tone="success" size="sm">
+            {t('delivered')} <RelativeTime at={last.at} muted />
+          </Text>
+          {last.detail ? <Text muted size="xs">{last.detail}</Text> : null}
+        </Stack>
+      )}
       {bridge.dropped > 0 ? (
         <Text tone="warning" size="xs">
           {t('dropped', { n: bridge.dropped })}
@@ -336,15 +367,23 @@ function BridgeCard({ bridge, isBusy }: { bridge: AutoForwardState; isBusy: bool
             <Select
               label={t('agentLabel')}
               value={bridge.agentKind}
-              options={AGENT_KINDS.map((kind) => ({ value: kind, label: kind }))}
+              options={AGENT_SELECTION_KINDS.map((kind) => ({
+                value: kind,
+                label: kind === AUTO_AGENT ? t('agentAutoOption') : kind
+              }))}
               disabled={isBusy}
               onChange={(value) =>
                 run(
-                  () => plugin.request('saveAutoForward', { agentKind: value as (typeof AGENT_KINDS)[number] }),
+                  () => plugin.request('saveAutoForward', { agentKind: value as AgentSelectionKind }),
                   t('saved')
                 )
               }
             />
+            {bridge.agentKind === AUTO_AGENT ? (
+              <Text muted size="xs">
+                {t('resolvedAgentHint', { agent: bridge.resolvedAgentKind })}
+              </Text>
+            ) : null}
           </Stack>
         ) : null}
         {bridge.mode !== 'off' ? (

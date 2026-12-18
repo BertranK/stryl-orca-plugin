@@ -86,5 +86,9 @@ export default {
   maxReply: "Maximaal {n} tekens.",
   help: "Open Stryl Bot rechts om te verbinden, antwoorden of instellingen te wijzigen.",
   selectMessage: "Kies een bericht om te beantwoorden.",
-  refused: "Stryl weigerde het antwoord"
+  refused: "Stryl weigerde het antwoord",
+  agentAutoOption: "Automatisch (botstandaard)",
+  resolvedAgentHint: "Gebruikt {agent}",
+  forwardPending: "Start van agent controleren…",
+  forwardFailedAlert: "Stryl Bot: starten van {agent} mislukt"
 } satisfies Messages

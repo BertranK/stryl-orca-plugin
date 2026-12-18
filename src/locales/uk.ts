@@ -86,5 +86,9 @@ export default {
   maxReply: "Максимум символів: {n}.",
   help: "Відкрийте Stryl Bot праворуч для підключення, відповіді або налаштування.",
   selectMessage: "Виберіть повідомлення для відповіді.",
-  refused: "Stryl відхилив відповідь"
+  refused: "Stryl відхилив відповідь",
+  agentAutoOption: "Авто (типово для бота)",
+  resolvedAgentHint: "Використовується: {agent}",
+  forwardPending: "Перевірка запуску агента…",
+  forwardFailedAlert: "Stryl Bot: не вдалося запустити {agent}"
 } satisfies Messages

@@ -84,7 +84,11 @@ const en = {
   maxReply: "Reply limit: {n} characters.",
   help: "Open Stryl Bot in the right sidebar to connect, reply or change settings.",
   selectMessage: "Pick a message to reply to.",
-  refused: "Stryl refused the reply"
+  refused: "Stryl refused the reply",
+  agentAutoOption: "Auto (Bot default)",
+  resolvedAgentHint: "Using {agent}",
+  forwardPending: "Checking agent launch…",
+  forwardFailedAlert: "Stryl Bot: {agent} failed to start"
 }
 
 export type Messages = typeof en

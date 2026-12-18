@@ -2,7 +2,7 @@
 // Nothing here ever carries the bot token: the panel hands it to the worker once (saveToken)
 // and the worker keeps it in orca.secrets only. The same goes for the auto-forward webhook URL.
 import type { Language } from './i18n'
-import type { AgentKind, AutoForwardMode } from './config'
+import type { AgentKind, AgentSelectionKind, AutoForwardMode } from './config'
 
 export type ConnectionStatus =
   | 'not_configured'
@@ -30,10 +30,13 @@ export interface FeedItem {
   receivedAt: number
 }
 
+export type ForwardStatus = 'pending' | 'ok' | 'failed'
+
 /** The outcome of the last automatic forward (webhook POST or agent launch). */
 export interface ForwardResult {
   at: number
   ok: boolean
+  status?: ForwardStatus
   target: 'webhook' | 'agent'
   eventId: string
   /** What happened, already redacted: never the webhook URL or a token. */
@@ -48,7 +51,8 @@ export interface AutoForwardState {
   mode: AutoForwardMode
   hasWebhookUrl: boolean
   agentWorkspaceId: string
-  agentKind: AgentKind
+  agentKind: AgentSelectionKind
+  resolvedAgentKind: AgentKind
   /** The allow-list as saved; empty means every channel. */
   channels: string[]
   /** Forwards allowed per minute before the bridge starts dropping events. */
@@ -111,7 +115,7 @@ export interface WorkspacesResult extends ActionResult {
 export interface AutoForwardInput {
   mode?: AutoForwardMode
   agentWorkspaceId?: string
-  agentKind?: AgentKind
+  agentKind?: AgentSelectionKind
   channels?: string
 }
 

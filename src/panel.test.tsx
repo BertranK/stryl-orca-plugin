@@ -11,7 +11,8 @@ function bridge(overrides: Partial<AutoForwardState> = {}): AutoForwardState {
     mode: 'agent',
     hasWebhookUrl: false,
     agentWorkspaceId: '',
-    agentKind: 'claude',
+    agentKind: 'auto',
+    resolvedAgentKind: 'claude',
     channels: [],
     ratePerMinute: 6,
     dropped: 0,
@@ -272,6 +273,13 @@ test('agent mode loads workspaces and saves the workspace and agent', async () =
   })
   const view = await mount(panel, { host })
   assert.equal(view.valueOf({ label: 'Workspace' }), '__focused__')
+  assert.equal(view.valueOf({ label: 'Agent' }), 'auto')
+  const agentSelect = view.find({ label: 'Agent' })
+  assert.deepEqual((agentSelect?.props.options as { value: string; label: string }[])?.[0], {
+    value: 'auto',
+    label: 'Auto (Bot default)'
+  })
+  assert.ok(view.find({ text: 'Using claude' }))
   await view.press({ text: 'Load workspaces' })
   assert.ok(view.find({ label: 'Workspace' }))
   await view.select({ label: 'Workspace' }, 'ws-2')
@@ -281,6 +289,53 @@ test('agent mode loads workspaces and saves the workspace and agent', async () =
   await view.select({ label: 'Agent' }, 'codex')
   assert.deepEqual(saved, [{ agentWorkspaceId: 'ws-2' }, { agentWorkspaceId: '' }, { agentKind: 'codex' }])
   assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+test('agent panel displays resolved bot default hint, pending verification and failure callout', async () => {
+  const host = mockHost({
+    requests: {
+      getState: () =>
+        baseState({
+          autoForward: bridge({
+            agentKind: 'auto',
+            resolvedAgentKind: 'antigravity',
+            last: {
+              at: 1765756800000,
+              ok: false,
+              status: 'pending',
+              target: 'agent',
+              eventId: 'ev-1',
+              detail: 'Checking agent launch… · antigravity · term-1'
+            }
+          })
+        })
+    }
+  })
+  const view = await mount(panel, { host })
+  assert.ok(view.find({ text: 'Using antigravity' }))
+  assert.ok(view.find({ text: /Checking agent launch/ }))
+  assert.equal(view.find({ type: 'Callout' }), null)
+
+  await view.post(
+    'stateChanged',
+    baseState({
+      autoForward: bridge({
+        agentKind: 'auto',
+        resolvedAgentKind: 'claude',
+        last: {
+          at: 1765756805000,
+          ok: false,
+          status: 'failed',
+          target: 'agent',
+          eventId: 'ev-1',
+          detail: 'Agent launch failed · claude · term-1 · MCP config file not found'
+        }
+      })
+    })
+  )
+  assert.ok(view.find({ type: 'Callout' }))
+  assert.ok(view.find({ text: /MCP config file not found/ }))
   await view.unmount()
 })
 

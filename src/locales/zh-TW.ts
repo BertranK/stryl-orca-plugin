@@ -86,5 +86,9 @@ export default {
   maxReply: "回覆上限為 {n} 個字元。",
   help: "在右側邊欄開啟 Stryl Bot 以連線、回覆或變更設定。",
   selectMessage: "請選擇要回覆的訊息。",
-  refused: "Stryl 拒絕了回覆"
+  refused: "Stryl 拒絕了回覆",
+  agentAutoOption: "自動（機器人預設）",
+  resolvedAgentHint: "目前使用：{agent}",
+  forwardPending: "正在檢查代理啟動…",
+  forwardFailedAlert: "Stryl Bot：{agent} 啟動失敗"
 } satisfies Messages

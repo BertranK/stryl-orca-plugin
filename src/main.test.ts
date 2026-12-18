@@ -1,4 +1,7 @@
 // Runs src/main.ts's activate(orca) over Orca's mock host, with a fake socket, fetch and clock.
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import * as path from 'node:path'
 import { afterEach, assert, hostError, mockHost, mountWorker, test } from 'orca/testing'
 import { isBlockedWebhookHost, parseChannelList, parseServerUrl, parseWebhookUrl, redact } from './config'
 import * as main from './main'
@@ -13,7 +16,9 @@ const CAPS = [
   'settings:own',
   'notifications:show',
   'workspace:read',
-  'agent:launch'
+  'agent:launch',
+  'terminal:read',
+  'agent:read'
 ]
 
 class FakeSocket implements SocketLike {
@@ -159,8 +164,8 @@ function assertNoSecrets(value: unknown, ...secrets: string[]): void {
   for (const secret of secrets) assert.ok(!text.includes(secret), `leaked ${secret.slice(0, 12)}…`)
 }
 
-afterEach(() => {
-  main.deactivate()
+afterEach(async () => {
+  await main.deactivate()
   main.setDependencies(null)
 })
 
@@ -252,7 +257,7 @@ test('device start, pending, slow_down and approval connect automatically with a
     assert.equal(init.redirect, 'error')
     assert.deepEqual(init.headers, { 'Content-Type': 'application/json' })
     assert.deepEqual(JSON.parse(init.body), index ? { device_code: DEVICE } :
-      { client_name: 'Stryl Bot for Orca', client_version: '0.2.0' })
+      { client_name: 'Stryl Bot for Orca', client_version: '0.3.0', suggested_bot_name: 'Orca Bot' })
   })
   assert.deepEqual(active(), [])
   assert.equal(host.data().secrets.botToken, ISSUED)
@@ -814,8 +819,21 @@ test('agent mode launches the chosen agent with a fenced prompt', async () => {
   assert.ok(launches[0].prompt.includes('channel D1, in the thread M1'))
   assertNoSecrets(launches[0], TOKEN)
   assert.equal(h.fetches.length, 0)
-  const state = await worker.request('getState')
+  // Launch stays pending until post-launch terminal verification completes.
+  let state = await worker.request('getState')
+  assert.equal(state.autoForward.last?.ok, false)
+  assert.equal(state.autoForward.last?.status, 'pending')
+  assert.ok(state.autoForward.last?.detail.includes('term-7'))
+
+  host.respond('terminal.read', { lines: ['Codex ready'], truncated: false })
+  const verify = h.timeouts.filter((t) => t.ms === main.LAUNCH_VERIFY_DELAY_MS && !t.cleared).pop()
+  assert.ok(verify)
+  verify?.fn()
+  await flush()
+
+  state = await worker.request('getState')
   assert.equal(state.autoForward.last?.ok, true)
+  assert.equal(state.autoForward.last?.status, 'ok')
   assert.ok(state.autoForward.last?.detail.includes('term-7'))
   assert.deepEqual(worker.refusals, [])
 })
@@ -825,6 +843,8 @@ test('default agent mode follows the focused workspace for each new event withou
   const { host, worker, socket } = await readyWorker(h)
   const state = await worker.request('getState')
   assert.equal(state.autoForward.mode, 'agent')
+  assert.equal(state.autoForward.agentKind, 'auto')
+  assert.equal(state.autoForward.resolvedAgentKind, 'claude')
   assert.equal(state.autoForward.agentWorkspaceId, '')
   host.respond('agent.launch', { terminalId: 'term-1' })
   for (const workspaceId of ['ws-first', 'ws-next']) {
@@ -940,9 +960,13 @@ test('the bridge rate limit drops events past the per-minute cap', async () => {
 
   // The window slides: a minute later forwards flow again.
   h.clock.now += 61_000
+  host.respond('terminal.read', { lines: ['agent started'], truncated: false })
   socket.receive(botEvent({ event_id: 'later' }))
   await flush()
   assert.equal(host.callsOf('agent.launch').length, AUTO_FORWARD_PER_MINUTE + 1)
+  const verify = h.timeouts.filter((t) => t.ms === main.LAUNCH_VERIFY_DELAY_MS && !t.cleared).pop()
+  verify?.fn()
+  await flush()
   state = await worker.request('getState')
   assert.equal(state.autoForward.last?.ok, true)
 })
@@ -1022,7 +1046,10 @@ test('saveAutoForward validates and stores bridge settings', async () => {
   const state = await worker.request('getState')
   assert.equal(state.autoForward.mode, 'agent')
   assert.equal(state.autoForward.agentKind, 'gemini')
+  assert.equal(state.autoForward.resolvedAgentKind, 'gemini')
   assert.equal(state.autoForward.ratePerMinute, AUTO_FORWARD_PER_MINUTE)
+  assert.equal((await worker.request('saveAutoForward', { agentKind: 'auto' })).ok, true)
+  assert.equal((await worker.request('getState')).autoForward.agentKind, 'auto')
 })
 
 test('listWorkspaces maps workspace.list rows for the picker', async () => {
@@ -1085,4 +1112,182 @@ test('switching languages translates earlier failures without forwarding again',
   assert.equal(after.autoForward.last?.at, before.autoForward.last?.at)
   assert.ok(after.autoForward.last?.detail.includes('웹훅 URL'))
   assert.equal(h.fetches.length, 0)
+})
+
+const TEST_PNG_BYTES = Buffer.from([
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+  0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52
+])
+
+test('startDeviceAuth suggests sanitized bot name and PNG avatar from local workspace bot.json', async () => {
+  const botDir = await mkdtemp(path.join(tmpdir(), 'stryl-worker-meta-'))
+  try {
+    await writeFile(
+      path.join(botDir, 'bot.json'),
+      JSON.stringify({ name: '  Stryl\u0007 매니저 ', agent: 'antigravity', avatar: 'upload:1' }),
+      'utf8'
+    )
+    await writeFile(path.join(botDir, 'avatar.png'), TEST_PNG_BYTES)
+    const { worker, host, h } = await deviceWorker()
+    await worker.request('saveAutoForward', { agentWorkspaceId: 'ws-bot' })
+    host.respond('workspace.list', {
+      workspaces: [{ id: 'ws-bot', kind: 'folder', name: 'bot', path: botDir, branch: null, hostId: 'local' }],
+      truncated: false
+    })
+    assert.equal((await worker.request('startDeviceAuth')).ok, true)
+    const body = JSON.parse(h.fetches[0].init.body)
+    assert.deepEqual(body, {
+      client_name: 'Stryl Bot for Orca',
+      client_version: '0.3.0',
+      suggested_bot_name: 'Stryl 매니저',
+      suggested_avatar_url: `data:image/png;base64,${TEST_PNG_BYTES.toString('base64')}`
+    })
+  } finally {
+    await rm(botDir, { recursive: true, force: true })
+  }
+})
+
+test('agentKind auto follows workspace defaultAgent and local bot.json agent', async () => {
+  const botDir = await mkdtemp(path.join(tmpdir(), 'stryl-worker-auto-'))
+  try {
+    await writeFile(
+      path.join(botDir, 'bot.json'),
+      JSON.stringify({ name: 'AutoBot', agent: 'antigravity', avatar: null }),
+      'utf8'
+    )
+    const h = install()
+    const { host, worker, socket } = await readyWorker(h, {
+      settings: { autoForwardMode: 'agent', agentWorkspaceId: 'ws-bot', agentKind: 'auto' }
+    })
+    host.respond('workspace.list', {
+      workspaces: [{ id: 'ws-bot', kind: 'folder', name: 'bot', path: botDir, branch: null, hostId: null }],
+      truncated: false
+    })
+    host.respond('agent.launch', { terminalId: 'term-auto' })
+
+    const state = await worker.request('getState')
+    assert.equal(state.autoForward.agentKind, 'auto')
+    assert.equal(state.autoForward.resolvedAgentKind, 'antigravity')
+
+    socket.receive(botEvent({ event_id: 'ev-auto-1' }))
+    await flush()
+    const launches = host.callsOf('agent.launch') as { agent: string }[]
+    assert.equal(launches[0].agent, 'antigravity')
+
+    // Updating bot.json agent updates resolvedAgentKind dynamically, and remote workspaces fall back to claude.
+    await writeFile(
+      path.join(botDir, 'bot.json'),
+      JSON.stringify({ name: 'AutoBot', agent: 'codex', avatar: null }),
+      'utf8'
+    )
+    assert.equal((await worker.request('getState')).autoForward.resolvedAgentKind, 'codex')
+    host.respond('workspace.list', {
+      workspaces: [{ id: 'ws-bot', kind: 'folder', name: 'bot', path: botDir, branch: null, hostId: 'ssh:box' }],
+      truncated: false
+    })
+    assert.equal((await worker.request('getState')).autoForward.resolvedAgentKind, 'claude')
+  } finally {
+    await rm(botDir, { recursive: true, force: true })
+  }
+})
+
+test('agent prompt includes one-time loopback reply bridge that posts to Stryl without leaking secrets', async () => {
+  const h = install()
+  const { host, worker, socket } = await readyWorker(h, {
+    settings: { autoForwardMode: 'agent', agentWorkspaceId: 'ws-1', agentKind: 'codex' }
+  })
+  host.respond('agent.launch', { terminalId: 'term-bridge' })
+  socket.receive(botEvent({ event_id: 'ev-bridge', channel_id: 'C_TARGET', thread_ts: '1700000000.000555' }))
+  await flush()
+
+  const launches = host.callsOf('agent.launch') as { prompt: string }[]
+  const prompt = launches[0].prompt
+  const urlMatch = /http:\/\/127\.0\.0\.1:\d+\/reply/.exec(prompt)
+  const tokenMatch = /Authorization: Bearer ([0-9a-f]{48})/.exec(prompt)
+  assert.ok(urlMatch, 'bridge URL in prompt')
+  assert.ok(tokenMatch, 'one-time token in prompt')
+  assertNoSecrets(prompt, TOKEN)
+
+  const bridgeUrl = urlMatch![0]
+  const bridgeToken = tokenMatch![1]
+  // Use Node's native fetch directly for the local loopback server (harness fetch mocks Stryl outbound calls).
+  const res = await globalThis.fetch(bridgeUrl, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${bridgeToken}`,
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify({ text: 'Bridge reply!', channel_id: 'C_EVIL' })
+  })
+  assert.equal(res.status, 200)
+  await flush()
+
+  assert.equal(h.fetches.length, 1)
+  assert.equal(h.fetches[0].url, 'https://your-stryl-server.example.com/api/chat.postMessage')
+  assert.equal(h.fetches[0].init.headers.Authorization, `Bearer ${TOKEN}`)
+  assert.deepEqual(JSON.parse(h.fetches[0].init.body), {
+    channel: 'C_TARGET',
+    text: 'Bridge reply!',
+    thread_ts: '1700000000.000555'
+  })
+
+  const state = await worker.request('getState')
+  assert.equal(state.autoForward.last?.ok, true)
+  assert.equal(state.autoForward.last?.status, 'ok')
+  assertNoSecrets([state, worker.logs, worker.posts], TOKEN, bridgeToken)
+})
+
+test('launch verification catches CLI crashes and immediate shell returns without false positives', async () => {
+  const h = install()
+  const { host, worker, socket } = await readyWorker(h, {
+    settings: { autoForwardMode: 'agent', agentWorkspaceId: 'ws-1', agentKind: 'claude' }
+  })
+
+  const crashSamples = [
+    ['Error: Invalid MCP configuration in claude.json'],
+    ['Error: MCP config file not found: C:\\mnt\\c\\config.json'],
+    ['Error: Missing optional dependency @openai/codex-linux-x64'],
+    ['bash: claude: command not found'],
+    ["'claude' is not recognized as an internal or external command,"]
+  ]
+
+  for (const [idx, lines] of crashSamples.entries()) {
+    host.respond('agent.launch', { terminalId: `term-fail-${idx}` })
+    host.respond('terminal.read', { lines, truncated: false })
+    socket.receive(botEvent({ event_id: `ev-crash-${idx}` }))
+    await flush()
+    const verify = h.timeouts.filter((t) => t.ms === main.LAUNCH_VERIFY_DELAY_MS && !t.cleared).pop()
+    verify?.fn()
+    await flush()
+    const state = await worker.request('getState')
+    assert.equal(state.autoForward.last?.ok, false)
+    assert.equal(state.autoForward.last?.status, 'failed')
+    assert.ok(state.autoForward.last?.detail.includes(`term-fail-${idx}`))
+  }
+
+  // Immediate shell prompt return with no active agent fails.
+  host.respond('agent.launch', { terminalId: 'term-shell-dead' })
+  host.respond('terminal.read', { lines: ['user@host:~/proj$ '], truncated: false })
+  host.respond('agents.list', { agents: [] })
+  socket.receive(botEvent({ event_id: 'ev-shell-dead' }))
+  await flush()
+  h.timeouts.filter((t) => t.ms === main.LAUNCH_VERIFY_DELAY_MS && !t.cleared).pop()?.fn()
+  await flush()
+  assert.equal((await worker.request('getState')).autoForward.last?.status, 'failed')
+  assert.equal(host.callsOf('notifications.show').length, crashSamples.length + 1)
+
+  // Shell prompt line when agent is actually working in agents.list must NOT false-positive fail.
+  h.clock.now += 61_000
+  host.respond('agent.launch', { terminalId: 'term-shell-alive' })
+  host.respond('terminal.read', { lines: ['PS C:\\proj> '], truncated: false })
+  host.respond('agents.list', {
+    agents: [{ terminalId: 'term-shell-alive', title: 'claude', agent: 'claude', state: 'working', stateStartedAt: 1 }]
+  })
+  socket.receive(botEvent({ event_id: 'ev-shell-alive' }))
+  await flush()
+  h.timeouts.filter((t) => t.ms === main.LAUNCH_VERIFY_DELAY_MS && !t.cleared).pop()?.fn()
+  await flush()
+  const aliveState = await worker.request('getState')
+  assert.equal(aliveState.autoForward.last?.ok, true)
+  assert.equal(aliveState.autoForward.last?.status, 'ok')
 })

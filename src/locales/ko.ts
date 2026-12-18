@@ -86,5 +86,9 @@ export default {
   maxReply: "답장은 최대 {n}자예요.",
   help: "연결, 답장, 설정 변경은 오른쪽 사이드바에서 Stryl Bot을 여세요.",
   selectMessage: "답장할 메시지를 선택하세요.",
-  refused: "Stryl에서 답장을 거부했어요"
+  refused: "Stryl에서 답장을 거부했어요",
+  agentAutoOption: "자동 (봇 기본값)",
+  resolvedAgentHint: "현재 사용: {agent}",
+  forwardPending: "에이전트 실행 확인 중…",
+  forwardFailedAlert: "Stryl Bot: {agent} 실행 실패"
 } satisfies Messages

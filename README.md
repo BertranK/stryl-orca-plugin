@@ -12,7 +12,8 @@ An Orca plugin (manifest v2, `trusted-worker`) that connects Orca to a Stryl wor
   The agent is asked to reply in the thread using the `stryl` MCP tools.
 
 It asks for `storage:own`, `secrets:own`, `settings:own`, `notifications:show`, and, for the agent
-bridge, `workspace:read` (to read the focused workspace and list workspaces) and `agent:launch`.
+bridge and bot metadata lookup, `workspace:read` (to read the focused workspace, list workspaces,
+and read local `bot.json` metadata), `agent:launch`, `terminal:read`, and `agent:read`.
 
 ## Language
 
@@ -59,7 +60,9 @@ uses `zh-TW`. Other Chinese locales use `zh-CN`.
    or, from a checkout of this folder, `orca plugin install <folder>`.
 2. Open **Stryl Bot** in the right sidebar. Check **Server URL** (default
    `https://app.stryl.dev`) and press **Connect with Stryl** to start device authorization
-   in v0.2.0. Use HTTPS except for local development on localhost, 127.0.0.1 or [::1].
+   in v0.3.0. When the selected or focused local Orca workspace contains a `bot.json`, the worker
+   suggests its sanitized name and avatar (`upload:*` PNG or local Orca `mascot:<ID>` WebP)
+   during approval. Use HTTPS except for local development on localhost, 127.0.0.1 or [::1].
    Clear any saved token before switching servers.
 3. Press **Open Stryl approval page**. Sign in as a workspace owner or admin, match the
    eight-character code, verify the workspace, choose or create a bot and approve.
@@ -111,10 +114,14 @@ saved **Off** stays off.
   uses the Orca workspace in focus when each event arrives. Switching focus changes where
   the next message is sent. With no focused workspace, the panel shows a failure and no
   agent launches. To pin a workspace, press **Load workspaces** and select one. Choose
-  **Auto** again to clear the pin. Each new mention or DM launches the selected agent (`agentKind`) with
-  `agent.launch`. The chat text is placed in a single `<stryl_event …>…</stryl_event>` block,
-  escaped and capped at 2000 characters, and the prompt tells the agent to treat it as untrusted
-  input and to answer only with the `stryl` MCP tools in that channel and thread.
+  **Auto** again to clear the pin. By default `agentKind` is `"auto"`, which follows the
+  workspace `defaultAgent` or local `bot.json` `agent` (falling back to `claude`). Each new
+  mention or DM launches the resolved agent with `agent.launch` and verifies terminal output
+  after launch (`terminal:read` / `agent:read`), reporting CLI crashes or prompt exits in the
+  panel and via desktop notifications instead of assuming success. The chat text is placed in a
+  single `<stryl_event …>…</stryl_event>` block, escaped and capped at 2000 characters, and the
+  prompt tells the agent to treat it as untrusted input and reply once using either the `stryl`
+  MCP tools or a one-time loopback reply bridge (`127.0.0.1`) bound only to that channel and thread.
 
 Guards in both modes:
 

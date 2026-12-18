@@ -86,5 +86,9 @@ export default {
   maxReply: "अधिकतम {n} अक्षर।",
   help: "जुड़ने, उत्तर देने या सेटिंग बदलने के लिए दाईं ओर Stryl Bot खोलें।",
   selectMessage: "उत्तर देने के लिए संदेश चुनें।",
-  refused: "Stryl ने उत्तर अस्वीकार किया"
+  refused: "Stryl ने उत्तर अस्वीकार किया",
+  agentAutoOption: "स्वचालित (बॉट डिफ़ॉल्ट)",
+  resolvedAgentHint: "उपयोग में: {agent}",
+  forwardPending: "एजेंट लॉन्च की जांच हो रही है…",
+  forwardFailedAlert: "Stryl Bot: {agent} शुरू नहीं हो सका"
 } satisfies Messages

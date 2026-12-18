@@ -86,5 +86,9 @@ export default {
   maxReply: "الحد الأقصى للأحرف: {n}.",
   help: "افتح Stryl Bot على اليمين للاتصال أو الرد أو ضبط الإعدادات.",
   selectMessage: "اختر رسالة للرد.",
-  refused: "رفض Stryl الرد"
+  refused: "رفض Stryl الرد",
+  agentAutoOption: "تلقائي (افتراضي البوت)",
+  resolvedAgentHint: "يستخدم {agent}",
+  forwardPending: "جارٍ التحقق من تشغيل الوكيل…",
+  forwardFailedAlert: "Stryl Bot: فشل تشغيل {agent}"
 } satisfies Messages

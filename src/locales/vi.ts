@@ -86,5 +86,9 @@ export default {
   maxReply: "Tối đa {n} ký tự.",
   help: "Mở Stryl Bot bên phải để kết nối, trả lời hoặc cài đặt.",
   selectMessage: "Chọn tin nhắn cần trả lời.",
-  refused: "Stryl từ chối phản hồi"
+  refused: "Stryl từ chối phản hồi",
+  agentAutoOption: "Tự động (mặc định của bot)",
+  resolvedAgentHint: "Đang dùng {agent}",
+  forwardPending: "Đang kiểm tra khởi chạy tác nhân…",
+  forwardFailedAlert: "Stryl Bot: không thể khởi chạy {agent}"
 } satisfies Messages

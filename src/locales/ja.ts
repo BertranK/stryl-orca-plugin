@@ -86,5 +86,9 @@ export default {
   maxReply: "返信は最大 {n} 文字です。",
   help: "右サイドバーの Stryl Bot で接続、返信、設定変更ができます。",
   selectMessage: "返信するメッセージを選択してください。",
-  refused: "Stryl が返信を拒否しました"
+  refused: "Stryl が返信を拒否しました",
+  agentAutoOption: "自動（ボットの既定）",
+  resolvedAgentHint: "使用中: {agent}",
+  forwardPending: "エージェント起動を確認中…",
+  forwardFailedAlert: "Stryl Bot: {agent} の起動に失敗"
 } satisfies Messages

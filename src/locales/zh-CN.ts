@@ -86,5 +86,9 @@ export default {
   maxReply: "回复上限为 {n} 个字符。",
   help: "在右侧边栏打开 Stryl Bot 以连接、回复或更改设置。",
   selectMessage: "请选择要回复的消息。",
-  refused: "Stryl 拒绝了回复"
+  refused: "Stryl 拒绝了回复",
+  agentAutoOption: "自动（机器人默认）",
+  resolvedAgentHint: "当前使用：{agent}",
+  forwardPending: "正在检查智能体启动…",
+  forwardFailedAlert: "Stryl Bot：{agent} 启动失败"
 } satisfies Messages

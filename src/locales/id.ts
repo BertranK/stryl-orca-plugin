@@ -86,5 +86,9 @@ export default {
   maxReply: "Maksimal {n} karakter.",
   help: "Buka Stryl Bot di kanan untuk terhubung, membalas, atau mengatur.",
   selectMessage: "Pilih pesan untuk dibalas.",
-  refused: "Stryl menolak balasan"
+  refused: "Stryl menolak balasan",
+  agentAutoOption: "Otomatis (default bot)",
+  resolvedAgentHint: "Menggunakan {agent}",
+  forwardPending: "Memeriksa peluncuran agen…",
+  forwardFailedAlert: "Stryl Bot: gagal menjalankan {agent}"
 } satisfies Messages

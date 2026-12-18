@@ -205,12 +205,25 @@ export const AGENT_KINDS = [
 ] as const
 export type AgentKind = (typeof AGENT_KINDS)[number]
 
+export const AUTO_AGENT = 'auto' as const
+export const FALLBACK_AGENT_KIND: AgentKind = 'claude'
+export const AGENT_SELECTION_KINDS = [AUTO_AGENT, ...AGENT_KINDS] as const
+export type AgentSelectionKind = (typeof AGENT_SELECTION_KINDS)[number]
+
+export function isAgentKind(value: unknown): value is AgentKind {
+  return typeof value === 'string' && (AGENT_KINDS as readonly unknown[]).includes(value)
+}
+
+export function isAgentSelectionKind(value: unknown): value is AgentSelectionKind {
+  return typeof value === 'string' && (AGENT_SELECTION_KINDS as readonly unknown[]).includes(value)
+}
+
 export function toAutoForwardMode(value: unknown): AutoForwardMode {
   return (AUTO_FORWARD_MODES as readonly unknown[]).includes(value) ? (value as AutoForwardMode) : 'agent'
 }
 
-export function toAgentKind(value: unknown): AgentKind {
-  return (AGENT_KINDS as readonly unknown[]).includes(value) ? (value as AgentKind) : 'claude'
+export function toAgentKind(value: unknown): AgentSelectionKind {
+  return isAgentSelectionKind(value) ? value : AUTO_AGENT
 }
 
 const ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/

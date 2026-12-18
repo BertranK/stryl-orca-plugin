@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "stryl-bot",
   "name": "Stryl Bot",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Connects Orca to Stryl with a live @mention and DM feed, desktop notifications, quick replies and the Stryl MCP server. Orca agents reply automatically by default. Switch to Off or Webhook anytime.",
   "license": "Apache-2.0",
   "engines": {
@@ -17,7 +17,9 @@
     { "kind": "settings:own" },
     { "kind": "notifications:show" },
     { "kind": "workspace:read" },
-    { "kind": "agent:launch" }
+    { "kind": "agent:launch" },
+    { "kind": "terminal:read" },
+    { "kind": "agent:read" }
   ],
   "contributes": {
     "mcpServers": [
@@ -79,11 +81,11 @@
       {
         "key": "agentKind",
         "title": "Agent bridge agent",
-        "description": "Which agent the agent bridge launches.",
+        "description": "Which agent the agent bridge launches. Auto follows the bot workspace default when available.",
         "type": "string",
-        "default": "claude",
-        "enum": ["claude", "codex", "antigravity", "gemini", "cursor", "copilot", "opencode", "hermes"],
-        "enumLabels": ["claude", "codex", "antigravity", "gemini", "cursor", "copilot", "opencode", "hermes"]
+        "default": "auto",
+        "enum": ["auto", "claude", "codex", "antigravity", "gemini", "cursor", "copilot", "opencode", "hermes"],
+        "enumLabels": ["Auto (Bot default)", "claude", "codex", "antigravity", "gemini", "cursor", "copilot", "opencode", "hermes"]
       },
       {
         "key": "autoForwardChannels",
