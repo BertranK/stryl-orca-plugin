@@ -123,7 +123,8 @@ saved **Off** stays off.
   `waiting` or `done`) for the launched terminal, or a reply through the loopback bridge. If the
   agent is still idle at an empty prompt after the last check (about 20 s), for example because
   the host launched it without the prompt, the panel and log show **Not delivered** and suggest
-  switching to **Webhook**; a later bridge reply still turns it into a success. The plugin never
+  switching to **Webhook**; a later bridge reply still turns it into a success. Since v0.3.3, once the agent terminal is launched the plugin sends a `typing` frame for that
+  channel, so Stryl shows the bot as responding instead of only "sending". The plugin never
   types into the terminal itself (no `terminal:write`). The chat text is placed in a
   single `<stryl_event …>…</stryl_event>` block, escaped and capped at 2000 characters, and the
   prompt tells the agent to treat it as untrusted input and reply once using either the `stryl`

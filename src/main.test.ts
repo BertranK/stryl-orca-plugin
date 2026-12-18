@@ -832,6 +832,13 @@ test('agent mode launches the chosen agent with a fenced prompt', async () => {
   assert.ok(launches[0].prompt.includes('channel D1, in the thread M1'))
   assertNoSecrets(launches[0], TOKEN)
   assert.equal(h.fetches.length, 0)
+  // A launched agent tells Stryl the bot is really responding (not just "sending").
+  assert.ok(
+    socket.sent.some((frame) => {
+      const parsed = JSON.parse(frame)
+      return parsed.type === 'typing' && parsed.channel_id === 'D1'
+    })
+  )
   // Launch stays pending until post-launch terminal verification completes.
   let state = await worker.request('getState')
   assert.equal(state.autoForward.last?.ok, false)
@@ -898,6 +905,8 @@ test('agent mode explains missing focus and reports pinned workspace launch fail
   const last = (await worker.request('getState')).autoForward.last
   assert.equal(last?.ok, false)
   assert.ok(last?.detail.includes('Agent launch failed'))
+  // A failed launch never claims the bot is responding.
+  assert.ok(!socket.sent.some((frame) => JSON.parse(frame).type === 'typing'))
 })
 
 test('the channel allow-list limits which events are forwarded', async () => {

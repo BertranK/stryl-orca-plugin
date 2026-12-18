@@ -117,7 +117,7 @@ export function setDependencies(next: Partial<Dependencies> | null): void {
   overrides = next
 }
 
-export const CLIENT_VERSION = '0.3.2'
+export const CLIENT_VERSION = '0.3.3'
 export const DEFAULT_HEARTBEAT_MS = 25_000
 export const BACKOFF_BASE_MS = 1_000
 export const BACKOFF_MAX_MS = 60_000
@@ -720,6 +720,17 @@ class StrylBot {
     }
   }
 
+  /** Tells Stryl the bot is producing a reply in `channelId` (a `typing` frame, best effort). */
+  signalWorking(channelId: string): void {
+    const socket = this.socket
+    if (!socket || !channelId) return
+    try {
+      socket.send(JSON.stringify({ type: 'typing', channel_id: channelId }))
+    } catch {
+      // onclose follows.
+    }
+  }
+
   private async onMessage(data: unknown): Promise<void> {
     if (typeof data !== 'string') return
     let msg: Record<string, unknown>
@@ -1065,6 +1076,8 @@ class StrylBot {
       })
       const terminalId = launchedTerminalId(result)
       if (terminalId) {
+        // An agent terminal is now working on it: Stryl shows "responding" instead of "sending".
+        this.signalWorking(item.channelId)
         this.recordForward('agent', item, 'pending', 'forwardPending', `${agentKind} · ${terminalId}`, token, grant?.token)
         this.scheduleLaunchVerify(item, workspaceId, agentKind, terminalId, grant?.token, 0)
       } else {
