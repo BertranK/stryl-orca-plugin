@@ -12,6 +12,7 @@ interface BufferConstructor {
   from(value: string, encoding?: string): Buffer
   from(value: ArrayLike<number> | ArrayBufferLike): Buffer
   concat(list: readonly Uint8Array[], totalLength?: number): Buffer
+  alloc(size: number, fill?: number): Buffer
   byteLength(value: string, encoding?: string): number
   isBuffer(value: unknown): value is Buffer
 }
@@ -104,4 +105,81 @@ declare module 'node:os' {
     tmpdir: typeof tmpdir
   }
   export default osDefault
+}
+
+declare module 'node:dns/promises' {
+  export interface LookupAddress {
+    readonly address: string
+    readonly family: number
+  }
+  export function lookup(
+    hostname: string,
+    options: { all: true; verbatim?: boolean }
+  ): Promise<LookupAddress[]>
+}
+
+declare module 'node:https' {
+  export type LookupCallback = (
+    err: Error | null,
+    address: string | { address: string; family: number }[],
+    family?: number
+  ) => void
+  export interface RequestOptions {
+    hostname?: string
+    port?: number
+    path?: string
+    method?: string
+    agent?: false
+    servername?: string
+    signal?: AbortSignal
+    headers?: Record<string, string>
+    lookup?: (
+      hostname: string,
+      options: { all?: boolean } | number | undefined,
+      callback: LookupCallback
+    ) => void
+  }
+  export interface IncomingMessage extends AsyncIterable<Buffer> {
+    readonly statusCode?: number
+    readonly headers: Record<string, string | string[] | undefined>
+    destroy(error?: Error): void
+  }
+  export interface ClientRequest {
+    on(event: 'error', listener: (err: Error) => void): this
+    end(): void
+    destroy(error?: Error): void
+  }
+  export function request(
+    options: RequestOptions,
+    callback?: (res: IncomingMessage) => void
+  ): ClientRequest
+}
+
+declare module 'node:net' {
+  export interface Socket {
+    readonly remoteAddress?: string
+    on(event: 'connect', listener: () => void): this
+    on(event: 'error', listener: (err: Error) => void): this
+    end(): void
+    destroy(): void
+  }
+  export interface Server {
+    listen(port: number, host: string, listeningListener?: () => void): this
+    address(): { address: string; family: string; port: number } | string | null
+    close(callback?: (err?: Error) => void): this
+  }
+  export function createServer(connectionListener: (socket: Socket) => void): Server
+  export function connect(options: {
+    host: string
+    port: number
+    lookup?: (
+      hostname: string,
+      options: { all?: boolean } | number | undefined,
+      callback: (
+        err: Error | null,
+        address: string | { address: string; family: number }[],
+        family?: number
+      ) => void
+    ) => void
+  }): Socket
 }

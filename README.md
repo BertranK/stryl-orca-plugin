@@ -61,8 +61,10 @@ uses `zh-TW`. Other Chinese locales use `zh-CN`.
 2. Open **Stryl Bot** in the right sidebar. Check **Server URL** (default
    `https://app.stryl.dev`) and press **Connect with Stryl** to start device authorization
    in v0.3.1. When the selected or focused local Orca workspace contains a `bot.json`, the worker
-   suggests its sanitized name and avatar (`upload:*` PNG or local Orca `mascot:<ID>` WebP)
-   during approval. Use HTTPS except for local development on localhost, 127.0.0.1 or [::1].
+   suggests its sanitized name and avatar (`upload:*` PNG, local Orca `mascot:<ID>` WebP, or an
+   external `https://` PNG/JPEG/WebP/GIF of at most 160 KiB, which the worker downloads and sends
+   as image data since v0.3.4; public hosts only, each connection pinned to the address it
+   checked, no credentials or custom ports) during approval. Use HTTPS except for local development on localhost, 127.0.0.1 or [::1].
    Clear any saved token before switching servers.
 3. Press **Open Stryl approval page**. Sign in as a workspace owner or admin, match the
    eight-character code, verify the workspace, choose or create a bot and approve.

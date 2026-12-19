@@ -3,14 +3,30 @@
 import { lstat, readdir, readFile, type StatsLike } from 'node:fs/promises'
 import * as path from 'node:path'
 import { FALLBACK_AGENT_KIND, isAgentKind, type AgentKind } from './config'
+import {
+  AVATAR_DATA_URL_MAX_LENGTH,
+  AVATAR_MAX_BYTES,
+  fetchRemoteAvatarDataUrl,
+  isPngBytes,
+  isWebpBytes,
+  type AvatarHostLookup,
+  type AvatarTransport
+} from './remoteAvatar'
+
+export {
+  AVATAR_DATA_URL_MAX_LENGTH,
+  AVATAR_MAX_BYTES,
+  isGifBytes,
+  isJpegBytes,
+  isPngBytes,
+  isWebpBytes,
+  sniffAvatarMime
+} from './remoteAvatar'
 
 export const DEFAULT_ORCA_BOT_NAME = 'Orca Bot'
 export const BOT_JSON_MAX_BYTES = 64 * 1024
-export const AVATAR_MAX_BYTES = 160 * 1024
-export const AVATAR_DATA_URL_MAX_LENGTH = 220_000
 
 const MASCOT_ID_PATTERN = /^[A-Z][0-9]$/
-const PNG_MAGIC = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a] as const
 
 export interface LocalOrcaBotMeta {
   name: string
@@ -60,28 +76,6 @@ export function sanitizeBotName(raw: unknown): string {
   return bounded || DEFAULT_ORCA_BOT_NAME
 }
 
-export function isPngBytes(bytes: Uint8Array): boolean {
-  if (bytes.byteLength < PNG_MAGIC.length) return false
-  for (let i = 0; i < PNG_MAGIC.length; i++) {
-    if (bytes[i] !== PNG_MAGIC[i]) return false
-  }
-  return true
-}
-
-export function isWebpBytes(bytes: Uint8Array): boolean {
-  if (bytes.byteLength < 12) return false
-  return (
-    bytes[0] === 0x52 && // R
-    bytes[1] === 0x49 && // I
-    bytes[2] === 0x46 && // F
-    bytes[3] === 0x46 && // F
-    bytes[8] === 0x57 && // W
-    bytes[9] === 0x45 && // E
-    bytes[10] === 0x42 && // B
-    bytes[11] === 0x50 // P
-  )
-}
-
 function isLocalHostId(hostId: unknown): boolean {
   return hostId === null || hostId === 'local'
 }
@@ -127,11 +121,17 @@ async function resolveAvatarDataUrl(
   avatarValue: unknown,
   wsPath: string,
   pluginHostScriptPath: string | undefined,
-  fsOps: BotMetaFsOps
+  fsOps: BotMetaFsOps,
+  transport: AvatarTransport | undefined,
+  lookupHost: AvatarHostLookup | undefined
 ): Promise<string | null> {
   if (typeof avatarValue !== 'string') return null
   const trimmed = avatarValue.trim()
   if (!trimmed) return null
+
+  if (/^https?:\/\//i.test(trimmed)) {
+    return fetchRemoteAvatarDataUrl(trimmed, { transport, lookupHost })
+  }
 
   if (trimmed.startsWith('upload:')) {
     const buf = await readRegularFileLimited(path.join(wsPath, 'avatar.png'), AVATAR_MAX_BYTES, fsOps)
@@ -200,6 +200,9 @@ export interface ResolveLocalOrcaBotMetaOptions {
   preferredWorkspaceId?: string | null
   pluginHostScriptPath?: string
   fsOps?: BotMetaFsOps
+  /** Tests swap the network and DNS used for an external `https://` avatar. */
+  avatarTransport?: AvatarTransport
+  lookupHost?: AvatarHostLookup
 }
 
 /**
@@ -242,7 +245,9 @@ export async function resolveLocalOrcaBotMeta(
     parsed.avatar,
     entry.path,
     options.pluginHostScriptPath,
-    fsOps
+    fsOps,
+    options.avatarTransport,
+    options.lookupHost
   )
 
   return {

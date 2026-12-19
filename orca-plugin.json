@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "stryl-bot",
   "name": "Stryl Bot",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "description": "Connects Orca to Stryl with a live @mention and DM feed, desktop notifications, quick replies and the Stryl MCP server. Orca agents reply automatically by default. Switch to Off or Webhook anytime.",
   "license": "Apache-2.0",
   "engines": {

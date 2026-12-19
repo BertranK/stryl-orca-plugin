@@ -242,3 +242,35 @@ test('resolveWorkspaceDefaultAgent prefers host defaultAgent, then local bot.jso
     assert.equal(fromRemote, 'claude')
   })
 })
+
+test('resolveLocalOrcaBotMeta imports an external https avatar from bot.json as a data URL', async () => {
+  await withTempDir(async (root) => {
+    const botDir = path.join(root, 'bot-xi')
+    await mkdir(botDir, { recursive: true })
+    await writeFile(
+      path.join(botDir, 'bot.json'),
+      JSON.stringify({ name: 'Xi', avatar: 'https://images.example.com/xi.png' }),
+      'utf8'
+    )
+    const host = makeHost([{ id: 'ws-xi', path: botDir, hostId: 'local' }], { workspaceId: 'ws-xi' })
+    const seen: string[] = []
+    const meta = await resolveLocalOrcaBotMeta({
+      host,
+      lookupHost: async () => ['93.184.216.34'],
+      avatarTransport: async (req) => {
+        seen.push(`${req.url.href}@${req.address}`)
+        return {
+          status: 200,
+          header: () => null,
+          body: (async function* () {
+            yield PNG_BYTES
+          })(),
+          destroy() {}
+        }
+      }
+    })
+    assert.equal(meta.name, 'Xi')
+    assert.equal(meta.avatarDataUrl, `data:image/png;base64,${PNG_BYTES.toString('base64')}`)
+    assert.deepEqual(seen, ['https://images.example.com/xi.png@93.184.216.34'])
+  })
+})
