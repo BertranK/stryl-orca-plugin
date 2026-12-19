@@ -153,8 +153,39 @@ async function startDeviceAuth(): Promise<void> {
       if (!saved.ok) return saved
       set(serverDraft, null)
     }
-    return plugin.request('startDeviceAuth')
+    const started = await plugin.request('startDeviceAuth')
+    // Same press as "Connect with Stryl": open the approval page from the link the worker just
+    // returned, before any state refresh, so it stays inside Orca's press window. If Orca refuses
+    // (window passed, consent cancelled), "Open Stryl approval page" stays as the fallback.
+    if (started.ok && started.verificationUriComplete) {
+      void shell.openExternal(started.verificationUriComplete).catch(() => undefined)
+    }
+    return started
   }, '')
+}
+
+function sameServer(a: string, b: string): boolean {
+  const left = parseServerUrl(a)
+  const right = parseServerUrl(b)
+  return left.ok && right.ok ? left.baseUrl === right.baseUrl : a.trim() === b.trim()
+}
+
+// One primary action: a saved token that has not been rejected reconnects directly, anything
+// else (no token, revoked token, a new server URL, or relinking while online) starts approval.
+function reusesSavedToken(current: BotState, live: boolean): boolean {
+  const draft = read(serverDraft)
+  const serverChanged = draft !== null && !sameServer(draft, current.serverUrl)
+  return current.hasToken && !live && current.status !== 'auth_failed' && !serverChanged
+}
+
+async function linkOrConnect(current: BotState, live: boolean): Promise<void> {
+  if (reusesSavedToken(current, live)) {
+    // An equivalent edit (say a trailing slash) changes nothing worth saving.
+    set(serverDraft, null)
+    await run(() => plugin.request('connect'), t('connecting'))
+    return
+  }
+  await startDeviceAuth()
 }
 
 function Approval({ current }: { current: BotState }) {
@@ -497,7 +528,7 @@ export default function Panel() {
                 onSubmit={saveServer}
               />
               {draftCheck && !draftCheck.ok ? <Text tone="danger" size="xs">{t(draftCheck.error)}</Text> : null}
-              <Button disabled={isBusy || !draftCheck?.ok} onPress={startDeviceAuth}>
+              <Button disabled={isBusy || !draftCheck?.ok} onPress={() => linkOrConnect(current, live)}>
                 {t('link')}
               </Button>
               <Button variant="ghost" size="sm" disabled={isBusy || !draftCheck?.ok} onPress={saveServer}>
@@ -508,13 +539,6 @@ export default function Panel() {
         </Stack>
       </Card>
       <Row gap="xs">
-        <Button
-          icon="play"
-          disabled={isBusy || authorizing || live || !current.hasToken}
-          onPress={() => run(() => plugin.request('connect'), t('connecting'))}
-        >
-          {t('connect')}
-        </Button>
         <Button
           variant="outline"
           icon="stop"

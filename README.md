@@ -66,10 +66,15 @@ uses `zh-TW`. Other Chinese locales use `zh-CN`.
    as image data since v0.3.4; public hosts only, each connection pinned to the address it
    checked, no credentials or custom ports) during approval. Use HTTPS except for local development on localhost, 127.0.0.1 or [::1].
    Clear any saved token before switching servers.
-3. Press **Open Stryl approval page**. Sign in as a workspace owner or admin, match the
-   eight-character code, verify the workspace, choose or create a bot and approve.
-   You can reopen the page with the same button. **Cancel** stops polling locally.
-4. Orca saves the new token in its encrypted secrets and connects automatically.
+3. Since v0.3.5 the same press opens the Stryl approval page in your browser. Sign in as a
+   workspace owner or admin, match the eight-character code, verify the workspace, choose or
+   create a bot and approve. That browser click stays explicit on purpose: approving straight
+   from a link would let anyone who sends you a code link take a bot token for your workspace.
+   If Orca could not open the browser, or to reopen it, press **Open Stryl approval page**.
+   **Cancel** stops polling locally.
+4. Orca saves the new token in its encrypted secrets and connects automatically. Since v0.3.5,
+   with a saved token that the server has not rejected, **Connect with Stryl** reconnects in one
+   press without a new approval; a revoked or expired token starts approval again.
    Look for **Stryl: online** after the server confirms the connection. Existing credentials
    remain valid. If access is denied, the code expires or the one-time response is lost,
    start again. With `autoConnect` on (the default), Orca reconnects on startup.
@@ -81,7 +86,7 @@ uses `zh-TW`. Other Chinese locales use `zh-CN`.
 
 For servers without device authorization, enter **Server URL** and press **Save URL**.
 Expand **Manual setup (advanced)**, paste the bot token from workspace settings → Bots
-without the Bearer prefix, press **Save token**, then **Connect**. **Clear token** disconnects
+without the Bearer prefix, press **Save token**, then **Connect with Stryl**. **Clear token** disconnects
 and removes the local credential.
 
 ## Auto-reply bridge

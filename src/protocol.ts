@@ -133,6 +133,11 @@ export interface ActionResult {
   error?: string
 }
 
+export interface DeviceAuthStartResult extends ActionResult {
+  /** The validated approval link, so the panel can open it in the same press without a state round trip. */
+  verificationUriComplete?: string
+}
+
 export interface ReplyResult extends ActionResult {
   ts?: string
 }
@@ -172,7 +177,7 @@ declare module 'orca' {
   interface PluginRequests {
     getState: { input: { hostLocale: string } | undefined; output: BotState }
     saveLanguage: { input: { language: Language }; output: ActionResult }
-    startDeviceAuth: { output: ActionResult }
+    startDeviceAuth: { output: DeviceAuthStartResult }
     cancelDeviceAuth: { output: ActionResult }
     saveToken: { input: { token: string }; output: ActionResult }
     clearToken: { output: ActionResult }

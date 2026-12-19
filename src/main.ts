@@ -47,6 +47,7 @@ import {
   type BotState,
   type ConnectionStatus,
   type DeviceAuthState,
+  type DeviceAuthStartResult,
   type PendingAuth,
   type FeedItem,
   type ForwardResult,
@@ -117,7 +118,7 @@ export function setDependencies(next: Partial<Dependencies> | null): void {
   overrides = next
 }
 
-export const CLIENT_VERSION = '0.3.4'
+export const CLIENT_VERSION = '0.3.5'
 export const DEFAULT_HEARTBEAT_MS = 25_000
 export const BACKOFF_BASE_MS = 1_000
 export const BACKOFF_MAX_MS = 60_000
@@ -1256,7 +1257,7 @@ class StrylBot {
     }
   }
 
-  async startDeviceAuth(): Promise<ActionResult> {
+  async startDeviceAuth(): Promise<DeviceAuthStartResult> {
     if (this.deviceAuth?.status === 'saving') return { ok: false, error: this.t('saving') }
     this.endAuth()
     const session: DeviceSession = { code: '' }
@@ -1290,8 +1291,9 @@ class StrylBot {
         throw new Error()
       }
       session.code = body.device_code
-      this.schedulePoll(session, base.baseUrl, pendingAuth(body, base.baseUrl, this.deps.now()))
-      return { ok: true }
+      const pending = pendingAuth(body, base.baseUrl, this.deps.now())
+      this.schedulePoll(session, base.baseUrl, pending)
+      return { ok: true, verificationUriComplete: pending.verificationUriComplete }
     } catch {
       if (session === this.deviceSession) {
         this.endAuth()

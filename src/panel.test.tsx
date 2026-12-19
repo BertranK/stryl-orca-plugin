@@ -74,7 +74,70 @@ test('saves a token through the worker and clears the field', async () => {
   await view.unmount()
 })
 
-test('device approval opens only on press, can reopen after cancellation and stops on Cancel', async () => {
+test('Connect with Stryl reuses a saved token in one press and there is no separate Connect button', async () => {
+  let state = baseState({ hasToken: true, status: 'disconnected' })
+  const calls: string[] = []
+  const host = mockHost({
+    requests: {
+      getState: () => state,
+      connect: () => {
+        calls.push('connect')
+        state = { ...state, status: 'connecting' }
+        return { ok: true }
+      },
+      startDeviceAuth: () => {
+        calls.push('startDeviceAuth')
+        // State stays without deviceAuth: the panel must open the link it got back, not one it
+        // would only learn from a later getState round trip.
+        return { ok: true, verificationUriComplete: 'https://your-stryl-server.example.com/bot-connect?code=ABCD-EFGH' }
+      }
+    }
+  })
+  const view = await mount(panel, { host })
+  assert.equal(view.find({ text: 'Connect' }), null)
+  await view.press({ text: 'Connect with Stryl' })
+  assert.deepEqual(calls, ['connect'])
+  assert.deepEqual(host.callsOf('shell.openExternal'), [])
+  // A rejected token needs a fresh approval instead of another reconnect.
+  await view.post('stateChanged', baseState({ hasToken: true, status: 'auth_failed' }))
+  state = baseState({ hasToken: true, status: 'auth_failed' })
+  await view.press({ text: 'Connect with Stryl' })
+  assert.deepEqual(calls, ['connect', 'startDeviceAuth'])
+  assert.deepEqual(host.callsOf('shell.openExternal'), [
+    { url: 'https://your-stryl-server.example.com/bot-connect?code=ABCD-EFGH' }
+  ])
+})
+
+test('an equivalent server URL edit (trailing slash) still reuses the saved token', async () => {
+  const state = baseState({ hasToken: true, status: 'disconnected' })
+  const calls: string[] = []
+  const host = mockHost({
+    requests: {
+      getState: () => state,
+      connect: () => {
+        calls.push('connect')
+        return { ok: true }
+      },
+      saveServerUrl: () => {
+        calls.push('saveServerUrl')
+        return { ok: true }
+      },
+      startDeviceAuth: () => {
+        calls.push('startDeviceAuth')
+        return { ok: true }
+      }
+    }
+  })
+  const view = await mount(panel, { host })
+  await view.type({ label: 'Server URL' }, 'https://your-stryl-server.example.com/', { replace: true })
+  await view.press({ text: 'Connect with Stryl' })
+  assert.deepEqual(calls, ['connect'])
+  await view.type({ label: 'Server URL' }, 'https://other-stryl.example.com', { replace: true })
+  await view.press({ text: 'Connect with Stryl' })
+  assert.deepEqual(calls, ['connect', 'saveServerUrl', 'startDeviceAuth'])
+})
+
+test('Connect with Stryl opens the approval page in the same press, can reopen and stops on Cancel', async () => {
   let state = baseState({ hasToken: false })
   const uri = 'https://app.stryl.dev/bot-connect'
   const link = uri + '?code=ABCD-EFGH'
@@ -91,7 +154,7 @@ test('device approval opens only on press, can reopen after cancellation and sto
           status: 'pending', userCode: 'ABCD-EFGH', verificationUri: uri,
           verificationUriComplete: link, interval: 3, expiresAt: Date.now() + 300_000
         } }
-        return { ok: true }
+        return { ok: true, verificationUriComplete: link }
       },
       cancelDeviceAuth: () => {
         state = { ...state, deviceAuth: null }
@@ -105,10 +168,10 @@ test('device approval opens only on press, can reopen after cancellation and sto
   assert.equal(state.serverUrl, 'https://app.stryl.dev')
   assert.ok(view.find({ text: 'ABCD-EFGH' }))
   assert.ok(view.find({ type: 'RelativeTime' }))
-  assert.deepEqual(host.callsOf('shell.openExternal'), [])
+  assert.deepEqual(host.callsOf('shell.openExternal'), [{ url: link }])
   await view.press({ text: 'Open Stryl approval page' })
   await view.press({ text: 'Open Stryl approval page' })
-  assert.deepEqual(host.callsOf('shell.openExternal'), [{ url: link }, { url: link }])
+  assert.deepEqual(host.callsOf('shell.openExternal'), [{ url: link }, { url: link }, { url: link }])
   await view.press({ text: 'Cancel' })
   assert.equal(state.deviceAuth, null)
   assert.equal(view.find({ text: 'ABCD-EFGH' }), null)
