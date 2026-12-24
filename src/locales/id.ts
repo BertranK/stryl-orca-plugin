@@ -97,5 +97,17 @@ export default {
   allChannelsSummary: "Semua kanal",
   channelsFiltered: "Dibatasi ke {n} kanal",
   notDelivered: "Tidak terkirim: agen terbuka tetapi prompt tidak sampai",
-  notDeliveredHint: "Orca menjalankan agen tanpa prompt, jadi agen diam di input kosong dan tidak akan membalas. Ganti balasan otomatis ke Webhook sampai Orca memperbaiki pengiriman prompt."
+  notDeliveredHint: "Orca menjalankan agen tanpa prompt, jadi agen diam di input kosong dan tidak akan membalas. Ganti balasan otomatis ke Webhook sampai Orca memperbaiki pengiriman prompt.",
+  'orca-bot': "Bot Orca",
+  orcaBot: "Bot Orca",
+  orcaBotLabel: "Bot Orca",
+  selectOrcaBot: "Pilih bot Orca lokal…",
+  loadOrcaBots: "Segarkan bot",
+  noOrcaBots: "Tidak ada bot Orca lokal yang ditemukan.",
+  needOrcaBot: "Pilih bot Orca lokal terlebih dahulu.",
+  orcaBotPaused: "dijeda",
+  orcaBotHint: "Sebutan, pesan pribadi, dan balasan di utas yang dijawab oleh {bot} diteruskan langsung.",
+  orcaBotPending: "Menunggu balasan bot Orca…",
+  orcaBotError: "Balasan bot Orca gagal",
+  threadReply: "Balasan utas dari {name}"
 } satisfies Messages

@@ -97,5 +97,17 @@ export default {
   allChannelsSummary: "ทุกช่อง",
   channelsFiltered: "จำกัดเฉพาะ {n} ช่อง",
   notDelivered: "ส่งไม่ถึง: เปิดเอเจนต์แล้วแต่พรอมต์ไปไม่ถึง",
-  notDeliveredHint: "Orca เริ่มเอเจนต์โดยไม่มีพรอมต์ เอเจนต์จึงรออยู่ที่ช่องป้อนว่างและจะไม่ตอบ เปลี่ยนการตอบอัตโนมัติเป็น Webhook จนกว่า Orca จะแก้การส่งพรอมต์"
+  notDeliveredHint: "Orca เริ่มเอเจนต์โดยไม่มีพรอมต์ เอเจนต์จึงรออยู่ที่ช่องป้อนว่างและจะไม่ตอบ เปลี่ยนการตอบอัตโนมัติเป็น Webhook จนกว่า Orca จะแก้การส่งพรอมต์",
+  'orca-bot': "บอต Orca",
+  orcaBot: "บอต Orca",
+  orcaBotLabel: "บอต Orca",
+  selectOrcaBot: "เลือกบอต Orca ในเครื่อง…",
+  loadOrcaBots: "รีเฟรชบอต",
+  noOrcaBots: "ไม่พบบอต Orca ในเครื่อง",
+  needOrcaBot: "กรุณาเลือกบอต Orca ในเครื่องก่อน",
+  orcaBotPaused: "หยุดชั่วคราว",
+  orcaBotHint: "การกล่าวถึง ข้อความส่วนตัว และการตอบในเธรดที่ {bot} ตอบแล้วจะถูกส่งต่อโดยตรง",
+  orcaBotPending: "กำลังรอคำตอบจากบอต Orca…",
+  orcaBotError: "การตอบกลับจากบอต Orca ล้มเหลว",
+  threadReply: "คำตอบในเธรดจาก {name}"
 } satisfies Messages

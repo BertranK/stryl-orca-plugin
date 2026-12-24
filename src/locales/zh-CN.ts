@@ -97,5 +97,17 @@ export default {
   allChannelsSummary: "所有频道",
   channelsFiltered: "已限制为 {n} 个频道",
   notDelivered: "未送达：智能体已打开，但提示词未送达",
-  notDeliveredHint: "Orca 启动智能体时没有传入提示词，它停在空输入处，不会回复。在 Orca 修复提示词传递之前，请将自动回复切换为 Webhook。"
+  notDeliveredHint: "Orca 启动智能体时没有传入提示词，它停在空输入处，不会回复。在 Orca 修复提示词传递之前，请将自动回复切换为 Webhook。",
+  'orca-bot': "Orca 机器人",
+  orcaBot: "Orca 机器人",
+  orcaBotLabel: "Orca 机器人",
+  selectOrcaBot: "选择本地 Orca 机器人…",
+  loadOrcaBots: "刷新机器人",
+  noOrcaBots: "未找到本地 Orca 机器人。",
+  needOrcaBot: "请先选择一个本地 Orca 机器人。",
+  orcaBotPaused: "已暂停",
+  orcaBotHint: "提及、私信以及 {bot} 回复过的话题回复都会直接路由。",
+  orcaBotPending: "正在等待 Orca 机器人回复…",
+  orcaBotError: "Orca 机器人回复失败",
+  threadReply: "来自 {name} 的话题回复"
 } satisfies Messages

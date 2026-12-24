@@ -97,5 +97,17 @@ export default {
   allChannelsSummary: "جميع القنوات",
   channelsFiltered: "محدود بـ {n} قناة",
   notDelivered: "لم يتم التسليم: فُتح الوكيل لكن الموجّه لم يصل إليه",
-  notDeliveredHint: "شغّل Orca الوكيل بدون الموجّه، فهو ينتظر عند إدخال فارغ ولن يرد. بدّل الرد التلقائي إلى Webhook حتى يصلح Orca تمرير الموجّه."
+  notDeliveredHint: "شغّل Orca الوكيل بدون الموجّه، فهو ينتظر عند إدخال فارغ ولن يرد. بدّل الرد التلقائي إلى Webhook حتى يصلح Orca تمرير الموجّه.",
+  'orca-bot': "بوت Orca",
+  orcaBot: "بوت Orca",
+  orcaBotLabel: "بوت Orca",
+  selectOrcaBot: "اختر بوت Orca محليًا…",
+  loadOrcaBots: "تحديث البوتات",
+  noOrcaBots: "لم يُعثر على بوتات Orca محلية.",
+  needOrcaBot: "اختر بوت Orca محليًا أولًا.",
+  orcaBotPaused: "متوقف مؤقتًا",
+  orcaBotHint: "تُوجَّه الإشارات والرسائل الخاصة والردود في السلاسل التي ردّ عليها {bot} مباشرةً.",
+  orcaBotPending: "بانتظار رد بوت Orca…",
+  orcaBotError: "فشل رد بوت Orca",
+  threadReply: "رد في سلسلة من {name}"
 } satisfies Messages

@@ -97,5 +97,17 @@ export default {
   allChannelsSummary: "所有頻道",
   channelsFiltered: "已限制為 {n} 個頻道",
   notDelivered: "未送達：代理已開啟，但提示詞未送達",
-  notDeliveredHint: "Orca 啟動代理時沒有傳入提示詞，它停在空白輸入處，不會回覆。在 Orca 修正提示詞傳遞之前，請將自動回覆切換為 Webhook。"
+  notDeliveredHint: "Orca 啟動代理時沒有傳入提示詞，它停在空白輸入處，不會回覆。在 Orca 修正提示詞傳遞之前，請將自動回覆切換為 Webhook。",
+  'orca-bot': "Orca 機器人",
+  orcaBot: "Orca 機器人",
+  orcaBotLabel: "Orca 機器人",
+  selectOrcaBot: "選擇本機 Orca 機器人…",
+  loadOrcaBots: "重新整理機器人",
+  noOrcaBots: "找不到本機 Orca 機器人。",
+  needOrcaBot: "請先選擇一個本機 Orca 機器人。",
+  orcaBotPaused: "已暫停",
+  orcaBotHint: "提及、私訊以及 {bot} 回覆過的討論串回覆都會直接轉送。",
+  orcaBotPending: "正在等待 Orca 機器人回覆…",
+  orcaBotError: "Orca 機器人回覆失敗",
+  threadReply: "來自 {name} 的討論串回覆"
 } satisfies Messages

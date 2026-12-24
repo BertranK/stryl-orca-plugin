@@ -33,12 +33,13 @@ import {
   parseServerUrl,
   parseWebhookUrl,
   resolveBotDisplayName,
+  resolveEventThreadTs,
   sanitizeDisplayLabel,
   type AgentSelectionKind,
   type AutoForwardMode
 } from './config'
 import { isLanguage, nativeNames, resolveLocale, translate, type MessageKey } from './i18n'
-import type { AutoForwardState, BotState, ConnectionStatus, FeedItem, WorkspaceOption } from './protocol'
+import type { AutoForwardState, BotState, ConnectionStatus, FeedItem, OrcaBotOption, WorkspaceOption } from './protocol'
 
 const state = atom<BotState | null>(null)
 const serverDraft = atom<string | null>(null)
@@ -46,6 +47,8 @@ const tokenDraft = atom('')
 const webhookDraft = atom('')
 const channelsDraft = atom<string | null>(null)
 const workspaces = atom<WorkspaceOption[] | null>(null)
+const orcaBots = atom<OrcaBotOption[] | null>(null)
+const orcaBotsLoading = atom(false)
 const replyTo = atom<string | null>(null)
 const replyDraft = atom('')
 const notice = atom<{ tone: 'success' | 'danger'; text: string } | null>(null)
@@ -66,7 +69,11 @@ const tones: Record<ConnectionStatus, 'neutral' | 'accent' | 'success' | 'warnin
 }
 
 async function refresh(): Promise<void> {
-  set(state, await plugin.request('getState', { hostLocale: env.locale }))
+  const next = await plugin.request('getState', { hostLocale: env.locale })
+  set(state, next)
+  if (next.autoForward.mode === 'orca-bot' && read(orcaBots) === null) {
+    void loadOrcaBots(true)
+  }
 }
 
 async function run(action: () => Promise<{ ok: boolean; error?: string }>, success: string): Promise<boolean> {
@@ -123,10 +130,25 @@ async function loadWorkspaces(): Promise<void> {
   }
 }
 
+async function loadOrcaBots(quiet = false): Promise<void> {
+  if (read(orcaBotsLoading)) return
+  set(orcaBotsLoading, true)
+  try {
+    const result = await plugin.request('listOrcaBots')
+    set(orcaBots, result.bots)
+    if (!result.ok && !quiet) set(notice, { tone: 'danger', text: result.error ?? t('failed') })
+  } catch {
+    set(orcaBots, [])
+    if (!quiet) set(notice, { tone: 'danger', text: t('failed') })
+  } finally {
+    set(orcaBotsLoading, false)
+  }
+}
+
 async function sendReply(item: FeedItem): Promise<void> {
   const text = read(replyDraft)
   const ok = await run(
-    () => plugin.request('sendReply', { channelId: item.channelId, text, threadTs: item.threadTs ?? item.messageId }),
+    () => plugin.request('sendReply', { channelId: item.channelId, text, threadTs: resolveEventThreadTs(item) }),
     t('sent')
   )
   if (ok) {
@@ -236,7 +258,7 @@ function FeedList({ feed }: { feed: FeedItem[] }) {
       <List label={t('feed')}>
         {feed.map((entry) => (
           <ListItem
-            title={t(entry.event === 'dm' ? 'dm' : 'mention', { name: senderLabel(entry) })}
+            title={t(entry.event === 'dm' ? 'dm' : entry.event === 'thread_reply' ? 'threadReply' : 'mention', { name: senderLabel(entry) })}
             description={entry.text.length > 140 ? `${entry.text.slice(0, 139)}…` : entry.text}
             icon={entry.event === 'dm' ? 'agent' : 'bell'}
             current={entry.eventId === selected}
@@ -283,7 +305,7 @@ function LastForward({ bridge }: { bridge: AutoForwardState }) {
       {status === 'pending' ? (
         <Stack gap="xs">
           <Text tone="accent" size="sm">
-            {t('forwardPending')} <RelativeTime at={last.at} muted />
+            {last.target === 'orca-bot' ? t('orcaBotPending') : t('forwardPending')} <RelativeTime at={last.at} muted />
           </Text>
           {last.detail ? <Text muted size="xs">{last.detail}</Text> : null}
         </Stack>
@@ -345,6 +367,21 @@ function BridgeCard({ bridge, isBusy }: { bridge: AutoForwardState; isBusy: bool
   let focused = '__focused__'
   while (workspaceOptions.some((option) => option.value === focused)) focused += '_'
   workspaceOptions.unshift({ value: focused, label: t('focusedWorkspace') })
+  const loadedBots = read(orcaBots)
+  const botLoading = read(orcaBotsLoading)
+  const botOptions = (loadedBots ?? []).map((bot) => {
+    const meta = [bot.agent, bot.paused ? t('orcaBotPaused') : null].filter(Boolean).join(', ')
+    return {
+      value: bot.name,
+      label: meta ? `${bot.name} (${meta})` : bot.name
+    }
+  })
+  if (bridge.orcaBotName && !botOptions.some((option) => option.value === bridge.orcaBotName)) {
+    botOptions.unshift({ value: bridge.orcaBotName, label: bridge.orcaBotName })
+  }
+  let noBotSelected = '__none__'
+  while (botOptions.some((option) => option.value === noBotSelected)) noBotSelected += '_'
+  botOptions.unshift({ value: noBotSelected, label: t('selectOrcaBot') })
   return (
     <Card
       title={t('bridge')}
@@ -354,12 +391,44 @@ function BridgeCard({ bridge, isBusy }: { bridge: AutoForwardState; isBusy: bool
         <Select
           label={t('mode')}
           value={bridge.mode}
-          options={(['off', 'webhook', 'agent'] as const).map((value) => ({ value, label: t(value) }))}
+          options={(['orca-bot', 'agent', 'webhook', 'off'] as const).map((value) => ({ value, label: t(value) }))}
           disabled={isBusy}
-          onChange={(value) =>
-            run(() => plugin.request('saveAutoForward', { mode: value as AutoForwardMode }), t('saved'))
-          }
+          onChange={(value) => {
+            const nextMode = value as AutoForwardMode
+            if (nextMode === 'orca-bot' && read(orcaBots) === null) {
+              void loadOrcaBots(true)
+            }
+            return run(() => plugin.request('saveAutoForward', { mode: nextMode }), t('saved'))
+          }}
         />
+        {bridge.mode === 'orca-bot' ? (
+          <Stack gap="xs">
+            <Select
+              label={t('orcaBotLabel')}
+              value={bridge.orcaBotName || noBotSelected}
+              options={botOptions}
+              disabled={isBusy}
+              onChange={(value) =>
+                run(
+                  () => plugin.request('saveAutoForward', { orcaBotName: value === noBotSelected ? '' : value }),
+                  t('saved')
+                )
+              }
+            />
+            <Row>
+              <Button size="sm" variant="outline" icon="refresh" disabled={isBusy || botLoading} onPress={() => loadOrcaBots(false)}>
+                {t('loadOrcaBots')}
+              </Button>
+            </Row>
+            <Text muted size="xs">
+              {loadedBots !== null && loadedBots.length === 0
+                ? t('noOrcaBots')
+                : bridge.orcaBotName
+                  ? t('orcaBotHint', { bot: bridge.orcaBotName })
+                  : t('needOrcaBot')}
+            </Text>
+          </Stack>
+        ) : null}
         {bridge.mode === 'webhook' ? (
           <Stack gap="xs">
             <Text muted size="xs">

@@ -97,5 +97,17 @@ export default {
   allChannelsSummary: "Alle kanalen",
   channelsFiltered: "Beperkt tot {n} kanaal/kanalen",
   notDelivered: "Niet afgeleverd: de agent is geopend maar de prompt kwam niet aan",
-  notDeliveredHint: "Orca startte de agent zonder prompt, dus hij wacht bij een lege invoer en antwoordt niet. Zet automatisch antwoorden op Webhook tot Orca het doorgeven van de prompt oplost."
+  notDeliveredHint: "Orca startte de agent zonder prompt, dus hij wacht bij een lege invoer en antwoordt niet. Zet automatisch antwoorden op Webhook tot Orca het doorgeven van de prompt oplost.",
+  'orca-bot': "Orca-bot",
+  orcaBot: "Orca-bot",
+  orcaBotLabel: "Orca-bot",
+  selectOrcaBot: "Selecteer een lokale Orca-bot…",
+  loadOrcaBots: "Bots vernieuwen",
+  noOrcaBots: "Geen lokale Orca-bots gevonden.",
+  needOrcaBot: "Selecteer eerst een lokale Orca-bot.",
+  orcaBotPaused: "gepauzeerd",
+  orcaBotHint: "Vermeldingen, privéberichten en reacties in threads waarop {bot} heeft geantwoord worden direct doorgestuurd.",
+  orcaBotPending: "Wachten op antwoord van Orca-bot…",
+  orcaBotError: "Antwoord van Orca-bot mislukt",
+  threadReply: "Thread-reactie van {name}"
 } satisfies Messages

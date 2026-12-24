@@ -97,5 +97,17 @@ export default {
   allChannelsSummary: "Усі канали",
   channelsFiltered: "Обмежено каналами: {n}",
   notDelivered: "Не доставлено: агент відкрився, але промпт до нього не дійшов",
-  notDeliveredHint: "Orca запустив агента без промпту: він чекає з порожнім введенням і не відповість. Перемкніть автовідповідь на Webhook, доки Orca не виправить передавання промпту."
+  notDeliveredHint: "Orca запустив агента без промпту: він чекає з порожнім введенням і не відповість. Перемкніть автовідповідь на Webhook, доки Orca не виправить передавання промпту.",
+  'orca-bot': "Бот Orca",
+  orcaBot: "Бот Orca",
+  orcaBotLabel: "Бот Orca",
+  selectOrcaBot: "Виберіть локального бота Orca…",
+  loadOrcaBots: "Оновити ботів",
+  noOrcaBots: "Локальних ботів Orca не знайдено.",
+  needOrcaBot: "Спершу виберіть локального бота Orca.",
+  orcaBotPaused: "призупинено",
+  orcaBotHint: "Згадки, особисті повідомлення та відповіді в гілках, де відповів {bot}, передаються напряму.",
+  orcaBotPending: "Очікування відповіді бота Orca…",
+  orcaBotError: "Помилка відповіді бота Orca",
+  threadReply: "Відповідь у гілці від {name}"
 } satisfies Messages

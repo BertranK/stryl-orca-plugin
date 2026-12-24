@@ -97,5 +97,17 @@ export default {
   allChannelsSummary: "सभी चैनल",
   channelsFiltered: "{n} चैनल तक सीमित",
   notDelivered: "डिलीवर नहीं हुआ: एजेंट खुला, लेकिन प्रॉम्प्ट उस तक नहीं पहुँचा",
-  notDeliveredHint: "Orca ने एजेंट को बिना प्रॉम्प्ट के शुरू किया, इसलिए वह खाली इनपुट पर रुका है और जवाब नहीं देगा। जब तक Orca प्रॉम्प्ट भेजना ठीक न करे, ऑटो-रिप्लाई को Webhook पर बदलें।"
+  notDeliveredHint: "Orca ने एजेंट को बिना प्रॉम्प्ट के शुरू किया, इसलिए वह खाली इनपुट पर रुका है और जवाब नहीं देगा। जब तक Orca प्रॉम्प्ट भेजना ठीक न करे, ऑटो-रिप्लाई को Webhook पर बदलें।",
+  'orca-bot': "Orca बॉट",
+  orcaBot: "Orca बॉट",
+  orcaBotLabel: "Orca बॉट",
+  selectOrcaBot: "स्थानीय Orca बॉट चुनें…",
+  loadOrcaBots: "बॉट रीफ़्रेश करें",
+  noOrcaBots: "कोई स्थानीय Orca बॉट नहीं मिला।",
+  needOrcaBot: "पहले कोई स्थानीय Orca बॉट चुनें।",
+  orcaBotPaused: "रोका गया",
+  orcaBotHint: "उल्लेख, निजी संदेश और {bot} द्वारा जवाब दिए गए थ्रेड के उत्तर सीधे भेजे जाते हैं।",
+  orcaBotPending: "Orca बॉट के उत्तर की प्रतीक्षा…",
+  orcaBotError: "Orca बॉट का उत्तर विफल",
+  threadReply: "{name} का थ्रेड उत्तर"
 } satisfies Messages

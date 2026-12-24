@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "stryl-bot",
   "name": "Stryl Bot",
-  "version": "0.3.5",
+  "version": "0.4.0",
   "description": "Connects Orca to Stryl with a live @mention and DM feed, desktop notifications, quick replies and the Stryl MCP server. Orca agents reply automatically by default. Switch to Off or Webhook anytime.",
   "license": "Apache-2.0",
   "engines": {
@@ -64,11 +64,19 @@
       {
         "key": "autoForwardMode",
         "title": "Auto-reply bridge",
-        "description": "By default, an Orca agent answers new @mentions and DMs using the stryl MCP tools. Switch to Off or Webhook anytime. Save the webhook URL in the Stryl Bot panel for encrypted storage.",
+        "description": "Choose Orca bot (direct reply without webhook URLs), Orca agent (default, answers with stryl MCP tools), Webhook, or Off. Save webhook URLs in the Stryl Bot panel for encrypted storage.",
         "type": "string",
         "default": "agent",
-        "enum": ["off", "webhook", "agent"],
-        "enumLabels": ["Off", "Webhook", "Orca agent"]
+        "enum": ["orca-bot", "agent", "webhook", "off"],
+        "enumLabels": ["Orca bot", "Orca agent", "Webhook", "Off"]
+      },
+      {
+        "key": "orcaBotName",
+        "title": "Orca bot",
+        "description": "Local Orca bot that answers @mentions, DMs, and follow-up replies in threads it answered when Auto-reply bridge is set to Orca bot.",
+        "type": "string",
+        "default": "",
+        "maxLength": 80
       },
       {
         "key": "agentWorkspaceId",

@@ -95,7 +95,19 @@ const en = {
   allChannelsSummary: "All channels",
   channelsFiltered: "Limited to {n} channel(s)",
   notDelivered: "Not delivered: the agent opened but the prompt did not reach it",
-  notDeliveredHint: "Orca started the agent without the prompt, so it is idle at an empty input and will not reply. Switch auto-reply to Webhook until Orca fixes prompt passing."
+  notDeliveredHint: "Orca started the agent without the prompt, so it is idle at an empty input and will not reply. Switch auto-reply to Webhook until Orca fixes prompt passing.",
+  'orca-bot': "Orca bot",
+  orcaBot: "Orca bot",
+  orcaBotLabel: "Orca bot",
+  selectOrcaBot: "Select a local Orca bot…",
+  loadOrcaBots: "Refresh bots",
+  noOrcaBots: "No local Orca bots found.",
+  needOrcaBot: "Select a local Orca bot first.",
+  orcaBotPaused: "paused",
+  orcaBotHint: "Mentions, DMs, and replies in threads answered by {bot} are routed directly.",
+  orcaBotPending: "Waiting for Orca bot reply…",
+  orcaBotError: "Orca bot reply failed",
+  threadReply: "Thread reply from {name}"
 }
 
 export type Messages = typeof en

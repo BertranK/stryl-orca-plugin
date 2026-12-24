@@ -97,5 +97,17 @@ export default {
   allChannelsSummary: "Tất cả kênh",
   channelsFiltered: "Giới hạn ở {n} kênh",
   notDelivered: "Chưa gửi được: tác tử đã mở nhưng lời nhắc không đến",
-  notDeliveredHint: "Orca khởi chạy tác tử mà không có lời nhắc nên nó đang chờ ở ô nhập trống và sẽ không trả lời. Hãy chuyển trả lời tự động sang Webhook cho đến khi Orca sửa việc truyền lời nhắc."
+  notDeliveredHint: "Orca khởi chạy tác tử mà không có lời nhắc nên nó đang chờ ở ô nhập trống và sẽ không trả lời. Hãy chuyển trả lời tự động sang Webhook cho đến khi Orca sửa việc truyền lời nhắc.",
+  'orca-bot': "Bot Orca",
+  orcaBot: "Bot Orca",
+  orcaBotLabel: "Bot Orca",
+  selectOrcaBot: "Chọn bot Orca cục bộ…",
+  loadOrcaBots: "Làm mới bot",
+  noOrcaBots: "Không tìm thấy bot Orca cục bộ.",
+  needOrcaBot: "Hãy chọn một bot Orca cục bộ trước.",
+  orcaBotPaused: "đang tạm dừng",
+  orcaBotHint: "Lượt nhắc, tin nhắn riêng và phản hồi trong chuỗi đã được {bot} trả lời sẽ được chuyển thẳng.",
+  orcaBotPending: "Đang chờ bot Orca trả lời…",
+  orcaBotError: "Bot Orca trả lời thất bại",
+  threadReply: "Phản hồi chuỗi từ {name}"
 } satisfies Messages

@@ -97,5 +97,17 @@ export default {
   allChannelsSummary: "全チャンネル",
   channelsFiltered: "{n} 件のチャンネルに制限",
   notDelivered: "未配信: エージェントは起動しましたがプロンプトが届きませんでした",
-  notDeliveredHint: "Orca がプロンプトなしでエージェントを起動したため、空の入力で待機中で返信しません。Orca がプロンプトの受け渡しを修正するまで自動返信を Webhook に切り替えてください。"
+  notDeliveredHint: "Orca がプロンプトなしでエージェントを起動したため、空の入力で待機中で返信しません。Orca がプロンプトの受け渡しを修正するまで自動返信を Webhook に切り替えてください。",
+  'orca-bot': "Orca ボット",
+  orcaBot: "Orca ボット",
+  orcaBotLabel: "Orca ボット",
+  selectOrcaBot: "ローカルの Orca ボットを選択…",
+  loadOrcaBots: "ボットを更新",
+  noOrcaBots: "ローカルの Orca ボットが見つかりません。",
+  needOrcaBot: "先にローカルの Orca ボットを選択してください。",
+  orcaBotPaused: "一時停止中",
+  orcaBotHint: "メンション、DM、および {bot} が返信したスレッドの返信を直接ルーティングします。",
+  orcaBotPending: "Orca ボットの返信を待機中…",
+  orcaBotError: "Orca ボットの返信に失敗しました",
+  threadReply: "{name} からのスレッド返信"
 } satisfies Messages

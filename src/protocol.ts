@@ -13,12 +13,20 @@ export type ConnectionStatus =
   | 'auth_failed'
   | 'error'
 
-export type BotEventKind = 'mention' | 'dm'
+export type BotEventKind = 'mention' | 'dm' | 'thread_reply'
 
 export interface BotEventMention {
   user_id: string
   display_name: string
   is_bot?: boolean
+}
+
+export interface BotEventAttachment {
+  id: string
+  filename: string
+  content_type?: string
+  mime_type?: string
+  size_bytes?: number
 }
 
 /** Incoming `bot.ready` WebSocket frame from Stryl server (`/v1/bots/ws`). */
@@ -39,12 +47,14 @@ export interface BotEvent {
   workspace_id?: string
   channel_id: string
   message_id?: string
+  ts?: string | null
   thread_ts?: string | null
   sender_id?: string
   sender_name?: string
   text?: string
   display_text?: string
   mentions?: BotEventMention[]
+  attachments?: BotEventAttachment[]
   created_at?: string
 }
 
@@ -55,11 +65,13 @@ export interface FeedItem {
   workspaceId: string
   channelId: string
   messageId: string
+  ts?: string
   threadTs: string | null
   senderId: string
   senderName: string
   text: string
   mentions?: BotEventMention[]
+  attachments?: BotEventAttachment[]
   createdAt: string
   receivedAt: number
 }
@@ -72,7 +84,7 @@ export interface ForwardResult {
   at: number
   ok: boolean
   status?: ForwardStatus
-  target: 'webhook' | 'agent'
+  target: 'orca-bot' | 'webhook' | 'agent'
   eventId: string
   /** What happened, already redacted: never the webhook URL or a token. */
   detail: string
@@ -84,6 +96,7 @@ export interface ForwardResult {
  */
 export interface AutoForwardState {
   mode: AutoForwardMode
+  orcaBotName: string
   hasWebhookUrl: boolean
   agentWorkspaceId: string
   agentKind: AgentSelectionKind
@@ -154,8 +167,21 @@ export interface WorkspacesResult extends ActionResult {
   workspaces: WorkspaceOption[]
 }
 
+/** One local Orca bot returned by `orca bot list --json`. */
+export interface OrcaBotOption {
+  name: string
+  agent: string | null
+  paused: boolean
+  specialty: string | null
+}
+
+export interface OrcaBotsResult extends ActionResult {
+  bots: OrcaBotOption[]
+}
+
 export interface AutoForwardInput {
   mode?: AutoForwardMode
+  orcaBotName?: string
   agentWorkspaceId?: string
   agentKind?: AgentSelectionKind
   channels?: string
@@ -163,6 +189,7 @@ export interface AutoForwardInput {
 
 export const FEED_LIMIT = 50
 export const FEED_STORAGE_KEY = 'feed'
+export const ORCA_BOT_STATE_STORAGE_KEY = 'orcaBotBridgeState'
 export const TOKEN_SECRET_KEY = 'botToken'
 export const WEBHOOK_SECRET_KEY = 'webhookUrl'
 export const MAX_REPLY_LENGTH = 4000
@@ -172,6 +199,11 @@ export const WEBHOOK_TIMEOUT_MS = 10_000
 /** Longest chat text placed in an agent prompt or a webhook payload. */
 export const FORWARD_TEXT_LIMIT = 2000
 export const WORKSPACE_OPTION_LIMIT = 200
+export const ORCA_BOT_OPTION_LIMIT = 200
+export const TYPING_KEEPALIVE_MS = 4_000
+export const ORCA_BOT_TURN_TIMEOUT_MS = 300_000
+/** Default device-auth waiting TTL matching the Stryl server's 1-hour expiry. */
+export const DEFAULT_DEVICE_AUTH_EXPIRES_IN_SECONDS = 3_600
 
 declare module 'orca' {
   interface PluginRequests {
@@ -192,6 +224,7 @@ declare module 'orca' {
     clearWebhookUrl: { output: ActionResult }
     saveAutoForward: { input: AutoForwardInput; output: ActionResult }
     listWorkspaces: { output: WorkspacesResult }
+    listOrcaBots: { output: OrcaBotsResult }
   }
   interface PluginPanelEvents {
     /** Posted to every open panel whenever the connection or the feed changes. */

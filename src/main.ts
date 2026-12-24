@@ -16,32 +16,43 @@ import {
   isAgentSelectionKind,
   isRawUserId,
   isSafeId,
+  isValidOrcaBotName,
   parseChannelList,
   parseServerUrl,
   parseWebhookUrl,
   redact,
   resolveBotDisplayName,
+  resolveEventThreadTs,
   sanitizeDisplayLabel,
+  sanitizeMessageTs,
   toAgentKind,
   toAutoForwardMode,
   type AgentKind,
   type AgentSelectionKind,
   type AutoForwardMode
 } from './config'
+import {
+  OrcaBotBridge,
+  buildCanonicalThreadKey,
+  type ExecWithStdinRunner
+} from './orcaBotBridge'
 import { resolveLocalOrcaBotMeta, resolveWorkspaceDefaultAgent, type WorkspaceContextLike } from './orcaBotMeta'
 import {
   AUTO_FORWARD_PER_MINUTE,
+  DEFAULT_DEVICE_AUTH_EXPIRES_IN_SECONDS,
   FEED_LIMIT,
   FEED_STORAGE_KEY,
   FORWARD_TEXT_LIMIT,
   MAX_REPLY_LENGTH,
   TOKEN_SECRET_KEY,
+  TYPING_KEEPALIVE_MS,
   WEBHOOK_SECRET_KEY,
   WEBHOOK_TIMEOUT_MS,
   WORKSPACE_OPTION_LIMIT,
   type ActionResult,
   type AutoForwardInput,
   type BotEvent,
+  type BotEventAttachment,
   type BotEventMention,
   type BotReady,
   type BotState,
@@ -52,6 +63,7 @@ import {
   type FeedItem,
   type ForwardResult,
   type ForwardStatus,
+  type OrcaBotsResult,
   type ReplyResult,
   type WorkspacesResult
 } from './protocol'
@@ -75,7 +87,7 @@ export interface Dependencies {
     init: {
       method: string
       headers: Record<string, string>
-      body: string
+      body?: string
       signal?: AbortSignal
       redirect?: 'error' | 'follow' | 'manual'
     }
@@ -90,6 +102,11 @@ export interface Dependencies {
   clearInterval(handle: unknown): void
   now(): number
   random(): number
+  orcaBotExec?: ExecWithStdinRunner
+  orcaBotTurnTimeoutMs?: number
+  orcaBotPollSliceMs?: number
+  orcaBotRetryDelayMs?: number
+  typingKeepaliveMs?: number
 }
 
 function defaultDependencies(): Dependencies {
@@ -118,10 +135,11 @@ export function setDependencies(next: Partial<Dependencies> | null): void {
   overrides = next
 }
 
-export const CLIENT_VERSION = '0.3.5'
+export const CLIENT_VERSION = '0.4.0'
 export const DEFAULT_HEARTBEAT_MS = 25_000
 export const BACKOFF_BASE_MS = 1_000
 export const BACKOFF_MAX_MS = 60_000
+const AUTH_PROBE_TIMEOUT_MS = 5_000
 export const LAUNCH_VERIFY_DELAY_MS = 3_500
 /**
  * Later checks after the first one, while the agent shows no sign of working on the prompt.
@@ -133,6 +151,8 @@ export const LAUNCH_RECHECK_DELAYS_MS: readonly number[] = [6_500, 10_000]
  * idle at an empty prompt (the launch dropped the prompt) has no hook entry at all.
  */
 const AGENT_TURN_STATES = new Set(['working', 'blocked', 'waiting', 'done'])
+/** The one hook state that means the agent is generating right now (delivery alone is not). */
+const AGENT_GENERATING_STATE = 'working'
 /** Close codes after which reconnecting would only fail again: the person must act. */
 export const AUTH_CLOSE_CODES: Record<number, MessageKey> = {
   4001: 'revoked',
@@ -169,6 +189,32 @@ function parseMentions(raw: unknown): BotEventMention[] | undefined {
   return out
 }
 
+function parseAttachments(raw: unknown): BotEventAttachment[] | undefined {
+  if (!Array.isArray(raw)) return undefined
+  const out: BotEventAttachment[] = []
+  for (const entry of raw.slice(0, 20)) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue
+    const rec = entry as Record<string, unknown>
+    const id = str(rec.id)
+    if (!id || !isSafeId(id)) continue
+    const filename = sanitizeDisplayLabel(rec.filename, 255) ?? id
+    const rawMime = str(rec.content_type) ?? str(rec.mime_type)
+    const mime = rawMime ? sanitizeDisplayLabel(rawMime, 120) : undefined
+    const sizeRaw = rec.size_bytes
+    const sizeBytes =
+      typeof sizeRaw === 'number' && Number.isFinite(sizeRaw) && Number.isInteger(sizeRaw) && sizeRaw >= 0
+        ? sizeRaw
+        : undefined
+    out.push({
+      id,
+      filename,
+      ...(mime ? { content_type: mime, mime_type: mime } : {}),
+      ...(sizeBytes !== undefined ? { size_bytes: sizeBytes } : {})
+    })
+  }
+  return out.length > 0 ? out : undefined
+}
+
 /** Turns a `bot.event` message into a feed item, or null when it is malformed. */
 export function toFeedItem(
   msg: BotEvent | Record<string, unknown>,
@@ -177,7 +223,7 @@ export function toFeedItem(
 ): FeedItem | null {
   const rawMsg = msg as Record<string, unknown>
   const event = rawMsg.event
-  if (event !== 'mention' && event !== 'dm') return null
+  if (event !== 'mention' && event !== 'dm' && event !== 'thread_reply') return null
   const eventId = str(rawMsg.event_id)
   const channelId = str(rawMsg.channel_id)
   if (!eventId || !channelId) return null
@@ -194,36 +240,43 @@ export function toFeedItem(
         : ''
   const text = rawText.replace(BIDI_CONTROL_PATTERN, '').slice(0, 4000)
   const mentions = parseMentions(rawMsg.mentions)
+  const ts = sanitizeMessageTs(rawMsg.ts)
+  const threadTs = sanitizeMessageTs(rawMsg.thread_ts)
+  const attachments = parseAttachments(rawMsg.attachments)
   return {
     eventId,
     event,
     workspaceId: str(rawMsg.workspace_id) ?? '',
     channelId,
     messageId: str(rawMsg.message_id) ?? '',
-    threadTs: str(rawMsg.thread_ts),
+    ...(ts ? { ts } : {}),
+    threadTs,
     senderId: str(rawMsg.sender_id) ?? '',
     senderName,
     text,
     ...(mentions !== undefined ? { mentions } : {}),
+    ...(attachments !== undefined ? { attachments } : {}),
     createdAt: str(rawMsg.created_at) ?? '',
     receivedAt
   }
 }
 
 /** The JSON body the webhook bridge POSTs for one event. */
-export function buildWebhookPayload(item: FeedItem): Record<string, string | null> {
+export function buildWebhookPayload(item: FeedItem): Record<string, unknown> {
   return {
     event: item.event,
     event_id: item.eventId,
     workspace_id: item.workspaceId,
     channel_id: item.channelId,
     message_id: item.messageId,
+    ...(item.ts ? { ts: item.ts } : {}),
     thread_ts: item.threadTs,
     sender_id: item.senderId,
     sender_name: item.senderName,
     text: item.text,
     created_at: item.createdAt,
-    source: 'stryl-bot-plugin'
+    source: 'stryl-bot-plugin',
+    ...(item.attachments && item.attachments.length > 0 ? { attachments: item.attachments } : {})
   }
 }
 
@@ -317,7 +370,7 @@ export function buildAgentPrompt(
   item: FeedItem,
   replyBridge?: Pick<ReplyBridgeGrant, 'url' | 'token'> | null
 ): string {
-  const thread = item.threadTs ?? (item.messageId || null)
+  const thread = resolveEventThreadTs(item)
   const attrs = [
     ['event', item.event],
     ['event_id', item.eventId],
@@ -334,6 +387,23 @@ export function buildAgentPrompt(
       ? `channel ${item.channelId}${thread ? `, in the thread ${thread}` : ''}`
       : 'the channel and thread named by the channel_id and thread_ts attributes'
   const kind = item.event === 'dm' ? 'a direct message' : 'an @mention'
+  const attachments = item.attachments ?? []
+  const attachmentLines =
+    attachments.length > 0
+      ? [
+          '[Attachments]',
+          ...attachments.map((att) => {
+            const parts = [
+              `id=${escapeMarkup(cleanText(att.id, 64))}`,
+              `filename=${escapeMarkup(cleanText(att.filename, 255))}`
+            ]
+            const mime = att.content_type ?? att.mime_type
+            if (mime) parts.push(`content_type=${escapeMarkup(cleanText(mime, 120))}`)
+            if (typeof att.size_bytes === 'number') parts.push(`size_bytes=${att.size_bytes}`)
+            return `- ${parts.join(' ')}`
+          })
+        ]
+      : []
   const replyInstructions = replyBridge
     ? [
         `Reply once with one concise answer to ${where} using either:`,
@@ -342,6 +412,12 @@ export function buildAgentPrompt(
         'Send at most one reply, and do not post anywhere else.'
       ]
     : [`Reply with the tools of the \`stryl\` MCP server: post one concise answer to ${where}. Do not post anywhere else.`]
+  if (attachments.length > 0) {
+    replyInstructions.push(
+      'If the event lists attachments, call the `stryl` MCP tool `read_attachment` with the attachment `id` to inspect images or files.'
+    )
+  }
+  const eventBody = [escapeMarkup(cleanText(item.text, FORWARD_TEXT_LIMIT)), ...attachmentLines]
   return [
     `You are answering ${kind} sent to the Stryl bot.`,
     '',
@@ -350,7 +426,7 @@ export function buildAgentPrompt(
     ...replyInstructions,
     '',
     `<stryl_event ${attrs}>`,
-    escapeMarkup(cleanText(item.text, FORWARD_TEXT_LIMIT)),
+    ...eventBody,
     '</stryl_event>'
   ].join('\n')
 }
@@ -360,6 +436,7 @@ interface BotSettings {
   autoConnect: boolean
   notifyMentions: boolean
   autoForwardMode: AutoForwardMode
+  orcaBotName: string
   agentWorkspaceId: string
   agentKind: AgentSelectionKind
   autoForwardChannels: string
@@ -388,10 +465,14 @@ function pendingAuth(body: Record<string, unknown>, base: string, now: number): 
     || body.verification_uri !== uri || body.verification_uri_complete !== uri + '?code=' + code) {
     throw new Error('Invalid approval link.')
   }
+  const expiresIn =
+    body.expires_in === undefined || body.expires_in === null
+      ? DEFAULT_DEVICE_AUTH_EXPIRES_IN_SECONDS
+      : seconds(body.expires_in)
   return {
     status: 'pending', userCode: code, verificationUri: uri,
     verificationUriComplete: body.verification_uri_complete,
-    expiresAt: now + seconds(body.expires_in) * 1000,
+    expiresAt: now + expiresIn * 1000,
     interval: Math.max(3, seconds(body.interval))
   }
 }
@@ -410,6 +491,7 @@ class StrylBot {
   private socket: SocketLike | null = null
   private heartbeat: unknown = null
   private reconnectTimer: unknown = null
+  private probeController: AbortController | null = null
   private attempt = 0
   private manualStop = false
   private lastPongAt = 0
@@ -434,13 +516,29 @@ class StrylBot {
   private botDisplayName: string | null = null
   private botUsername: string | null = null
   private workspaceName: string | null = null
+  private cachedToken: string | null = null
+  private cachedWebhookUrl: string | null = null
   private replyBridge: ReplyBridge | null = null
+  private readonly orcaBotBridge: OrcaBotBridge
   private readonly launchVerifyTimers = new Set<unknown>()
+  private readonly typingIntervals = new Set<unknown>()
+  private readonly activeTypingScopes = new Map<string, number>()
+  private readonly pendingThreadReplies = new Set<string>()
   private readonly repliedEvents = new Set<string>()
   private stopped = false
 
   constructor(private readonly orca: OrcaWorkerApi) {
     this.deps = { ...defaultDependencies(), ...(overrides ?? {}) }
+    this.orcaBotBridge = new OrcaBotBridge({
+      storage: this.orca.storage,
+      runExec: this.deps.orcaBotExec,
+      now: () => this.deps.now(),
+      getSecrets: () => [this.cachedToken, this.cachedWebhookUrl, this.deviceSession?.code],
+      log: (message) => this.log(message),
+      turnTimeoutMs: this.deps.orcaBotTurnTimeoutMs,
+      pollSliceMs: this.deps.orcaBotPollSliceMs,
+      retryDelayMs: this.deps.orcaBotRetryDelayMs
+    })
   }
 
   t(key: MessageKey, args?: Record<string, string | number>): string {
@@ -493,6 +591,7 @@ class StrylBot {
       autoConnect: all.autoConnect !== false,
       notifyMentions: all.notifyMentions !== false,
       autoForwardMode: toAutoForwardMode(all.autoForwardMode),
+      orcaBotName: typeof all.orcaBotName === 'string' ? all.orcaBotName.trim() : '',
       agentWorkspaceId: typeof all.agentWorkspaceId === 'string' ? all.agentWorkspaceId.trim() : '',
       agentKind: toAgentKind(all.agentKind),
       autoForwardChannels: typeof all.autoForwardChannels === 'string' ? all.autoForwardChannels : ''
@@ -501,12 +600,16 @@ class StrylBot {
 
   async token(): Promise<string | null> {
     const value = await this.orca.secrets.get(TOKEN_SECRET_KEY).catch(() => null)
-    return typeof value === 'string' && value.trim() ? value.trim() : null
+    const clean = typeof value === 'string' && value.trim() ? value.trim() : null
+    this.cachedToken = clean
+    return clean
   }
 
   async webhookUrl(): Promise<string | null> {
     const value = await this.orca.secrets.get(WEBHOOK_SECRET_KEY).catch(() => null)
-    return typeof value === 'string' && value.trim() ? value.trim() : null
+    const clean = typeof value === 'string' && value.trim() ? value.trim() : null
+    this.cachedWebhookUrl = clean
+    return clean
   }
 
   private async resolveEffectiveAgent(
@@ -564,6 +667,7 @@ class StrylBot {
       feed: this.feed,
       autoForward: {
         mode: settings.autoForwardMode,
+        orcaBotName: settings.orcaBotName,
         hasWebhookUrl: (await this.webhookUrl()) !== null,
         agentWorkspaceId: settings.agentWorkspaceId,
         agentKind: settings.agentKind,
@@ -627,6 +731,8 @@ class StrylBot {
     if (this.reconnectTimer !== null) this.deps.clearTimeout(this.reconnectTimer)
     this.heartbeat = null
     this.reconnectTimer = null
+    this.probeController?.abort()
+    this.probeController = null
   }
 
   private dropSocket(code = 1000, reason = 'client closing'): void {
@@ -677,8 +783,10 @@ class StrylBot {
       return { ok: false, error: `${this.t('failed')} ${message}` }
     }
     this.socket = socket
+    let opened = false
     socket.onopen = () => {
       if (generation !== this.generation) return
+      opened = true
       this.lastPongAt = this.deps.now()
       this.startHeartbeat(DEFAULT_HEARTBEAT_MS)
     }
@@ -692,7 +800,7 @@ class StrylBot {
     }
     socket.onclose = (event) => {
       if (generation !== this.generation) return
-      this.onClose(event.code, event.reason)
+      void this.onClose(event.code, event.reason, opened, generation, parsed.baseUrl, token)
     }
     return { ok: true }
   }
@@ -711,7 +819,7 @@ class StrylBot {
       this.log('heartbeat timed out; reconnecting')
       const generation = this.generation
       this.dropSocket(4000, 'heartbeat timeout')
-      if (generation === this.generation) this.onClose(1006, 'heartbeat timeout')
+      if (generation === this.generation) void this.onClose(1006, 'heartbeat timeout', true, generation)
       return
     }
     try {
@@ -722,13 +830,74 @@ class StrylBot {
   }
 
   /** Tells Stryl the bot is producing a reply in `channelId` (a `typing` frame, best effort). */
-  signalWorking(channelId: string): void {
+  signalWorking(channelId: string, threadTs?: string | null): void {
     const socket = this.socket
     if (!socket || !channelId) return
+    const safeThreadTs = sanitizeMessageTs(threadTs)
+    const frame: Record<string, string> = { type: 'typing', channel_id: channelId }
+    if (safeThreadTs) frame.thread_ts = safeThreadTs
     try {
-      socket.send(JSON.stringify({ type: 'typing', channel_id: channelId }))
+      socket.send(JSON.stringify(frame))
     } catch {
       // onclose follows.
+    }
+  }
+
+  /** Tells Stryl to stop showing typing/generating for `channelId` (and optional `threadTs`). */
+  signalTypingStop(channelId: string, threadTs?: string | null): void {
+    const socket = this.socket
+    if (!socket || !channelId) return
+    const safeThreadTs = sanitizeMessageTs(threadTs)
+    const frame: Record<string, string> = { type: 'typing.stop', channel_id: channelId }
+    if (safeThreadTs) frame.thread_ts = safeThreadTs
+    try {
+      socket.send(JSON.stringify(frame))
+    } catch {
+      // onclose follows.
+    }
+  }
+
+  private startTypingKeepalive(
+    channelId: string,
+    threadTs: string | null
+  ): { pause(): void; stop(): void } {
+    const safeThreadTs = sanitizeMessageTs(threadTs)
+    const scopeKey = `${channelId}:${safeThreadTs ?? ''}`
+    this.activeTypingScopes.set(scopeKey, (this.activeTypingScopes.get(scopeKey) ?? 0) + 1)
+    let paused = false
+    let stopped = false
+
+    const intervalMs = Math.max(10, this.deps.typingKeepaliveMs ?? TYPING_KEEPALIVE_MS)
+    this.signalWorking(channelId, safeThreadTs)
+    const handle = this.deps.setInterval(() => {
+      if (paused || stopped || this.stopped) return
+      this.signalWorking(channelId, safeThreadTs)
+    }, intervalMs)
+    this.typingIntervals.add(handle)
+
+    const clearHandle = () => {
+      if (!this.typingIntervals.delete(handle)) return
+      this.deps.clearInterval(handle)
+    }
+
+    return {
+      pause: () => {
+        paused = true
+        clearHandle()
+      },
+      stop: () => {
+        if (stopped) return
+        stopped = true
+        paused = true
+        clearHandle()
+        const remaining = (this.activeTypingScopes.get(scopeKey) ?? 1) - 1
+        if (remaining <= 0) {
+          this.activeTypingScopes.delete(scopeKey)
+          this.signalTypingStop(channelId, safeThreadTs)
+        } else {
+          this.activeTypingScopes.set(scopeKey, remaining)
+        }
+      }
     }
   }
 
@@ -777,20 +946,47 @@ class StrylBot {
     await this.loadFeed()
     const item = toFeedItem(msg, this.deps.now(), this.t('unknownSender'))
     if (!item) return
+    if (this.botUserId && item.senderId === this.botUserId) return
     if (this.seen.has(item.eventId)) return
+    let settings: BotSettings | null = null
+    if (item.event === 'thread_reply') {
+      if (this.pendingThreadReplies.has(item.eventId)) return
+      this.pendingThreadReplies.add(item.eventId)
+      try {
+        settings = await this.settings()
+        // Only handle follow-up thread replies for threads this Orca bot already answered.
+        if (
+          !this.botUserId ||
+          settings.autoForwardMode !== 'orca-bot' ||
+          !isValidOrcaBotName(settings.orcaBotName) ||
+          !sanitizeMessageTs(item.threadTs)
+        ) {
+          return
+        }
+        const tracked = await this.orcaBotBridge.hasTrackedThread(
+          settings.orcaBotName.trim(),
+          buildCanonicalThreadKey(item)
+        )
+        if (!tracked) return
+      } finally {
+        this.pendingThreadReplies.delete(item.eventId)
+      }
+      if (this.seen.has(item.eventId)) return
+    }
     this.seen.add(item.eventId)
     if (this.seen.size > SEEN_LIMIT) {
       const oldest = this.seen.values().next().value
       if (oldest !== undefined) this.seen.delete(oldest)
     }
-    if (this.botUserId && item.senderId === this.botUserId) return
     this.feed = [item, ...this.feed].slice(0, FEED_LIMIT)
     await this.orca.storage.set(FEED_STORAGE_KEY, this.feed as never).catch((error) => {
       this.log(`storage failed: ${(error as Error).message}`)
     })
-    const settings = await this.settings()
+    settings ??= await this.settings()
     if (settings.notifyMentions) {
-      const title = this.t(item.event, { name: item.senderName })
+      const noteKey: MessageKey =
+        item.event === 'dm' ? 'dm' : item.event === 'thread_reply' ? 'threadReply' : 'mention'
+      const title = this.t(noteKey, { name: item.senderName })
       const body = item.text.length > 200 ? `${item.text.slice(0, 199)}…` : item.text
       await this.orca.host
         .call('notifications.show', { title: title.slice(0, 120), body })
@@ -860,7 +1056,72 @@ class StrylBot {
       return
     }
     if (target === 'webhook') await this.forwardToWebhook(item)
+    else if (target === 'orca-bot') await this.forwardToOrcaBot(item, settings)
     else await this.forwardToAgent(item, settings)
+  }
+
+  private async forwardToOrcaBot(item: FeedItem, settings: BotSettings): Promise<void> {
+    if (!isValidOrcaBotName(settings.orcaBotName)) {
+      this.recordForward('orca-bot', item, 'failed', 'needOrcaBot')
+      return
+    }
+    const botName = settings.orcaBotName.trim()
+    const replyThreadTs = resolveEventThreadTs(item)
+    const token = await this.token()
+    this.recordForward('orca-bot', item, 'pending', 'orcaBotPending', botName, token)
+    await this.publish()
+
+    const keepalive = this.startTypingKeepalive(item.channelId, replyThreadTs)
+    try {
+      const turn = await this.orcaBotBridge.runTurn({
+        botName,
+        item,
+        replyThreadTs
+      })
+      if (this.stopped) return
+      if (!turn.ok) {
+        this.recordForward(
+          'orca-bot',
+          item,
+          'failed',
+          turn.timedOut ? 'timeout' : 'orcaBotError',
+          turn.timedOut
+            ? Math.max(1, Math.round((this.deps.orcaBotTurnTimeoutMs ?? 300_000) / 1000))
+            : `${botName} · ${turn.error}`,
+          token
+        )
+        return
+      }
+      const trimmed = turn.output.trim()
+      const replyText =
+        trimmed.length > MAX_REPLY_LENGTH
+          ? `${trimmed.slice(0, MAX_REPLY_LENGTH - 1).trimEnd()}…`
+          : trimmed
+      if (!replyText) {
+        this.recordForward('orca-bot', item, 'failed', 'orcaBotError', `${botName} · empty reply`, token)
+        return
+      }
+      keepalive.pause()
+      const sent = await this.sendReply({
+        channelId: item.channelId,
+        text: replyText,
+        threadTs: replyThreadTs
+      })
+      if (!sent.ok) {
+        this.recordForward(
+          'orca-bot',
+          item,
+          'failed',
+          'orcaBotError',
+          `${botName} · ${sent.error ?? 'send failed'}`,
+          token
+        )
+        return
+      }
+      this.recordForward('orca-bot', item, 'ok', 'orcaBot', botName, token)
+    } finally {
+      keepalive.stop()
+    }
   }
 
   private async forwardToWebhook(item: FeedItem): Promise<void> {
@@ -1028,6 +1289,10 @@ class StrylBot {
       return
     }
     if (turnRan || replied) {
+      // Delivery is proven: Stryl may switch from "sending" to "generating" now (never before).
+      if (!replied && entry?.state === AGENT_GENERATING_STATE) {
+        this.signalWorking(item.channelId, resolveEventThreadTs(item))
+      }
       if (pendingHere()) {
         this.recordForward('agent', item, 'ok', 'agent', `${agentKind} · ${terminalId}`, token, bridgeToken)
         await this.publish()
@@ -1063,7 +1328,7 @@ class StrylBot {
     try {
       grant = await this.ensureReplyBridge().issueGrant({
         channelId: item.channelId,
-        threadTs: item.threadTs ?? (item.messageId || null),
+        threadTs: resolveEventThreadTs(item),
         eventId: item.eventId
       })
     } catch {
@@ -1077,8 +1342,7 @@ class StrylBot {
       })
       const terminalId = launchedTerminalId(result)
       if (terminalId) {
-        // An agent terminal is now working on it: Stryl shows "responding" instead of "sending".
-        this.signalWorking(item.channelId)
+        // A terminal alone does not prove delivery: "generating" waits for verifyAgentLaunch.
         this.recordForward('agent', item, 'pending', 'forwardPending', `${agentKind} · ${terminalId}`, token, grant?.token)
         this.scheduleLaunchVerify(item, workspaceId, agentKind, terminalId, grant?.token, 0)
       } else {
@@ -1107,6 +1371,7 @@ class StrylBot {
     }
     try {
       await this.orca.secrets.set(WEBHOOK_SECRET_KEY, parsed.url)
+      this.cachedWebhookUrl = parsed.url
     } catch (error) {
       return { ok: false, error: redact(`${this.t('failed')} ${(error as Error).message}`, String(raw), parsed.url) }
     }
@@ -1116,10 +1381,15 @@ class StrylBot {
   }
 
   async clearWebhookUrl(): Promise<ActionResult> {
+    this.cachedWebhookUrl = null
     await this.orca.secrets.delete(WEBHOOK_SECRET_KEY).catch(() => undefined)
     this.log('webhook URL removed')
     void this.publish()
     return { ok: true }
+  }
+
+  async listOrcaBots(): Promise<OrcaBotsResult> {
+    return this.orcaBotBridge.listBots()
   }
 
   async saveAutoForward(input: AutoForwardInput | null | undefined): Promise<ActionResult> {
@@ -1129,6 +1399,13 @@ class StrylBot {
         return { ok: false, error: `${this.t('mode')}: ${this.t('invalid')}` }
       }
       changes.push(['autoForwardMode', input.mode])
+    }
+    if (input?.orcaBotName !== undefined) {
+      const name = typeof input.orcaBotName === 'string' ? input.orcaBotName.trim() : null
+      if (name === null || (name !== '' && !isValidOrcaBotName(name))) {
+        return { ok: false, error: `${this.t('orcaBotLabel')}: ${this.t('invalid')}` }
+      }
+      changes.push(['orcaBotName', name])
     }
     if (input?.agentKind !== undefined) {
       if (!isAgentSelectionKind(input.agentKind)) {
@@ -1178,7 +1455,14 @@ class StrylBot {
     }
   }
 
-  private onClose(code: number, reason: string): void {
+  private async onClose(
+    code: number,
+    reason: string,
+    opened = true,
+    generation = this.generation,
+    baseUrl?: string,
+    token?: string
+  ): Promise<void> {
     this.socket = null
     this.clearTimers()
     const authMessage = AUTH_CLOSE_CODES[code]
@@ -1193,7 +1477,53 @@ class StrylBot {
       this.setStatus('disconnected')
       return
     }
+    if (!opened && baseUrl && token) {
+      // Node's WebSocket hides HTTP 401 on upgrade behind close 1006; probe once before looping forever.
+      const rejected = await this.probeHandshakeAuth(baseUrl, token)
+      if (generation !== this.generation || this.manualStop || this.stopped) return
+      if (rejected) {
+        this.manualStop = true
+        this.log(`handshake rejected (${rejected}); reconnect stopped`)
+        this.setStatus('auth_failed', rejected)
+        return
+      }
+    }
     this.scheduleReconnect(`${code}${reason ? `: ${redact(reason)}` : ''}`)
+  }
+
+  private async probeHandshakeAuth(baseUrl: string, token: string): Promise<MessageKey | null> {
+    const controller = typeof AbortController === 'function' ? new AbortController() : null
+    this.probeController = controller
+    let timer: unknown = null
+    const timeout = new Promise<never>((_, reject) => {
+      timer = this.deps.setTimeout(() => {
+        controller?.abort()
+        reject(new Error('auth probe timeout'))
+      }, AUTH_PROBE_TIMEOUT_MS)
+    })
+    timeout.catch(() => undefined)
+    try {
+      const response = await Promise.race([
+        this.deps.fetch(`${baseUrl}/v1/bots/ws`, {
+          method: 'GET',
+          headers: { Authorization: `Bearer ${token}` },
+          signal: controller?.signal,
+          redirect: 'error'
+        }),
+        timeout
+      ])
+      if (response.status === 401) {
+        const body = (await response.json().catch(() => null)) as Record<string, unknown> | null
+        return body?.error === 'bot_deleted' ? 'deleted' : 'revoked'
+      }
+      if (response.status === 403) return 'revoked'
+      return null
+    } catch {
+      return null
+    } finally {
+      this.deps.clearTimeout(timer)
+      if (this.probeController === controller) this.probeController = null
+    }
   }
 
   private scheduleReconnect(detail: string): void {
@@ -1308,7 +1638,7 @@ class StrylBot {
     const remaining = state.expiresAt - this.deps.now()
     session.timer = this.deps.setTimeout(() => {
       if (session === this.deviceSession) void this.poll(session, base, state)
-    }, Math.min(remaining, state.interval * 1000))
+    }, Math.max(0, Math.min(remaining, state.interval * 1000)))
     void this.publish()
   }
 
@@ -1380,6 +1710,7 @@ class StrylBot {
     await this.orca.settings.set('serverUrl', server.baseUrl)
     if (session !== this.deviceSession) return
     await this.orca.secrets.set(TOKEN_SECRET_KEY, token)
+    this.cachedToken = token
     if (session !== this.deviceSession) return
     this.botDisplayName = resolvedBotName
     this.botUsername = username
@@ -1422,6 +1753,7 @@ class StrylBot {
     try {
       this.endAuth()
       await this.orca.secrets.set(TOKEN_SECRET_KEY, token)
+      this.cachedToken = token
     } catch (error) {
       return { ok: false, error: redact(`${this.t('failed')} ${(error as Error).message}`, token) }
     }
@@ -1439,6 +1771,7 @@ class StrylBot {
     if (this.deviceAuth?.status === 'saving') return { ok: false, error: this.t('saving') }
     await this.disconnect()
     this.botDisplayName = this.botUsername = this.workspaceName = null
+    this.cachedToken = null
     await this.orca.secrets.delete(TOKEN_SECRET_KEY).catch(() => undefined)
     this.setStatus('not_configured')
     return { ok: true }
@@ -1482,7 +1815,7 @@ class StrylBot {
     const token = await this.token()
     if (!token) return { ok: false, error: this.t('saveToken') }
     const body: Record<string, string> = { channel, text }
-    const threadTs = str(input?.threadTs)
+    const threadTs = sanitizeMessageTs(input?.threadTs)
     if (threadTs) body.thread_ts = threadTs
     try {
       const response = await this.deps.fetch(parsed.postMessageUrl, {
@@ -1539,6 +1872,10 @@ class StrylBot {
     this.clearTimers()
     for (const timer of this.launchVerifyTimers) this.deps.clearTimeout(timer)
     this.launchVerifyTimers.clear()
+    for (const timer of this.typingIntervals) this.deps.clearInterval(timer)
+    this.typingIntervals.clear()
+    this.activeTypingScopes.clear()
+    this.orcaBotBridge.dispose()
     this.dropSocket(1001, 'worker stopping')
     const bridge = this.replyBridge
     this.replyBridge = null
@@ -1566,6 +1903,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.panels.handle('clearWebhookUrl', () => bot.clearWebhookUrl())
   orca.panels.handle('saveAutoForward', (input) => bot.saveAutoForward(input))
   orca.panels.handle('listWorkspaces', () => bot.listWorkspaces())
+  orca.panels.handle('listOrcaBots', () => bot.listOrcaBots())
 
   orca.commands.register('stryl-bot.openPanel', () => bot.summary())
   orca.commands.register('stryl-bot.connect', async () => {

@@ -1,7 +1,9 @@
 // Minimal Node.js built-in typings for zero-dependency Orca plugins checked via `.orca/types/tsconfig.json`.
 declare const process: {
   readonly argv: string[]
+  readonly execPath: string
   readonly platform: string
+  readonly env: Record<string, string | undefined>
 }
 
 interface Buffer extends Uint8Array {
@@ -18,6 +20,14 @@ interface BufferConstructor {
 }
 
 declare const Buffer: BufferConstructor
+
+declare module 'node:fs' {
+  export function existsSync(path: string): boolean
+  const fsDefault: {
+    existsSync: typeof existsSync
+  }
+  export default fsDefault
+}
 
 declare module 'node:fs/promises' {
   export interface StatsLike {
@@ -37,27 +47,67 @@ declare module 'node:fs/promises' {
 }
 
 declare module 'node:path' {
+  export interface PathApi {
+    join(...paths: string[]): string
+    resolve(...paths: string[]): string
+    dirname(path: string): string
+    basename(path: string, suffix?: string): string
+  }
   export function join(...paths: string[]): string
   export function resolve(...paths: string[]): string
   export function dirname(path: string): string
   export function basename(path: string, suffix?: string): string
-  const pathDefault: {
-    join: typeof join
-    resolve: typeof resolve
-    dirname: typeof dirname
-    basename: typeof basename
+  export const win32: PathApi
+  const pathDefault: PathApi & {
+    win32: PathApi
   }
   export default pathDefault
 }
 
 declare module 'node:crypto' {
   export function randomBytes(size: number): Buffer
+  export function randomUUID(): string
   export function timingSafeEqual(a: Uint8Array, b: Uint8Array): boolean
   const cryptoDefault: {
     randomBytes: typeof randomBytes
+    randomUUID: typeof randomUUID
     timingSafeEqual: typeof timingSafeEqual
   }
   export default cryptoDefault
+}
+
+declare module 'node:child_process' {
+  export interface ReadableLike {
+    on(event: 'data', listener: (chunk: Buffer | Uint8Array) => void): this
+    on(event: 'error', listener: (err: Error) => void): this
+  }
+  export interface WritableLike {
+    readonly destroyed?: boolean
+    readonly writable?: boolean
+    on(event: 'error', listener: (err: Error) => void): this
+    write(chunk: string | Uint8Array, encoding?: string): boolean
+    end(): void
+  }
+  export interface ChildProcess {
+    readonly stdin: WritableLike
+    readonly stdout: ReadableLike
+    readonly stderr: ReadableLike
+    on(event: 'error', listener: (err: Error & { code?: string }) => void): this
+    on(event: 'close', listener: (code: number | null) => void): this
+    kill(signal?: string): boolean
+  }
+  export interface SpawnOptions {
+    cwd?: string
+    env?: Record<string, string | undefined>
+    shell?: boolean
+    windowsHide?: boolean
+    stdio?: readonly ('pipe' | 'ignore' | 'inherit')[]
+  }
+  export function spawn(
+    command: string,
+    args: readonly string[],
+    options?: SpawnOptions
+  ): ChildProcess
 }
 
 declare module 'node:http' {

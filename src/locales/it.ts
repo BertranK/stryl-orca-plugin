@@ -97,5 +97,17 @@ export default {
   allChannelsSummary: "Tutti i canali",
   channelsFiltered: "Limitato a {n} canale/i",
   notDelivered: "Non consegnato: l'agente si è aperto ma il prompt non è arrivato",
-  notDeliveredHint: "Orca ha avviato l'agente senza il prompt, quindi resta fermo con l'input vuoto e non risponderà. Passa la risposta automatica a Webhook finché Orca non corregge il passaggio del prompt."
+  notDeliveredHint: "Orca ha avviato l'agente senza il prompt, quindi resta fermo con l'input vuoto e non risponderà. Passa la risposta automatica a Webhook finché Orca non corregge il passaggio del prompt.",
+  'orca-bot': "Bot Orca",
+  orcaBot: "Bot Orca",
+  orcaBotLabel: "Bot Orca",
+  selectOrcaBot: "Seleziona un bot Orca locale…",
+  loadOrcaBots: "Aggiorna bot",
+  noOrcaBots: "Nessun bot Orca locale trovato.",
+  needOrcaBot: "Seleziona prima un bot Orca locale.",
+  orcaBotPaused: "in pausa",
+  orcaBotHint: "Menzioni, messaggi diretti e risposte nei thread a cui ha risposto {bot} vengono instradati direttamente.",
+  orcaBotPending: "In attesa della risposta del bot Orca…",
+  orcaBotError: "Risposta del bot Orca non riuscita",
+  threadReply: "Risposta nel thread di {name}"
 } satisfies Messages

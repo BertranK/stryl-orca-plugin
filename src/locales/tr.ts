@@ -97,5 +97,17 @@ export default {
   allChannelsSummary: "Tüm kanallar",
   channelsFiltered: "{n} kanalla sınırlı",
   notDelivered: "İletilmedi: ajan açıldı ama istem ona ulaşmadı",
-  notDeliveredHint: "Orca ajanı istem olmadan başlattı; boş girişte bekliyor ve yanıt vermeyecek. Orca istem aktarımını düzeltene kadar otomatik yanıtı Webhook'a geçirin."
+  notDeliveredHint: "Orca ajanı istem olmadan başlattı; boş girişte bekliyor ve yanıt vermeyecek. Orca istem aktarımını düzeltene kadar otomatik yanıtı Webhook'a geçirin.",
+  'orca-bot': "Orca botu",
+  orcaBot: "Orca botu",
+  orcaBotLabel: "Orca botu",
+  selectOrcaBot: "Yerel bir Orca botu seçin…",
+  loadOrcaBots: "Botları yenile",
+  noOrcaBots: "Yerel Orca botu bulunamadı.",
+  needOrcaBot: "Önce yerel bir Orca botu seçin.",
+  orcaBotPaused: "duraklatıldı",
+  orcaBotHint: "Bahsetmeler, özel mesajlar ve {bot} botunun yanıtladığı konu dizisi yanıtları doğrudan yönlendirilir.",
+  orcaBotPending: "Orca bot yanıtı bekleniyor…",
+  orcaBotError: "Orca bot yanıtı başarısız",
+  threadReply: "{name} konu dizisi yanıtı"
 } satisfies Messages

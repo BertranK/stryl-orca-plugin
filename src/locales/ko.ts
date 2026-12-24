@@ -97,5 +97,17 @@ export default {
   allChannelsSummary: "모든 채널",
   channelsFiltered: "{n}개 채널로 제한됨",
   notDelivered: "전달 안 됨: 에이전트는 열렸지만 프롬프트가 전달되지 않았어요",
-  notDeliveredHint: "Orca가 프롬프트 없이 에이전트를 실행해 빈 입력창에서 대기 중이라 답장하지 않아요. Orca가 프롬프트 전달을 고칠 때까지 자동 답장을 웹훅으로 바꾸세요."
+  notDeliveredHint: "Orca가 프롬프트 없이 에이전트를 실행해 빈 입력창에서 대기 중이라 답장하지 않아요. Orca가 프롬프트 전달을 고칠 때까지 자동 답장을 웹훅으로 바꾸세요.",
+  'orca-bot': "Orca 봇",
+  orcaBot: "Orca 봇",
+  orcaBotLabel: "Orca 봇",
+  selectOrcaBot: "로컬 Orca 봇 선택…",
+  loadOrcaBots: "봇 새로고침",
+  noOrcaBots: "로컬 Orca 봇을 찾지 못했어요.",
+  needOrcaBot: "먼저 로컬 Orca 봇을 선택하세요.",
+  orcaBotPaused: "일시 중지됨",
+  orcaBotHint: "멘션, DM 및 {bot} 봇이 답장한 스레드 답글을 직접 전달해요.",
+  orcaBotPending: "Orca 봇 답장 대기 중…",
+  orcaBotError: "Orca 봇 답장 실패",
+  threadReply: "{name}님의 스레드 답글"
 } satisfies Messages

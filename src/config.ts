@@ -189,7 +189,7 @@ export function redact(message: string, ...secrets: (string | null | undefined)[
   return out
 }
 
-export const AUTO_FORWARD_MODES = ['off', 'webhook', 'agent'] as const
+export const AUTO_FORWARD_MODES = ['orca-bot', 'agent', 'webhook', 'off'] as const
 export type AutoForwardMode = (typeof AUTO_FORWARD_MODES)[number]
 
 /** Agent kinds the bridge offers; each is an `agent` value Orca's `agent.launch` accepts. */
@@ -230,6 +230,52 @@ const ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/
 
 export function isSafeId(value: unknown): value is string {
   return typeof value === 'string' && ID_PATTERN.test(value)
+}
+
+const MESSAGE_TS_PATTERN = /^\d+(?:\.\d+)?$/
+export const MAX_MESSAGE_TS_LENGTH = 64
+
+/** Accepts Stryl message timestamps (`digits` or `digits.digits`), rejecting `M0...` IDs. */
+export function sanitizeMessageTs(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  const trimmed = value.trim()
+  if (!trimmed || trimmed.length > MAX_MESSAGE_TS_LENGTH) return null
+  return MESSAGE_TS_PATTERN.test(trimmed) ? trimmed : null
+}
+
+/** Resolves the thread timestamp to reply/type into: `threadTs` first, then `ts`, never `messageId`. */
+export function resolveEventThreadTs(item: { threadTs?: string | null; ts?: string | null }): string | null {
+  return sanitizeMessageTs(item.threadTs) ?? sanitizeMessageTs(item.ts)
+}
+
+export const MAX_ORCA_BOT_NAME_CHARS = 80
+export const MAX_ORCA_ID_CHARS = 128
+
+/** Validates a local Orca bot name so control chars and leading CLI flags (`-`) are rejected. */
+export function isValidOrcaBotName(value: unknown): value is string {
+  if (typeof value !== 'string') return false
+  if (/[\u0000-\u001f\u007f]/.test(value)) return false
+  const trimmed = value.trim()
+  return trimmed.length >= 1 && trimmed.length <= MAX_ORCA_BOT_NAME_CHARS && !trimmed.startsWith('-')
+}
+
+/** Validates an Orca CLI identifier (run ID, chat ID, message ID) against injection/flags. */
+export function sanitizeSafeOrcaId(raw: unknown, maxLen = MAX_ORCA_ID_CHARS): string | null {
+  if (typeof raw !== 'string') return null
+  if (/[\s\u0000-\u001f\u007f]/.test(raw)) return null
+  if (!raw || raw.length > maxLen || raw.startsWith('-')) return null
+  return raw
+}
+
+/** Strips an optional `orca_session_id:` prefix and validates the remaining Orca chat ID. */
+export function normalizeOrcaChatId(raw: unknown, maxLen = MAX_ORCA_ID_CHARS): string | null {
+  if (typeof raw !== 'string') return null
+  if (/[\s\u0000-\u001f\u007f]/.test(raw)) return null
+  if (!raw) return null
+  const withoutPrefix = /^orca_session_id:/i.test(raw)
+    ? raw.slice('orca_session_id:'.length)
+    : raw
+  return sanitizeSafeOrcaId(withoutPrefix, maxLen)
 }
 
 /**

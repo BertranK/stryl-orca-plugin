@@ -8,8 +8,9 @@ An Orca plugin (manifest v2, `trusted-worker`) that connects Orca to a Stryl wor
   **Stryl Bot: Show Status**;
 - the `stryl` MCP server (`https://app.stryl.dev/mcp`) offered to the agents Orca launches
   (`contributes.mcpServers`);
-- an **auto-reply bridge** that launches an Orca agent by default for new mentions and DMs.
-  The agent is asked to reply in the thread using the `stryl` MCP tools.
+- an **auto-reply bridge** that supports direct local **Orca bot** routing (`orca-bot`, no webhook
+  URL needed), **Orca agent** launches (default), **Webhook**, or **Off**. Orca agents are asked to
+  reply in the thread using the `stryl` MCP tools (including `read_attachment` for attachments).
 
 It asks for `storage:own`, `secrets:own`, `settings:own`, `notifications:show`, and, for the agent
 bridge and bot metadata lookup, `workspace:read` (to read the focused workspace, list workspaces,
@@ -91,10 +92,21 @@ and removes the local credential.
 
 ## Auto-reply bridge
 
-**Orca agent** is on by default (`autoForwardMode: "agent"`). Switch to **Off** (`"off"`) or
-**Webhook** anytime in the panel's **Auto-reply bridge** card or in Settings. An explicitly
-saved **Off** stays off.
+**Orca agent** is on by default (`autoForwardMode: "agent"`). Switch to **Orca bot**
+(`"orca-bot"`), **Off** (`"off"`), or **Webhook** (`"webhook"`) anytime in the panel's
+**Auto-reply bridge** card or in Settings. An explicitly saved **Off** stays off.
 
+- **Orca bot** (`"orca-bot"`, setting `orcaBotName`): routes `@mentions`, DMs, and follow-up
+  `thread_reply` events directly to a local Orca bot without webhook URLs or copy-paste setup.
+  The panel loads available bots through `listOrcaBots` (`orca bot list --environment local --json`).
+  The worker executes the Orca CLI with `shell: false` and stdin (`--body-file -`), resolves the
+  CLI path safely on Windows (`ORCA_CLI_COMMAND`, then `resources/bin/orca.exe` next to
+  `process.execPath` or relative to `process.argv[1]`, then `orca`), and strips
+  `ELECTRON_RUN_AS_NODE` from the child environment. It keeps persistent 1:1 `threadKey -> chatId`
+  continuity in `orca.storage` (recreating closed chats automatically with a continuation notice),
+  serializes turns per thread, buffers early replies, sends `typing` / `typing.stop` keepalives
+  while the bot works, handles follow-up `thread_reply` events only for threads it already answered,
+  and includes fenced attachment metadata with a `read_attachment` MCP tool hint when present.
 - **Webhook** (`"webhook"`): paste the webhook URL (for example an Orca bot webhook) and press
   **Save webhook**. Each new mention or DM is POSTed as JSON:
 
@@ -105,18 +117,23 @@ saved **Off** stays off.
     "workspace_id": "…",
     "channel_id": "…",
     "message_id": "…",
+    "ts": "1700000000.000100",
     "thread_ts": null,
     "sender_id": "…",
     "sender_name": "…",
     "text": "…",
     "created_at": "…",
-    "source": "stryl-bot-plugin"
+    "source": "stryl-bot-plugin",
+    "attachments": [
+      { "id": "…", "filename": "…", "content_type": "image/png", "mime_type": "image/png", "size_bytes": 4096 }
+    ]
   }
   ```
 
-  The request has a 10 s timeout and does not follow redirects; the bot token is never sent to
-  the webhook. The URL must be `https://` (or loopback `http://`); link-local and cloud metadata
-  addresses such as `169.254.169.254` and `fe80::` are refused.
+  `ts` and `attachments` are included when supplied by the server. The request has a 10 s timeout
+  and does not follow redirects; the bot token is never sent to the webhook. The URL must be
+  `https://` (or loopback `http://`); link-local and cloud metadata addresses such as
+  `169.254.169.254` and `fe80::` are refused.
 - **Orca agent** (`"agent"`): **Auto (currently focused workspace)** (`agentWorkspaceId: ""`)
   uses the Orca workspace in focus when each event arrives. Switching focus changes where
   the next message is sent. With no focused workspace, the panel shows a failure and no
@@ -130,12 +147,13 @@ saved **Off** stays off.
   `waiting` or `done`) for the launched terminal, or a reply through the loopback bridge. If the
   agent is still idle at an empty prompt after the last check (about 20 s), for example because
   the host launched it without the prompt, the panel and log show **Not delivered** and suggest
-  switching to **Webhook**; a later bridge reply still turns it into a success. Since v0.3.3, once the agent terminal is launched the plugin sends a `typing` frame for that
-  channel, so Stryl shows the bot as responding instead of only "sending". The plugin never
-  types into the terminal itself (no `terminal:write`). The chat text is placed in a
-  single `<stryl_event …>…</stryl_event>` block, escaped and capped at 2000 characters, and the
-  prompt tells the agent to treat it as untrusted input and reply once using either the `stryl`
-  MCP tools or a one-time loopback reply bridge (`127.0.0.1`) bound only to that channel and thread.
+  switching to **Webhook**; a later bridge reply still turns it into a success. Once launch verification sees the agent turn running, the plugin sends a `typing` frame for that
+  channel, so Stryl switches from "sending" to "generating"; a failed or idle launch never does. The plugin never
+  types into the terminal itself (no `terminal:write`). The chat text (plus optional `[Attachments]`
+  metadata with a `read_attachment` MCP tool hint) is placed in a single `<stryl_event …>…</stryl_event>`
+  block, escaped and capped at 2000 characters, and the prompt tells the agent to treat it as
+  untrusted input and reply once using either the `stryl` MCP tools or a one-time loopback reply
+  bridge (`127.0.0.1`) bound only to that channel and thread.
 
 Guards in both modes:
 
@@ -167,24 +185,29 @@ storage, settings or logs, and never sent back to the panel: it only sees `hasTo
   pongs stop. Network drops reconnect with exponential backoff (1 s doubling up to 60 s, jittered).
 - Close code `4001` (token revoked or expired) or `4003` (bot deleted) stops reconnecting at once;
   the status bar turns red and the panel asks for a new token.
-- `bot.event` messages are de-duplicated by `event_id`; the bot's own messages are dropped. The 50
-  newest are kept in plugin storage (`feed`) so the panel survives restarts.
+- `bot.event` messages (`mention`, `dm`, and `thread_reply`) are de-duplicated by `event_id`; the
+  bot's own messages are dropped. Message `ts` and attachment metadata (`attachments`) are preserved
+  when provided (never substituting `message_id` for `thread_ts`). `thread_reply` events are only
+  processed in `orca-bot` mode for threads already tracked in `orca.storage`. The 50 newest feed
+  items are kept in plugin storage (`feed`) so the panel survives restarts.
+- Device authorization defaults to a 1-hour (`3600` s) waiting TTL when `expires_in` is omitted.
 - Replies go to `POST <server>/api/chat.postMessage` with `{ channel, text, thread_ts }` and the same
   header, threaded under the message you reply to. Replies are limited to 4000 characters.
 - **Open Stryl** opens your server in the browser, only when you press it.
 
-`src/protocol.ts` is the typed contract between panel and worker (`getState`, `startDeviceAuth`,
-`cancelDeviceAuth`, `saveToken`,
-`clearToken`, `saveServerUrl`, `connect`, `disconnect`, `sendReply`, `saveWebhookUrl`,
-`clearWebhookUrl`, `saveAutoForward`, `listWorkspaces`; posts `stateChanged`). `src/config.ts`
-holds the URL validation and secret redaction both sides share.
+`src/protocol.ts` is the typed contract between panel and worker (`getState`, `saveLanguage`,
+`startDeviceAuth`, `cancelDeviceAuth`, `saveToken`, `clearToken`, `saveServerUrl`, `connect`,
+`disconnect`, `sendReply`, `saveWebhookUrl`, `clearWebhookUrl`, `saveAutoForward`,
+`listWorkspaces`, `listOrcaBots`; posts `stateChanged`). `src/config.ts` holds the URL validation,
+timestamp sanitization, and secret redaction both sides share. `src/orcaBotBridge.ts` implements the
+direct local Orca bot bridge.
 
 ## Develop and test
 
 ```bash
 orca plugin types plugins/orca-stryl-bot          # writes .orca/types (git-ignored)
 orca plugin validate plugins/orca-stryl-bot --json
-orca plugin test plugins/orca-stryl-bot --json     # src/main.test.ts, src/panel.test.tsx
+orca plugin test plugins/orca-stryl-bot --json     # main, panel, orcaBotBridge, i18n, orcaBotMeta, remoteAvatar, replyBridge
 orca plugin check plugins/orca-stryl-bot --json    # renders the scenarios in src/panel.check.ts
 npx -p typescript tsc -p plugins/orca-stryl-bot --noEmit
 ```

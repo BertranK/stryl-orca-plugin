@@ -9,6 +9,7 @@ const WEBHOOK = 'https://hooks.example.com/bot/incoming?token=panel-webhook-secr
 function bridge(overrides: Partial<AutoForwardState> = {}): AutoForwardState {
   return {
     mode: 'agent',
+    orcaBotName: '',
     hasWebhookUrl: false,
     agentWorkspaceId: '',
     agentKind: 'auto',
@@ -152,7 +153,7 @@ test('Connect with Stryl opens the approval page in the same press, can reopen a
       startDeviceAuth: () => {
         state = { ...state, deviceAuth: {
           status: 'pending', userCode: 'ABCD-EFGH', verificationUri: uri,
-          verificationUriComplete: link, interval: 3, expiresAt: Date.now() + 300_000
+          verificationUriComplete: link, interval: 3, expiresAt: Date.now() + 3_600_000
         } }
         return { ok: true, verificationUriComplete: link }
       },
@@ -223,6 +224,7 @@ test('shows the feed and sends a threaded reply', async () => {
         workspaceId: 'W1',
         channelId: 'C1',
         messageId: 'M1',
+        ts: '1700000000.000001',
         threadTs: null,
         senderId: 'U1',
         senderName: 'Ada',
@@ -246,7 +248,7 @@ test('shows the feed and sends a threaded reply', async () => {
   await view.press({ text: /@mention from Ada/ })
   await view.type({ label: 'Reply to Ada' }, 'All green.')
   await view.press({ text: 'Send reply' })
-  assert.deepEqual(replies, [{ channelId: 'C1', text: 'All green.', threadTs: 'M1' }])
+  assert.deepEqual(replies, [{ channelId: 'C1', text: 'All green.', threadTs: '1700000000.000001' }])
   assert.ok(view.find({ text: 'Reply sent.' }))
   await view.unmount()
 })
@@ -619,5 +621,108 @@ test('collapsed channel filter hides raw channel IDs behind count summary and fe
 
   await view.toggle({ type: 'Collapsible', text: /Channel filter/ })
   assert.equal(view.valueOf({ label: 'Only these channels' }), 'C0123456789, C0987654321')
+  await view.unmount()
+})
+
+test('orca-bot mode is first, loads local bots, saves selection without typing, and renders thread_reply items', async () => {
+  const saved: unknown[] = []
+  let listCalls = 0
+  let state = baseState({
+    status: 'connected',
+    autoForward: bridge({ mode: 'orca-bot', orcaBotName: '' }),
+    feed: [
+      {
+        eventId: 'ev-tr-1',
+        event: 'thread_reply',
+        workspaceId: 'W1',
+        channelId: 'C1',
+        messageId: 'M0123456789',
+        ts: '1700000000.000099',
+        threadTs: '1700000000.000010',
+        senderId: 'U1',
+        senderName: 'Ada',
+        text: 'follow up',
+        createdAt: '2026-12-24T00:00:00Z',
+        receivedAt: 10
+      },
+      {
+        eventId: 'ev-no-ts',
+        event: 'mention',
+        workspaceId: 'W1',
+        channelId: 'C1',
+        messageId: 'M0999999999',
+        threadTs: null,
+        senderId: 'U2',
+        senderName: 'Lin',
+        text: 'hi without ts',
+        createdAt: '2026-12-24T00:01:00Z',
+        receivedAt: 11
+      }
+    ]
+  })
+  const replies: unknown[] = []
+  const host = mockHost({
+    requests: {
+      getState: () => state,
+      listOrcaBots: () => {
+        listCalls += 1
+        return {
+          ok: true,
+          bots: [
+            { name: 'Stryl Manager', agent: 'claude', paused: false, specialty: 'Main' },
+            { name: 'Ops Bot', agent: 'codex', paused: true, specialty: null }
+          ]
+        }
+      },
+      saveAutoForward: (input) => {
+        saved.push(input)
+        state = {
+          ...state,
+          autoForward: bridge({
+            mode: input.mode ?? state.autoForward.mode,
+            orcaBotName: input.orcaBotName ?? state.autoForward.orcaBotName,
+            last: {
+              at: 1765756800000,
+              ok: false,
+              status: 'pending',
+              target: 'orca-bot',
+              eventId: 'ev-tr-1',
+              detail: 'Waiting for Orca bot reply… · Stryl Manager'
+            }
+          })
+        }
+        return { ok: true }
+      },
+      sendReply: (input) => {
+        replies.push(input)
+        return { ok: true, ts: '1.3' }
+      }
+    }
+  })
+
+  const view = await mount(panel, { host })
+  const modeSelect = view.find({ label: 'Auto-forward mode' })
+  assert.equal((modeSelect?.props.options as { value: string }[])[0].value, 'orca-bot')
+  assert.ok(listCalls >= 1)
+  assert.ok(view.find({ label: 'Orca bot' }))
+  await view.press({ text: 'Refresh bots' })
+  assert.ok(listCalls >= 2)
+  await view.select({ label: 'Orca bot' }, 'Stryl Manager')
+  assert.deepEqual(saved, [{ orcaBotName: 'Stryl Manager' }])
+  assert.ok(view.find({ text: /Waiting for Orca bot reply/ }))
+  assert.ok(view.find({ text: /Thread reply from Ada/ }))
+
+  // threadTs takes precedence over ts; missing ts omits M0... messageId.
+  await view.press({ text: /Thread reply from Ada/ })
+  await view.type({ label: 'Reply to Ada' }, 'got it')
+  await view.press({ text: 'Send reply' })
+  await view.press({ text: /@mention from Lin/ })
+  await view.type({ label: 'Reply to Lin' }, 'hello')
+  await view.press({ text: 'Send reply' })
+  assert.deepEqual(replies, [
+    { channelId: 'C1', text: 'got it', threadTs: '1700000000.000010' },
+    { channelId: 'C1', text: 'hello', threadTs: null }
+  ])
+  assert.deepEqual(view.errors, [])
   await view.unmount()
 })

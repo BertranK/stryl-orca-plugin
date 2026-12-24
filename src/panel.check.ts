@@ -10,11 +10,11 @@ const pending: BotState = {
   hasToken: false, autoConnect: true, notifyMentions: true,
   botUserId: null, workspaceId: null, botDisplayName: null, botUsername: null, workspaceName: null, feed: [],
   autoForward: {
-    mode: 'agent', hasWebhookUrl: false, agentWorkspaceId: '', agentKind: 'auto', resolvedAgentKind: 'claude',
+    mode: 'agent', orcaBotName: '', hasWebhookUrl: false, agentWorkspaceId: '', agentKind: 'auto', resolvedAgentKind: 'claude',
     channels: [], ratePerMinute: 6, dropped: 0, last: null
   },
   deviceAuth: {
-    status: 'pending', userCode: 'ABCD-EFGH', interval: 3, expiresAt: Date.now() + 300_000,
+    status: 'pending', userCode: 'ABCD-EFGH', interval: 3, expiresAt: Date.now() + 3_600_000,
     verificationUri: 'https://app.stryl.dev/bot-connect',
     verificationUriComplete: 'https://app.stryl.dev/bot-connect?code=ABCD-EFGH'
   }
@@ -31,6 +31,30 @@ export default defineCheck({
   },
   webhookBridge: {
     settings: { serverUrl: 'https://app.stryl.dev', autoForwardMode: 'webhook', autoForwardChannels: 'C1, C2' }
+  },
+  orcaBotBridge: {
+    requests: {
+      getState: {
+        ...pending,
+        language: 'en',
+        status: 'connected',
+        hasToken: true,
+        botDisplayName: 'Stryl Manager',
+        workspaceName: 'Alpha',
+        deviceAuth: null,
+        autoForward: {
+          ...pending.autoForward,
+          mode: 'orca-bot',
+          orcaBotName: 'Stryl Manager'
+        }
+      },
+      listOrcaBots: {
+        ok: true,
+        bots: [
+          { name: 'Stryl Manager', agent: 'claude', paused: false, specialty: 'Workspace manager' }
+        ]
+      }
+    }
   },
   agentBridge: {
     settings: {
@@ -50,6 +74,7 @@ export default defineCheck({
           workspaceId: 'W1',
           channelId: 'C1',
           messageId: 'M1',
+          ts: '1765756800.000001',
           threadTs: null,
           senderId: 'U1',
           senderName: 'Ada',
@@ -63,6 +88,7 @@ export default defineCheck({
           workspaceId: 'W1',
           channelId: 'D1',
           messageId: 'M2',
+          ts: '1765757100.000001',
           threadTs: null,
           senderId: 'U2',
           senderName: 'Lin',
