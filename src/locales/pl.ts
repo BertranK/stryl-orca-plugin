@@ -36,7 +36,7 @@ export default {
   protected: "Zapisano w sekretach Orca i ukryto.",
   keyStore: "Orca wymaga systemowego magazynu kluczy do szyfrowania.",
   bridge: "Most automatycznych odpowiedzi",
-  description: "Domyślnie agent Orca odpowiada na @wzmianki i wiadomości prywatne. W każdej chwili możesz wybrać „{off}” lub „{webhook}”.",
+  description: "Domyślnie lokalny bot Orca odpowiada na @wzmianki i wiadomości prywatne. W każdej chwili możesz wybrać „{off}” lub „{webhook}”.",
   mode: "Automatyczne przekazywanie",
   off: "Wyłączone",
   webhook: "Webhook",
@@ -109,5 +109,16 @@ export default {
   orcaBotHint: "Wzmianki, wiadomości prywatne i odpowiedzi w wątkach, na które odpowiedział {bot}, trafiają bezpośrednio.",
   orcaBotPending: "Oczekiwanie na odpowiedź bota Orca…",
   orcaBotError: "Odpowiedź bota Orca nie powiodła się",
-  threadReply: "Odpowiedź w wątku od {name}"
+  threadReply: "Odpowiedź w wątku od {name}",
+  webhookProvisionBtn: "Skonfiguruj automatyzację webhooka",
+  webhookProvisioning: "Konfigurowanie automatyzacji…",
+  webhookProvisionCreated: "Utworzono automatyzację webhooka: {name}",
+  webhookProvisionReused: "Istniejąca automatyzacja webhooka jest gotowa: {name}",
+  webhookProvisionUpdated: "Zaktualizowano automatyzację webhooka: {name}",
+  webhookCopyUrlGuide: "Otwórz kartę automatyzacji w Orca, kliknij Copy URL i wklej adres raz w polu URL webhooka poniżej.",
+  webhookCliNotFound: "Nie znaleziono Orca CLI na tym komputerze.",
+  webhookBotNotFound: "Nie znaleziono wybranego lokalnego bota Orca.",
+  webhookGroupRoomDenied: "Wtyczki nie mogą tworzyć automatyzacji webhooka w pokoju grupowym.",
+  webhookProvisionFailed: "Nie udało się skonfigurować automatyzacji webhooka",
+  webhookFallbackHint: "Możesz wrócić do trybu Bot Orca, wkleić URL webhooka ręcznie lub użyć trybu Agent Orca."
 } satisfies Messages

@@ -36,7 +36,7 @@ export default {
   protected: "เก็บไว้ในคลังความลับ Orca และซ่อนแล้ว",
   keyStore: "Orca ต้องใช้คลังคีย์ระบบเพื่อเข้ารหัส",
   bridge: "สะพานตอบกลับอัตโนมัติ",
-  description: "ตามค่าเริ่มต้น เอเจนต์ Orca จะตอบกลับการ @กล่าวถึงและข้อความส่วนตัวใหม่ คุณเปลี่ยนเป็น «{off}» หรือ «{webhook}» ได้ทุกเมื่อ",
+  description: "ตามค่าเริ่มต้น บอต Orca ในเครื่องจะตอบกลับการ @กล่าวถึงและข้อความส่วนตัวใหม่ คุณเปลี่ยนเป็น «{off}» หรือ «{webhook}» ได้ทุกเมื่อ",
   mode: "โหมดส่งต่ออัตโนมัติ",
   off: "ปิด",
   webhook: "เว็บฮุก",
@@ -109,5 +109,16 @@ export default {
   orcaBotHint: "การกล่าวถึง ข้อความส่วนตัว และการตอบในเธรดที่ {bot} ตอบแล้วจะถูกส่งต่อโดยตรง",
   orcaBotPending: "กำลังรอคำตอบจากบอต Orca…",
   orcaBotError: "การตอบกลับจากบอต Orca ล้มเหลว",
-  threadReply: "คำตอบในเธรดจาก {name}"
+  threadReply: "คำตอบในเธรดจาก {name}",
+  webhookProvisionBtn: "ตั้งค่าระบบอัตโนมัติเว็บฮุก",
+  webhookProvisioning: "กำลังตั้งค่าระบบอัตโนมัติ…",
+  webhookProvisionCreated: "สร้างระบบอัตโนมัติเว็บฮุกแล้ว: {name}",
+  webhookProvisionReused: "ระบบอัตโนมัติเว็บฮุกที่มีอยู่พร้อมใช้งาน: {name}",
+  webhookProvisionUpdated: "อัปเดตระบบอัตโนมัติเว็บฮุกแล้ว: {name}",
+  webhookCopyUrlGuide: "เปิดการ์ดระบบอัตโนมัติใน Orca คลิก Copy URL แล้ววางลงในช่อง URL เว็บฮุกด้านล่าง 1 ครั้ง",
+  webhookCliNotFound: "ไม่พบ Orca CLI บนเครื่องนี้",
+  webhookBotNotFound: "ไม่พบบอต Orca ในเครื่องที่เลือก",
+  webhookGroupRoomDenied: "ปลั๊กอินไม่สามารถสร้างระบบอัตโนมัติเว็บฮุกในห้องกลุ่มได้",
+  webhookProvisionFailed: "ตั้งค่าระบบอัตโนมัติเว็บฮุกไม่สำเร็จ",
+  webhookFallbackHint: "คุณสามารถกลับไปใช้บอต Orca วาง URL เว็บฮุกด้วยตนเอง หรือใช้เอเจนต์ Orca ได้"
 } satisfies Messages

@@ -36,7 +36,7 @@ export default {
   protected: "Verborgen en opgeslagen in Orca-geheimen.",
   keyStore: "Orca vereist de systeemsleutelopslag voor versleuteling.",
   bridge: "Automatische antwoorden",
-  description: "Standaard beantwoordt een Orca-agent nieuwe @vermeldingen en privéberichten. Je kunt altijd overschakelen naar ‘{off}’ of ‘{webhook}’.",
+  description: "Standaard beantwoordt een lokale Orca-bot nieuwe @vermeldingen en privéberichten. Je kunt altijd overschakelen naar ‘{off}’ of ‘{webhook}’.",
   mode: "Automatisch doorsturen",
   off: "Uit",
   webhook: "Webhook",
@@ -109,5 +109,16 @@ export default {
   orcaBotHint: "Vermeldingen, privéberichten en reacties in threads waarop {bot} heeft geantwoord worden direct doorgestuurd.",
   orcaBotPending: "Wachten op antwoord van Orca-bot…",
   orcaBotError: "Antwoord van Orca-bot mislukt",
-  threadReply: "Thread-reactie van {name}"
+  threadReply: "Thread-reactie van {name}",
+  webhookProvisionBtn: "Webhook-automatisering instellen",
+  webhookProvisioning: "Automatisering instellen…",
+  webhookProvisionCreated: "Webhook-automatisering gemaakt: {name}",
+  webhookProvisionReused: "Bestaande webhook-automatisering klaar: {name}",
+  webhookProvisionUpdated: "Webhook-automatisering bijgewerkt: {name}",
+  webhookCopyUrlGuide: "Open de automatiseringskaart in Orca, klik op Copy URL en plak deze eenmaal in het veld Webhook-URL hieronder.",
+  webhookCliNotFound: "Orca CLI is niet gevonden op deze computer.",
+  webhookBotNotFound: "De geselecteerde lokale Orca-bot is niet gevonden.",
+  webhookGroupRoomDenied: "Plug-ins kunnen geen webhook-automatiseringen maken in een groepsruimte.",
+  webhookProvisionFailed: "Instellen van webhook-automatisering mislukt",
+  webhookFallbackHint: "Je kunt terugschakelen naar Orca-bot, handmatig een webhook-URL plakken of Orca-agent gebruiken."
 } satisfies Messages

@@ -36,7 +36,7 @@ export default {
   protected: "محفوظ في أسرار Orca ومخفي.",
   keyStore: "يحتاج Orca إلى مخزن مفاتيح النظام للتشفير.",
   bridge: "جسر الرد الآلي",
-  description: "يرد وكيل Orca على إشارات @ والرسائل الخاصة تلقائيًا بشكل افتراضي. يمكنك اختيار «{off}» أو «{webhook}» في أي وقت.",
+  description: "يرد بوت Orca المحلي على إشارات @ والرسائل الخاصة تلقائيًا بشكل افتراضي. يمكنك اختيار «{off}» أو «{webhook}» في أي وقت.",
   mode: "التحويل الآلي",
   off: "إيقاف",
   webhook: "ويب هوك",
@@ -109,5 +109,16 @@ export default {
   orcaBotHint: "تُوجَّه الإشارات والرسائل الخاصة والردود في السلاسل التي ردّ عليها {bot} مباشرةً.",
   orcaBotPending: "بانتظار رد بوت Orca…",
   orcaBotError: "فشل رد بوت Orca",
-  threadReply: "رد في سلسلة من {name}"
+  threadReply: "رد في سلسلة من {name}",
+  webhookProvisionBtn: "إعداد أتمتة ويب هوك",
+  webhookProvisioning: "جارٍ إعداد الأتمتة…",
+  webhookProvisionCreated: "تم إنشاء أتمتة ويب هوك: {name}",
+  webhookProvisionReused: "أتمتة ويب هوك الحالية جاهزة: {name}",
+  webhookProvisionUpdated: "تم تحديث أتمتة ويب هوك: {name}",
+  webhookCopyUrlGuide: "افتح بطاقة الأتمتة في Orca، واضغط على Copy URL، ثم الصق الرابط مرة واحدة في حقل رابط الويب هوك أدناه.",
+  webhookCliNotFound: "لم يُعثر على Orca CLI على هذا الجهاز.",
+  webhookBotNotFound: "لم يُعثر على بوت Orca المحلي المحدد.",
+  webhookGroupRoomDenied: "لا يمكن للإضافات إنشاء أتمتة ويب هوك داخل غرفة جماعية.",
+  webhookProvisionFailed: "فشل إعداد أتمتة ويب هوك",
+  webhookFallbackHint: "يمكنك العودة إلى بوت Orca أو لصق رابط ويب هوك يدويًا أو استخدام وكيل Orca."
 } satisfies Messages

@@ -36,7 +36,7 @@ export default {
   protected: "Enregistré dans les secrets Orca et masqué.",
   keyStore: "Orca nécessite le trousseau système pour le chiffrement.",
   bridge: "Passerelle de réponse automatique",
-  description: "Par défaut, un agent Orca répond aux @mentions et aux messages privés. Passez à « {off} » ou « {webhook} » à tout moment.",
+  description: "Par défaut, un bot Orca local répond aux @mentions et aux messages privés. Passez à « {off} » ou « {webhook} » à tout moment.",
   mode: "Transfert automatique",
   off: "Désactivé",
   webhook: "Webhook",
@@ -109,5 +109,16 @@ export default {
   orcaBotHint: "Les mentions, messages privés et réponses dans les fils auxquels {bot} a répondu sont transmis directement.",
   orcaBotPending: "En attente de la réponse du bot Orca…",
   orcaBotError: "Échec de la réponse du bot Orca",
-  threadReply: "Réponse dans un fil de {name}"
+  threadReply: "Réponse dans un fil de {name}",
+  webhookProvisionBtn: "Configurer l’automatisation webhook",
+  webhookProvisioning: "Configuration de l’automatisation…",
+  webhookProvisionCreated: "Automatisation webhook créée : {name}",
+  webhookProvisionReused: "Automatisation webhook existante prête : {name}",
+  webhookProvisionUpdated: "Automatisation webhook mise à jour : {name}",
+  webhookCopyUrlGuide: "Ouvrez la carte d’automatisation dans Orca, cliquez sur Copy URL, puis collez-la une fois dans le champ URL du webhook ci-dessous.",
+  webhookCliNotFound: "La CLI Orca est introuvable sur cette machine.",
+  webhookBotNotFound: "Le bot Orca local sélectionné est introuvable.",
+  webhookGroupRoomDenied: "Les extensions ne peuvent pas créer d’automatisations webhook dans un salon de groupe.",
+  webhookProvisionFailed: "Échec de la configuration de l’automatisation webhook",
+  webhookFallbackHint: "Vous pouvez revenir à Bot Orca, coller une URL de webhook manuellement ou utiliser Agent Orca."
 } satisfies Messages

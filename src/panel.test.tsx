@@ -11,6 +11,7 @@ function bridge(overrides: Partial<AutoForwardState> = {}): AutoForwardState {
     mode: 'agent',
     orcaBotName: '',
     hasWebhookUrl: false,
+    webhookAutomation: null,
     agentWorkspaceId: '',
     agentKind: 'auto',
     resolvedAgentKind: 'claude',
@@ -723,6 +724,70 @@ test('orca-bot mode is first, loads local bots, saves selection without typing, 
     { channelId: 'C1', text: 'got it', threadTs: '1700000000.000010' },
     { channelId: 'C1', text: 'hello', threadTs: null }
   ])
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+test('webhook mode supports one-click automation provisioning, Copy URL guide, fallback callout, and secret hygiene', async () => {
+  let state = baseState({
+    autoForward: bridge({ mode: 'webhook', orcaBotName: 'Stryl Manager', hasWebhookUrl: false, webhookAutomation: null })
+  })
+  let failNext = false
+  const host = mockHost({
+    requests: {
+      getState: () => state,
+      listOrcaBots: () => ({
+        ok: true,
+        bots: [{ name: 'Stryl Manager', agent: 'claude', paused: false, specialty: 'Main' }]
+      }),
+      provisionWebhookAutomation: (input) => {
+        if (failNext) {
+          failNext = false
+          return { ok: false, errorCode: 'cli_not_found', error: 'Orca CLI was not found on this machine.' }
+        }
+        const automation = {
+          botName: input?.botName ?? 'Stryl Manager',
+          automationId: 'auto_1',
+          hookId: 'hook_1',
+          automationName: 'Stryl Bot (Alpha)',
+          updatedAt: 1765756800000,
+          action: 'created' as const,
+          hookState: 'live'
+        }
+        state = {
+          ...state,
+          autoForward: {
+            ...state.autoForward,
+            webhookAutomation: automation
+          }
+        }
+        return { ok: true, action: 'created', automation }
+      },
+      saveWebhookUrl: () => {
+        state = {
+          ...state,
+          autoForward: { ...state.autoForward, hasWebhookUrl: true }
+        }
+        return { ok: true }
+      }
+    }
+  })
+
+  const view = await mount(panel, { host })
+  assert.ok(view.find({ text: 'Set up webhook automation' }))
+  failNext = true
+  await view.press({ text: 'Set up webhook automation' })
+  assert.ok(view.find({ text: /Orca CLI was not found/ }))
+  assert.ok(view.find({ text: /switch back to Orca bot/ }))
+
+  await view.press({ text: 'Set up webhook automation' })
+  assert.ok(view.find({ text: /Webhook automation created: Stryl Bot \(Alpha\)/ }))
+  assert.ok(view.find({ text: /Copy URL/ }))
+
+  await view.type({ label: 'Webhook URL' }, WEBHOOK, { replace: true })
+  await view.press({ text: 'Save webhook' })
+  assert.equal(view.valueOf({ label: 'Webhook URL' }), '')
+  assert.ok(!JSON.stringify(view.tree()).includes('panel-webhook-secret-42'))
   assert.deepEqual(view.errors, [])
   await view.unmount()
 })

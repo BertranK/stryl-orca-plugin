@@ -34,7 +34,7 @@ const en = {
   protected: "Already saved in Orca secrets. Hidden for security.",
   keyStore: "Orca needs an OS key store to encrypt secrets.",
   bridge: "Auto-reply bridge",
-  description: "By default, an Orca agent replies to new @mentions and DMs. Switch to {off} or {webhook} anytime.",
+  description: "By default, a local Orca bot replies to new @mentions and DMs. Switch to {off} or {webhook} anytime.",
   mode: "Auto-forward mode",
   off: "Off",
   webhook: "Webhook",
@@ -107,7 +107,18 @@ const en = {
   orcaBotHint: "Mentions, DMs, and replies in threads answered by {bot} are routed directly.",
   orcaBotPending: "Waiting for Orca bot reply…",
   orcaBotError: "Orca bot reply failed",
-  threadReply: "Thread reply from {name}"
+  threadReply: "Thread reply from {name}",
+  webhookProvisionBtn: "Set up webhook automation",
+  webhookProvisioning: "Setting up automation…",
+  webhookProvisionCreated: "Webhook automation created: {name}",
+  webhookProvisionReused: "Existing webhook automation ready: {name}",
+  webhookProvisionUpdated: "Webhook automation updated: {name}",
+  webhookCopyUrlGuide: "Open the automation card in Orca, click Copy URL, and paste it into Webhook URL below once.",
+  webhookCliNotFound: "Orca CLI was not found on this machine.",
+  webhookBotNotFound: "Selected local Orca bot was not found.",
+  webhookGroupRoomDenied: "Plugins cannot create webhook automations inside a group room.",
+  webhookProvisionFailed: "Failed to set up webhook automation",
+  webhookFallbackHint: "You can switch back to Orca bot, paste a webhook URL manually, or use Orca agent."
 }
 
 export type Messages = typeof en

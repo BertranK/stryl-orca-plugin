@@ -13,8 +13,13 @@ test('the Stryl Web locales have exactly the English keys and placeholders', () 
     const description = translate(resolveLocale(locale), 'description', { off: messages.off, webhook: messages.webhook })
     assert.ok(description.includes(messages.off) && description.includes(messages.webhook), locale)
     assert.ok(messages.focusedWorkspace !== messages.pick, locale)
-    for (const key of ['agentAutoOption', 'resolvedAgentHint', 'forwardPending', 'forwardFailedAlert', 'unknownSender', 'savedWorkspace', 'channelsAdvanced', 'allChannelsSummary', 'channelsFiltered', 'orca-bot', 'orcaBot', 'orcaBotLabel', 'selectOrcaBot', 'loadOrcaBots', 'noOrcaBots', 'needOrcaBot', 'orcaBotPaused', 'orcaBotHint', 'orcaBotPending', 'orcaBotError', 'threadReply'] as const) {
+    for (const key of ['agentAutoOption', 'resolvedAgentHint', 'forwardPending', 'forwardFailedAlert', 'unknownSender', 'savedWorkspace', 'channelsAdvanced', 'allChannelsSummary', 'channelsFiltered', 'orca-bot', 'orcaBot', 'orcaBotLabel', 'selectOrcaBot', 'loadOrcaBots', 'noOrcaBots', 'needOrcaBot', 'orcaBotPaused', 'orcaBotHint', 'orcaBotPending', 'orcaBotError', 'threadReply', 'webhookProvisionBtn', 'webhookProvisioning', 'webhookProvisionCreated', 'webhookProvisionReused', 'webhookProvisionUpdated', 'webhookCopyUrlGuide', 'webhookCliNotFound', 'webhookBotNotFound', 'webhookGroupRoomDenied', 'webhookProvisionFailed', 'webhookFallbackHint'] as const) {
       assert.ok(messages[key].trim(), `${locale}.${key}`)
+    }
+    for (const key of ['webhookProvisionCreated', 'webhookProvisionReused', 'webhookProvisionUpdated'] as const) {
+      assert.ok(messages[key].includes('{name}'), `${locale}.${key}`)
+      const rendered = translate(resolveLocale(locale), key, { name: 'Stryl Bot (Alpha)' })
+      assert.ok(rendered.includes('Stryl Bot (Alpha)') && !rendered.includes('{name}'), `${locale}.${key}.interpolate`)
     }
     assert.ok(messages.orcaBotHint.includes('{bot}'), `${locale}.orcaBotHint`)
     assert.ok(messages.threadReply.includes('{name}'), `${locale}.threadReply`)
@@ -31,7 +36,7 @@ test('the Stryl Web locales have exactly the English keys and placeholders', () 
       assert.ok(!/C123|C456/.test(messages[key]), `${locale}.${key} must not expose raw channel ID examples`)
     }
     if (locale !== 'en') {
-      for (const key of ['unknownSender', 'savedWorkspace', 'channelsAdvanced', 'allChannelsSummary', 'channelsFiltered', 'selectOrcaBot', 'loadOrcaBots', 'noOrcaBots', 'needOrcaBot', 'orcaBotPaused', 'orcaBotHint', 'orcaBotPending', 'orcaBotError', 'threadReply'] as const) {
+      for (const key of ['unknownSender', 'savedWorkspace', 'channelsAdvanced', 'allChannelsSummary', 'channelsFiltered', 'selectOrcaBot', 'loadOrcaBots', 'noOrcaBots', 'needOrcaBot', 'orcaBotPaused', 'orcaBotHint', 'orcaBotPending', 'orcaBotError', 'threadReply', 'webhookProvisionBtn', 'webhookProvisioning', 'webhookProvisionCreated', 'webhookProvisionReused', 'webhookProvisionUpdated', 'webhookCopyUrlGuide', 'webhookCliNotFound', 'webhookBotNotFound', 'webhookGroupRoomDenied', 'webhookProvisionFailed', 'webhookFallbackHint'] as const) {
         assert.notEqual(messages[key], catalogs.en[key], `${locale}.${key} should be translated`)
       }
     }

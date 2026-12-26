@@ -90,6 +90,30 @@ export interface ForwardResult {
   detail: string
 }
 
+export type WebhookProvisionAction = 'created' | 'reused' | 'updated'
+export type WebhookProvisionErrorCode =
+  | 'invalid_bot'
+  | 'cli_not_found'
+  | 'bot_not_found'
+  | 'group_room_denied'
+  | 'cli_failed'
+
+export interface WebhookAutomationSummary {
+  botName: string
+  automationId: string
+  hookId: string | null
+  automationName: string
+  updatedAt: number
+  action?: WebhookProvisionAction
+  hookState?: string | null
+}
+
+export interface ProvisionWebhookResult extends ActionResult {
+  action?: WebhookProvisionAction
+  errorCode?: WebhookProvisionErrorCode
+  automation?: WebhookAutomationSummary
+}
+
 /**
  * The auto-reply bridge as the panel sees it. `hasWebhookUrl` is a flag, never the URL: the URL
  * may carry a secret and lives in orca.secrets only.
@@ -98,6 +122,7 @@ export interface AutoForwardState {
   mode: AutoForwardMode
   orcaBotName: string
   hasWebhookUrl: boolean
+  webhookAutomation: WebhookAutomationSummary | null
   agentWorkspaceId: string
   agentKind: AgentSelectionKind
   resolvedAgentKind: AgentKind
@@ -190,6 +215,7 @@ export interface AutoForwardInput {
 export const FEED_LIMIT = 50
 export const FEED_STORAGE_KEY = 'feed'
 export const ORCA_BOT_STATE_STORAGE_KEY = 'orcaBotBridgeState'
+export const WEBHOOK_PROVISION_STORAGE_KEY = 'webhookAutomationState'
 export const TOKEN_SECRET_KEY = 'botToken'
 export const WEBHOOK_SECRET_KEY = 'webhookUrl'
 export const MAX_REPLY_LENGTH = 4000
@@ -225,6 +251,7 @@ declare module 'orca' {
     saveAutoForward: { input: AutoForwardInput; output: ActionResult }
     listWorkspaces: { output: WorkspacesResult }
     listOrcaBots: { output: OrcaBotsResult }
+    provisionWebhookAutomation: { input: { botName?: string } | undefined; output: ProvisionWebhookResult }
   }
   interface PluginPanelEvents {
     /** Posted to every open panel whenever the connection or the feed changes. */

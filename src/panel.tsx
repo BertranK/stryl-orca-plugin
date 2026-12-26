@@ -49,6 +49,8 @@ const channelsDraft = atom<string | null>(null)
 const workspaces = atom<WorkspaceOption[] | null>(null)
 const orcaBots = atom<OrcaBotOption[] | null>(null)
 const orcaBotsLoading = atom(false)
+const webhookProvisioning = atom(false)
+const webhookProvisionError = atom<string | null>(null)
 const replyTo = atom<string | null>(null)
 const replyDraft = atom('')
 const notice = atom<{ tone: 'success' | 'danger'; text: string } | null>(null)
@@ -71,7 +73,7 @@ const tones: Record<ConnectionStatus, 'neutral' | 'accent' | 'success' | 'warnin
 async function refresh(): Promise<void> {
   const next = await plugin.request('getState', { hostLocale: env.locale })
   set(state, next)
-  if (next.autoForward.mode === 'orca-bot' && read(orcaBots) === null) {
+  if ((next.autoForward.mode === 'orca-bot' || next.autoForward.mode === 'webhook') && read(orcaBots) === null) {
     void loadOrcaBots(true)
   }
 }
@@ -142,6 +144,31 @@ async function loadOrcaBots(quiet = false): Promise<void> {
     if (!quiet) set(notice, { tone: 'danger', text: t('failed') })
   } finally {
     set(orcaBotsLoading, false)
+  }
+}
+
+async function provisionWebhook(botName: string): Promise<void> {
+  if (!botName || read(webhookProvisioning)) return
+  set(webhookProvisioning, true)
+  set(webhookProvisionError, null)
+  try {
+    const result = await plugin.request('provisionWebhookAutomation', { botName })
+    if (result.ok && result.automation) {
+      const key: MessageKey =
+        result.action === 'reused'
+          ? 'webhookProvisionReused'
+          : result.action === 'updated'
+            ? 'webhookProvisionUpdated'
+            : 'webhookProvisionCreated'
+      set(notice, { tone: 'success', text: t(key, { name: result.automation.automationName }) })
+    } else {
+      set(webhookProvisionError, result.error ?? t('webhookProvisionFailed'))
+    }
+    await refresh()
+  } catch {
+    set(webhookProvisionError, t('webhookProvisionFailed'))
+  } finally {
+    set(webhookProvisioning, false)
   }
 }
 
@@ -395,7 +422,8 @@ function BridgeCard({ bridge, isBusy }: { bridge: AutoForwardState; isBusy: bool
           disabled={isBusy}
           onChange={(value) => {
             const nextMode = value as AutoForwardMode
-            if (nextMode === 'orca-bot' && read(orcaBots) === null) {
+            set(webhookProvisionError, null)
+            if ((nextMode === 'orca-bot' || nextMode === 'webhook') && read(orcaBots) === null) {
               void loadOrcaBots(true)
             }
             return run(() => plugin.request('saveAutoForward', { mode: nextMode }), t('saved'))
@@ -431,6 +459,60 @@ function BridgeCard({ bridge, isBusy }: { bridge: AutoForwardState; isBusy: bool
         ) : null}
         {bridge.mode === 'webhook' ? (
           <Stack gap="xs">
+            <Select
+              label={t('orcaBotLabel')}
+              value={bridge.orcaBotName || noBotSelected}
+              options={botOptions}
+              disabled={isBusy}
+              onChange={(value) => {
+                set(webhookProvisionError, null)
+                return run(
+                  () => plugin.request('saveAutoForward', { orcaBotName: value === noBotSelected ? '' : value }),
+                  t('saved')
+                )
+              }}
+            />
+            <Row gap="xs">
+              <Button size="sm" variant="outline" icon="refresh" disabled={isBusy || botLoading} onPress={() => loadOrcaBots(false)}>
+                {t('loadOrcaBots')}
+              </Button>
+              <Button
+                size="sm"
+                icon="zap"
+                disabled={isBusy || read(webhookProvisioning) || !bridge.orcaBotName}
+                onPress={() => provisionWebhook(bridge.orcaBotName)}
+              >
+                {read(webhookProvisioning) ? t('webhookProvisioning') : t('webhookProvisionBtn')}
+              </Button>
+            </Row>
+            {loadedBots !== null && loadedBots.length === 0 ? (
+              <Text muted size="xs">
+                {t('noOrcaBots')} {t('webhookFallbackHint')}
+              </Text>
+            ) : null}
+            {bridge.webhookAutomation &&
+            (!bridge.orcaBotName ||
+              bridge.webhookAutomation.botName.toLowerCase() === bridge.orcaBotName.toLowerCase()) ? (
+              <Callout
+                tone={bridge.hasWebhookUrl ? 'success' : 'accent'}
+                title={t(
+                  bridge.webhookAutomation.action === 'reused'
+                    ? 'webhookProvisionReused'
+                    : bridge.webhookAutomation.action === 'updated'
+                      ? 'webhookProvisionUpdated'
+                      : 'webhookProvisionCreated',
+                  { name: bridge.webhookAutomation.automationName }
+                )}
+              >
+                <Text size="xs">{t('webhookCopyUrlGuide')}</Text>
+              </Callout>
+            ) : null}
+            {read(webhookProvisionError) ? (
+              <Callout tone="danger" title={t('webhookProvisionFailed')}>
+                <Text size="xs">{read(webhookProvisionError)!}</Text>
+                <Text muted size="xs">{t('webhookFallbackHint')}</Text>
+              </Callout>
+            ) : null}
             <Text muted size="xs">
               {bridge.hasWebhookUrl
                 ? t('protected')

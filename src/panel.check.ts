@@ -10,7 +10,7 @@ const pending: BotState = {
   hasToken: false, autoConnect: true, notifyMentions: true,
   botUserId: null, workspaceId: null, botDisplayName: null, botUsername: null, workspaceName: null, feed: [],
   autoForward: {
-    mode: 'agent', orcaBotName: '', hasWebhookUrl: false, agentWorkspaceId: '', agentKind: 'auto', resolvedAgentKind: 'claude',
+    mode: 'orca-bot', orcaBotName: '', hasWebhookUrl: false, webhookAutomation: null, agentWorkspaceId: '', agentKind: 'auto', resolvedAgentKind: 'claude',
     channels: [], ratePerMinute: 6, dropped: 0, last: null
   },
   deviceAuth: {
@@ -31,6 +31,40 @@ export default defineCheck({
   },
   webhookBridge: {
     settings: { serverUrl: 'https://app.stryl.dev', autoForwardMode: 'webhook', autoForwardChannels: 'C1, C2' }
+  },
+  webhookProvisioned: {
+    requests: {
+      getState: {
+        ...pending,
+        language: 'en',
+        status: 'connected',
+        hasToken: true,
+        botDisplayName: 'Stryl Manager',
+        workspaceName: 'Alpha',
+        deviceAuth: null,
+        autoForward: {
+          ...pending.autoForward,
+          mode: 'webhook',
+          orcaBotName: 'Stryl Manager',
+          hasWebhookUrl: false,
+          webhookAutomation: {
+            botName: 'Stryl Manager',
+            automationId: 'auto_1',
+            hookId: 'hook_1',
+            automationName: 'Stryl Bot (Alpha)',
+            updatedAt: 1765756800000,
+            action: 'created',
+            hookState: 'live'
+          }
+        }
+      },
+      listOrcaBots: {
+        ok: true,
+        bots: [
+          { name: 'Stryl Manager', agent: 'claude', paused: false, specialty: 'Workspace manager' }
+        ]
+      }
+    }
   },
   orcaBotBridge: {
     requests: {

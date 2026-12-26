@@ -36,7 +36,7 @@ export default {
   protected: "Salvo nos segredos do Orca e oculto.",
   keyStore: "Orca precisa do cofre de chaves do sistema para criptografar.",
   bridge: "Ponte de resposta automática",
-  description: "Por padrão, um agente do Orca responde a @menções e mensagens diretas. Você pode mudar para “{off}” ou “{webhook}” a qualquer momento.",
+  description: "Por padrão, um bot local do Orca responde a @menções e mensagens diretas. Você pode mudar para “{off}” ou “{webhook}” a qualquer momento.",
   mode: "Encaminhamento automático",
   off: "Desativado",
   webhook: "Webhook",
@@ -109,5 +109,16 @@ export default {
   orcaBotHint: "Menções, mensagens diretas e respostas nos tópicos respondidos por {bot} são encaminhadas diretamente.",
   orcaBotPending: "Aguardando resposta do bot do Orca…",
   orcaBotError: "Falha na resposta do bot do Orca",
-  threadReply: "Resposta no tópico de {name}"
+  threadReply: "Resposta no tópico de {name}",
+  webhookProvisionBtn: "Configurar automação de webhook",
+  webhookProvisioning: "Configurando automação…",
+  webhookProvisionCreated: "Automação de webhook criada: {name}",
+  webhookProvisionReused: "Automação de webhook existente pronta: {name}",
+  webhookProvisionUpdated: "Automação de webhook atualizada: {name}",
+  webhookCopyUrlGuide: "Abra o cartão da automação no Orca, clique em Copy URL e cole uma vez no campo URL do webhook abaixo.",
+  webhookCliNotFound: "A CLI do Orca não foi encontrada neste computador.",
+  webhookBotNotFound: "O bot local do Orca selecionado não foi encontrado.",
+  webhookGroupRoomDenied: "Plugins não podem criar automações de webhook dentro de uma sala de grupo.",
+  webhookProvisionFailed: "Falha ao configurar a automação de webhook",
+  webhookFallbackHint: "Você pode voltar para Bot do Orca, colar uma URL de webhook manualmente ou usar Agente Orca."
 } satisfies Messages

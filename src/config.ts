@@ -219,7 +219,7 @@ export function isAgentSelectionKind(value: unknown): value is AgentSelectionKin
 }
 
 export function toAutoForwardMode(value: unknown): AutoForwardMode {
-  return (AUTO_FORWARD_MODES as readonly unknown[]).includes(value) ? (value as AutoForwardMode) : 'agent'
+  return (AUTO_FORWARD_MODES as readonly unknown[]).includes(value) ? (value as AutoForwardMode) : 'orca-bot'
 }
 
 export function toAgentKind(value: unknown): AgentSelectionKind {

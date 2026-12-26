@@ -36,7 +36,7 @@ export default {
   protected: "Đã lưu trong kho bí mật Orca và ẩn.",
   keyStore: "Orca cần kho khóa hệ thống để mã hóa.",
   bridge: "Cầu nối trả lời tự động",
-  description: "Theo mặc định, tác tử Orca trả lời các lượt @nhắc và tin nhắn riêng mới. Bạn có thể chuyển sang “{off}” hoặc “{webhook}” bất cứ lúc nào.",
+  description: "Theo mặc định, bot Orca cục bộ trả lời các lượt @nhắc và tin nhắn riêng mới. Bạn có thể chuyển sang “{off}” hoặc “{webhook}” bất cứ lúc nào.",
   mode: "Tự động chuyển tiếp",
   off: "Tắt",
   webhook: "Webhook",
@@ -109,5 +109,16 @@ export default {
   orcaBotHint: "Lượt nhắc, tin nhắn riêng và phản hồi trong chuỗi đã được {bot} trả lời sẽ được chuyển thẳng.",
   orcaBotPending: "Đang chờ bot Orca trả lời…",
   orcaBotError: "Bot Orca trả lời thất bại",
-  threadReply: "Phản hồi chuỗi từ {name}"
+  threadReply: "Phản hồi chuỗi từ {name}",
+  webhookProvisionBtn: "Thiết lập tự động hóa webhook",
+  webhookProvisioning: "Đang thiết lập tự động hóa…",
+  webhookProvisionCreated: "Đã tạo tự động hóa webhook: {name}",
+  webhookProvisionReused: "Tự động hóa webhook hiện có đã sẵn sàng: {name}",
+  webhookProvisionUpdated: "Đã cập nhật tự động hóa webhook: {name}",
+  webhookCopyUrlGuide: "Mở thẻ tự động hóa trong Orca, nhấn Copy URL và dán một lần vào ô URL webhook bên dưới.",
+  webhookCliNotFound: "Không tìm thấy Orca CLI trên máy này.",
+  webhookBotNotFound: "Không tìm thấy bot Orca cục bộ đã chọn.",
+  webhookGroupRoomDenied: "Plugin không thể tạo tự động hóa webhook trong phòng nhóm.",
+  webhookProvisionFailed: "Không thể thiết lập tự động hóa webhook",
+  webhookFallbackHint: "Bạn có thể quay lại Bot Orca, dán URL webhook thủ công hoặc dùng Tác tử Orca."
 } satisfies Messages

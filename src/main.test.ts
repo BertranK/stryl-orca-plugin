@@ -747,6 +747,7 @@ test('webhook mode POSTs the event payload without the bot token and reports suc
     channel_id: 'C1',
     message_id: 'M1',
     thread_ts: '1700000000.000001',
+    thread_key: 'C1:1700000000.000001',
     sender_id: 'U_PERSON',
     sender_name: 'Ada',
     text: '@bot can you summarize?',
@@ -873,9 +874,29 @@ test('agent mode launches the chosen agent with a fenced prompt', async () => {
   assert.deepEqual(worker.refusals, [])
 })
 
-test('default agent mode follows the focused workspace for each new event without pinning it', async () => {
+test('default orca-bot mode is promoted while preserving explicit saved modes and secrets', async () => {
   const h = install()
-  const { host, worker, socket } = await readyWorker(h)
+  const { worker: freshWorker } = await readyWorker(h)
+  assert.equal((await freshWorker.request('getState')).autoForward.mode, 'orca-bot')
+  await main.deactivate()
+
+  for (const savedMode of ['agent', 'webhook', 'off', 'orca-bot'] as const) {
+    const h2 = install()
+    const { host, worker } = await readyWorker(h2, {
+      settings: { autoForwardMode: savedMode },
+      secrets: { webhookUrl: WEBHOOK }
+    })
+    const state = await worker.request('getState')
+    assert.equal(state.autoForward.mode, savedMode)
+    assert.equal(host.data().secrets.botToken, TOKEN)
+    assert.equal(host.data().secrets.webhookUrl, WEBHOOK)
+    await main.deactivate()
+  }
+})
+
+test('agent mode follows the focused workspace for each new event without pinning it', async () => {
+  const h = install()
+  const { host, worker, socket } = await readyWorker(h, { settings: { autoForwardMode: 'agent' } })
   const state = await worker.request('getState')
   assert.equal(state.autoForward.mode, 'agent')
   assert.equal(state.autoForward.agentKind, 'auto')
@@ -895,7 +916,7 @@ test('default agent mode follows the focused workspace for each new event withou
 
 test('agent mode explains missing focus and reports pinned workspace launch failures', async () => {
   const h = install()
-  const { host, worker, socket } = await readyWorker(h, { settings: { agentWorkspaceId: '' } })
+  const { host, worker, socket } = await readyWorker(h, { settings: { autoForwardMode: 'agent', agentWorkspaceId: '' } })
   const contexts = [null, WORKSPACE_CONTEXT, { ...WORKSPACE_CONTEXT, workspaceId: '' }, hostError('action_failed', TOKEN)]
   for (const [index, context] of contexts.entries()) {
     host.respond('workspace.readContext', context)
@@ -2069,4 +2090,177 @@ test('attachments flow through toFeedItem, buildWebhookPayload, and fenced build
   assert.equal(prompt.split('</stryl_event>').length, 2, 'malicious filename must stay inside one fence')
   assert.ok(prompt.includes('&lt;/stryl_event&gt;'))
   assert.ok(prompt.includes('id=F0123456789'))
+})
+
+test('buildWebhookPayload sets thread_key from threadTs, ts, dm, or eventId and never M0 messageId', () => {
+  const fromThread = main.toFeedItem(botEvent({ channel_id: 'C1', thread_ts: '1700.1', ts: '1700.2', message_id: 'M0123456789' }), 1)!
+  assert.equal(main.buildWebhookPayload(fromThread).thread_key, 'C1:1700.1')
+
+  const fromTs = main.toFeedItem(botEvent({ channel_id: 'C1', thread_ts: null, ts: '1700.2', message_id: 'M0123456789' }), 1)!
+  assert.equal(main.buildWebhookPayload(fromTs).thread_key, 'C1:1700.2')
+
+  const fromDm = main.toFeedItem(botEvent({ event: 'dm', channel_id: 'D1', thread_ts: null, ts: undefined, message_id: 'M0123456789' }), 1)!
+  assert.equal(main.buildWebhookPayload(fromDm).thread_key, 'D1:dm')
+
+  const fromFallback = main.toFeedItem(botEvent({ event: 'mention', event_id: 'ev-fb', channel_id: 'C1', thread_ts: null, ts: undefined, message_id: 'M0123456789' }), 1)!
+  assert.equal(main.buildWebhookPayload(fromFallback).thread_key, 'C1:ev-fb')
+})
+
+test('provisionWebhookAutomation creates, reuses, updates, redacts failures, and never calls Stryl /v1/webhooks', async () => {
+  const autos: Array<{ id: string; name: string; prompt: string; enabled: boolean; bot: { botId: string }; on: Array<{ source: string; event: string; subjectFrom?: string }> }> = []
+  const hooks: Array<{ hookId: string; automationId: string; automationName: string; botId: string; state: string }> = []
+  let failCreate = false
+  let seq = 0
+
+  const h = install({
+    webhookProvisionExec: async (_bin, args) => {
+      if (args[0] === 'bot' && args[1] === 'list') {
+        return { code: 0, stdout: JSON.stringify({ id: 'local', ok: true, result: { bots: [{ id: 'bot-1', name: 'Stryl Manager', agent: 'claude' }] } }), stderr: '' }
+      }
+      if (args[0] === 'webhooks' && args[1] === 'list') {
+        return { code: 0, stdout: JSON.stringify({ id: 'local', ok: true, result: { hooks } }), stderr: '' }
+      }
+      if (args[0] === 'automations' && args[1] === 'list') {
+        return { code: 0, stdout: JSON.stringify({ id: 'local', ok: true, result: { automations: autos } }), stderr: '' }
+      }
+      if (args[0] === 'automations' && args[1] === 'show') {
+        const auto = autos.find((a) => a.id === args[2])
+        return auto
+          ? { code: 0, stdout: JSON.stringify({ id: 'local', ok: true, result: { automation: auto } }), stderr: '' }
+          : { code: 1, stdout: '', stderr: 'not found' }
+      }
+      if (args[0] === 'automations' && args[1] === 'create') {
+        if (failCreate) {
+          failCreate = false
+          return { code: 1, stdout: '', stderr: `failed Bearer ${TOKEN} ${WEBHOOK}` }
+        }
+        seq += 1
+        const auto = {
+          id: `auto_${seq}`,
+          name: args[args.indexOf('--name') + 1],
+          prompt: args[args.indexOf('--prompt') + 1],
+          enabled: true,
+          bot: { botId: 'bot-1' },
+          on: [{ source: 'webhook', event: 'call', subjectFrom: 'body.thread_key' }]
+        }
+        autos.push(auto)
+        hooks.push({ hookId: `hook_${seq}`, automationId: auto.id, automationName: auto.name, botId: 'bot-1', state: 'live' })
+        return { code: 0, stdout: JSON.stringify({ id: 'local', ok: true, result: { automation: auto } }), stderr: '' }
+      }
+      if (args[0] === 'automations' && args[1] === 'edit') {
+        const auto = autos.find((a) => a.id === args[2])
+        if (auto) {
+          auto.name = args[args.indexOf('--name') + 1]
+          auto.prompt = args[args.indexOf('--prompt') + 1]
+        }
+        return { code: 0, stdout: JSON.stringify({ id: 'local', ok: true, result: { automation: auto } }), stderr: '' }
+      }
+      return { code: 1, stdout: '', stderr: 'unexpected' }
+    }
+  })
+
+  const { host, worker } = await readyWorker(h, {
+    settings: { autoForwardMode: 'webhook', orcaBotName: '' },
+    secrets: { webhookUrl: WEBHOOK }
+  })
+
+  // Failure redacts both bot token and saved webhook URL.
+  failCreate = true
+  const failed = await worker.request('provisionWebhookAutomation', { botName: 'Stryl Manager' })
+  assert.equal(failed.ok, false)
+  assert.equal(failed.errorCode, 'cli_failed')
+  assertNoSecrets([failed, worker.logs, worker.posts], TOKEN, WEBHOOK)
+
+  // Create -> reuse -> update.
+  const created = await worker.request('provisionWebhookAutomation', { botName: 'Stryl Manager' })
+  assert.equal(created.ok, true)
+  assert.equal(created.action, 'created')
+  assert.equal(host.data().settings.orcaBotName, 'Stryl Manager')
+  const stateAfterCreate = await worker.request('getState')
+  assert.equal(stateAfterCreate.autoForward.webhookAutomation?.automationId, 'auto_1')
+  assert.equal(stateAfterCreate.autoForward.webhookAutomation?.action, 'created')
+
+  const reused = await worker.request('provisionWebhookAutomation', { botName: 'Stryl Manager' })
+  assert.equal(reused.ok, true)
+  assert.equal(reused.action, 'reused')
+
+  autos[0].prompt = 'modified externally'
+  const updated = await worker.request('provisionWebhookAutomation', { botName: 'Stryl Manager' })
+  assert.equal(updated.ok, true)
+  assert.equal(updated.action, 'updated')
+
+  // Must NEVER call Stryl server POST /v1/webhooks.
+  assert.equal(h.fetches.length, 0)
+  assertNoSecrets([stateAfterCreate, worker.logs, worker.posts, host.data().storage], TOKEN, WEBHOOK)
+})
+
+test('cold provisionWebhookAutomation warms secrets before redacting raw errors and saves orcaBotName only after success', async () => {
+  let failMode: 'none' | 'cli_failed' = 'cli_failed'
+  const autos: Array<{ id: string; name: string; prompt: string; enabled: boolean; bot: { botId: string }; on: Array<{ source: string; event: string; subjectFrom?: string }> }> = []
+  const hooks: Array<{ hookId: string; automationId: string; automationName: string; botId: string; state: string }> = []
+
+  const h = install({
+    webhookProvisionExec: async (_bin, args) => {
+      if (args[0] === 'bot' && args[1] === 'list') {
+        return {
+          code: 0,
+          stdout: JSON.stringify({ id: 'local', ok: true, result: { bots: [{ id: 'bot-1', name: 'Stryl Manager', agent: 'claude' }] } }),
+          stderr: ''
+        }
+      }
+      if (args[0] === 'webhooks' && args[1] === 'list') {
+        return { code: 0, stdout: JSON.stringify({ id: 'local', ok: true, result: { hooks } }), stderr: '' }
+      }
+      if (args[0] === 'automations' && args[1] === 'list') {
+        return { code: 0, stdout: JSON.stringify({ id: 'local', ok: true, result: { automations: autos } }), stderr: '' }
+      }
+      if (args[0] === 'automations' && args[1] === 'create') {
+        if (failMode === 'cli_failed') {
+          return { code: 1, stdout: '', stderr: `raw token=${TOKEN} raw url=${WEBHOOK}` }
+        }
+        const auto = {
+          id: 'auto_cold_1',
+          name: args[args.indexOf('--name') + 1],
+          prompt: args[args.indexOf('--prompt') + 1],
+          enabled: true,
+          bot: { botId: 'bot-1' },
+          on: [{ source: 'webhook', event: 'call', subjectFrom: 'body.thread_key' }]
+        }
+        autos.push(auto)
+        hooks.push({ hookId: 'hook_cold_1', automationId: auto.id, automationName: auto.name, botId: 'bot-1', state: 'live' })
+        return { code: 0, stdout: JSON.stringify({ id: 'local', ok: true, result: { automation: auto } }), stderr: '' }
+      }
+      return { code: 1, stdout: '', stderr: 'unexpected' }
+    }
+  })
+
+  // Cold worker: autoConnect=false and NO getState()/connect() call before provisionWebhookAutomation.
+  const host = configuredHost({
+    settings: { autoConnect: false, autoForwardMode: 'webhook', orcaBotName: 'Saved Bot' },
+    secrets: { webhookUrl: WEBHOOK }
+  })
+  const worker = await mountWorker(main, { host })
+  await flush()
+
+  // 1. Cold cli_failed redacts raw TOKEN (without Bearer prefix) and raw WEBHOOK, keeps 'Saved Bot'.
+  const coldFailed = await worker.request('provisionWebhookAutomation', { botName: 'stryl manager' })
+  assert.equal(coldFailed.ok, false)
+  assert.equal(coldFailed.errorCode, 'cli_failed')
+  assert.equal(host.data().settings.orcaBotName, 'Saved Bot')
+  assertNoSecrets([coldFailed, worker.logs, worker.posts, host.data().settings, host.data().storage], TOKEN, WEBHOOK, 'webhook-secret-987654321')
+
+  // 2. bot_not_found also preserves previously saved 'Saved Bot'.
+  const missingBot = await worker.request('provisionWebhookAutomation', { botName: 'Nonexistent Bot' })
+  assert.equal(missingBot.ok, false)
+  assert.equal(missingBot.errorCode, 'bot_not_found')
+  assert.equal(host.data().settings.orcaBotName, 'Saved Bot')
+
+  // 3. Successful provision persists canonical bot name returned by Orca CLI.
+  failMode = 'none'
+  const succeeded = await worker.request('provisionWebhookAutomation', { botName: 'stryl manager' })
+  assert.equal(succeeded.ok, true)
+  assert.equal(succeeded.action, 'created')
+  assert.equal(host.data().settings.orcaBotName, 'Stryl Manager')
+  assert.equal(h.fetches.length, 0)
+  assertNoSecrets([succeeded, worker.logs, worker.posts, host.data().settings, host.data().storage], TOKEN, WEBHOOK)
 })

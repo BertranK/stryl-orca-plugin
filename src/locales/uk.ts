@@ -36,7 +36,7 @@ export default {
   protected: "Збережено в секретах Orca й приховано.",
   keyStore: "Для шифрування потрібне сховище ключів ОС.",
   bridge: "Міст автовідповідей",
-  description: "За замовчуванням агент Orca відповідає на @згадки й особисті повідомлення. Будь-коли можна вибрати «{off}» або «{webhook}».",
+  description: "За замовчуванням локальний бот Orca відповідає на @згадки й особисті повідомлення. Будь-коли можна вибрати «{off}» або «{webhook}».",
   mode: "Автопересилання",
   off: "Вимкнено",
   webhook: "Вебхук",
@@ -109,5 +109,16 @@ export default {
   orcaBotHint: "Згадки, особисті повідомлення та відповіді в гілках, де відповів {bot}, передаються напряму.",
   orcaBotPending: "Очікування відповіді бота Orca…",
   orcaBotError: "Помилка відповіді бота Orca",
-  threadReply: "Відповідь у гілці від {name}"
+  threadReply: "Відповідь у гілці від {name}",
+  webhookProvisionBtn: "Налаштувати вебхук-автоматизацію",
+  webhookProvisioning: "Налаштування автоматизації…",
+  webhookProvisionCreated: "Створено вебхук-автоматизацію: {name}",
+  webhookProvisionReused: "Готова наявна вебхук-автоматизація: {name}",
+  webhookProvisionUpdated: "Оновлено вебхук-автоматизацію: {name}",
+  webhookCopyUrlGuide: "Відкрийте картку автоматизації в Orca, натисніть Copy URL і один раз вставте посилання в поле URL вебхуку нижче.",
+  webhookCliNotFound: "Orca CLI не знайдено на цьому комп’ютері.",
+  webhookBotNotFound: "Вибраного локального бота Orca не знайдено.",
+  webhookGroupRoomDenied: "Плагіни не можуть створювати вебхук-автоматизації в груповій кімнаті.",
+  webhookProvisionFailed: "Не вдалося налаштувати вебхук-автоматизацію",
+  webhookFallbackHint: "Можна повернутися до режиму Бот Orca, вставити URL вебхуку вручну або вибрати Агент Orca."
 } satisfies Messages

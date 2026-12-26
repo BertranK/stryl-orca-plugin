@@ -36,7 +36,7 @@ export default {
   protected: "Orca sırlarına kaydedildi ve gizlendi.",
   keyStore: "Şifreleme için sistem anahtar deposu gerekir.",
   bridge: "Otomatik yanıt köprüsü",
-  description: "Varsayılan olarak Orca aracısı yeni @bahsetmelere ve özel mesajlara yanıt verir. İstediğiniz zaman “{off}” veya “{webhook}” seçeneğine geçebilirsiniz.",
+  description: "Varsayılan olarak yerel Orca botu yeni @bahsetmelere ve özel mesajlara yanıt verir. İstediğiniz zaman “{off}” veya “{webhook}” seçeneğine geçebilirsiniz.",
   mode: "Otomatik iletim",
   off: "Kapalı",
   webhook: "Web kancası",
@@ -109,5 +109,16 @@ export default {
   orcaBotHint: "Bahsetmeler, özel mesajlar ve {bot} botunun yanıtladığı konu dizisi yanıtları doğrudan yönlendirilir.",
   orcaBotPending: "Orca bot yanıtı bekleniyor…",
   orcaBotError: "Orca bot yanıtı başarısız",
-  threadReply: "{name} konu dizisi yanıtı"
+  threadReply: "{name} konu dizisi yanıtı",
+  webhookProvisionBtn: "Webhook otomasyonunu kur",
+  webhookProvisioning: "Otomasyon kuruluyor…",
+  webhookProvisionCreated: "Webhook otomasyonu oluşturuldu: {name}",
+  webhookProvisionReused: "Mevcut webhook otomasyonu hazır: {name}",
+  webhookProvisionUpdated: "Webhook otomasyonu güncellendi: {name}",
+  webhookCopyUrlGuide: "Orca’daki otomasyon kartını açın, Copy URL’ye tıklayın ve aşağıdaki Web kancası URL’si alanına bir kez yapıştırın.",
+  webhookCliNotFound: "Bu bilgisayarda Orca CLI bulunamadı.",
+  webhookBotNotFound: "Seçilen yerel Orca botu bulunamadı.",
+  webhookGroupRoomDenied: "Eklentiler grup odasında webhook otomasyonu oluşturamaz.",
+  webhookProvisionFailed: "Webhook otomasyonu kurulamadı",
+  webhookFallbackHint: "Orca botu’na dönebilir, bir webhook URL’sini elle yapıştırabilir veya Orca aracısı’nı kullanabilirsiniz."
 } satisfies Messages

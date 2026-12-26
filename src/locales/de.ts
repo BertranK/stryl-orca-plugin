@@ -36,7 +36,7 @@ export default {
   protected: "In Orca sicher gespeichert und ausgeblendet.",
   keyStore: "Orca benötigt den Systemschlüsselspeicher zur Verschlüsselung.",
   bridge: "Automatische Antworten",
-  description: "Standardmäßig beantwortet ein Orca-Agent @Erwähnungen und Direktnachrichten. Du kannst jederzeit zu „{off}“ oder „{webhook}“ wechseln.",
+  description: "Standardmäßig beantwortet ein lokaler Orca-Bot @Erwähnungen und Direktnachrichten. Du kannst jederzeit zu „{off}“ oder „{webhook}“ wechseln.",
   mode: "Automatische Weiterleitung",
   off: "Aus",
   webhook: "Webhook",
@@ -109,5 +109,16 @@ export default {
   orcaBotHint: "Erwähnungen, Direktnachrichten und Antworten in Threads, auf die {bot} geantwortet hat, werden direkt weitergeleitet.",
   orcaBotPending: "Warte auf Antwort des Orca-Bots…",
   orcaBotError: "Antwort des Orca-Bots fehlgeschlagen",
-  threadReply: "Thread-Antwort von {name}"
+  threadReply: "Thread-Antwort von {name}",
+  webhookProvisionBtn: "Webhook-Automatisierung einrichten",
+  webhookProvisioning: "Automatisierung wird eingerichtet…",
+  webhookProvisionCreated: "Webhook-Automatisierung erstellt: {name}",
+  webhookProvisionReused: "Vorhandene Webhook-Automatisierung bereit: {name}",
+  webhookProvisionUpdated: "Webhook-Automatisierung aktualisiert: {name}",
+  webhookCopyUrlGuide: "Öffne die Automatisierungskarte in Orca, klicke auf Copy URL und füge die URL einmal unten in das Feld Webhook-URL ein.",
+  webhookCliNotFound: "Die Orca-CLI wurde auf diesem Gerät nicht gefunden.",
+  webhookBotNotFound: "Der ausgewählte lokale Orca-Bot wurde nicht gefunden.",
+  webhookGroupRoomDenied: "Plugins können keine Webhook-Automatisierungen in einem Gruppenraum erstellen.",
+  webhookProvisionFailed: "Webhook-Automatisierung konnte nicht eingerichtet werden",
+  webhookFallbackHint: "Du kannst zu Orca-Bot wechseln, eine Webhook-URL manuell einfügen oder Orca-Agent verwenden."
 } satisfies Messages

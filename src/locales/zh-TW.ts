@@ -36,7 +36,7 @@ export default {
   protected: "已存入 Orca 金鑰庫並隱藏。",
   keyStore: "Orca 需要系統金鑰庫才能加密。",
   bridge: "自動回覆橋接",
-  description: "預設由 Orca 代理回覆新的 @提及和私訊。可隨時切換為「{off}」或「{webhook}」。",
+  description: "預設由本機 Orca 機器人回覆新的 @提及和私訊。可隨時切換為「{off}」或「{webhook}」。",
   mode: "自動轉送模式",
   off: "關閉",
   webhook: "Webhook",
@@ -109,5 +109,16 @@ export default {
   orcaBotHint: "提及、私訊以及 {bot} 回覆過的討論串回覆都會直接轉送。",
   orcaBotPending: "正在等待 Orca 機器人回覆…",
   orcaBotError: "Orca 機器人回覆失敗",
-  threadReply: "來自 {name} 的討論串回覆"
+  threadReply: "來自 {name} 的討論串回覆",
+  webhookProvisionBtn: "設定 Webhook 自動化",
+  webhookProvisioning: "正在設定自動化…",
+  webhookProvisionCreated: "已建立 Webhook 自動化：{name}",
+  webhookProvisionReused: "已確認現有 Webhook 自動化：{name}",
+  webhookProvisionUpdated: "已更新 Webhook 自動化：{name}",
+  webhookCopyUrlGuide: "請在 Orca 的自動化卡片中點選 Copy URL，並貼到下方的 Webhook URL 欄位（僅需一次）。",
+  webhookCliNotFound: "找不到此裝置上的 Orca CLI。",
+  webhookBotNotFound: "找不到所選的本機 Orca 機器人。",
+  webhookGroupRoomDenied: "外掛無法在群組聊天室中建立 Webhook 自動化。",
+  webhookProvisionFailed: "Webhook 自動化設定失敗",
+  webhookFallbackHint: "你可以切回 Orca 機器人、手動貼上 Webhook URL，或改用 Orca 代理。"
 } satisfies Messages

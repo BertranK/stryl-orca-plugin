@@ -65,10 +65,16 @@ declare module 'node:path' {
 }
 
 declare module 'node:crypto' {
+  export interface HashLike {
+    update(data: string | Uint8Array, inputEncoding?: 'utf8'): this
+    digest(encoding: 'hex'): string
+  }
+  export function createHash(algorithm: 'sha256'): HashLike
   export function randomBytes(size: number): Buffer
   export function randomUUID(): string
   export function timingSafeEqual(a: Uint8Array, b: Uint8Array): boolean
   const cryptoDefault: {
+    createHash: typeof createHash
     randomBytes: typeof randomBytes
     randomUUID: typeof randomUUID
     timingSafeEqual: typeof timingSafeEqual

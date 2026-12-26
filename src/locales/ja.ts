@@ -36,7 +36,7 @@ export default {
   protected: "Orca の秘密情報に保存済みのため非表示です。",
   keyStore: "暗号化には OS のキーストアが必要です。",
   bridge: "自動返信ブリッジ",
-  description: "既定では Orca エージェントが新しい @メンションと DM に返信します。いつでも「{off}」または「{webhook}」に切り替えられます。",
+  description: "既定ではローカルの Orca ボットが新しい @メンションと DM に返信します。いつでも「{off}」または「{webhook}」に切り替えられます。",
   mode: "自動転送モード",
   off: "オフ",
   webhook: "Webhook",
@@ -109,5 +109,16 @@ export default {
   orcaBotHint: "メンション、DM、および {bot} が返信したスレッドの返信を直接ルーティングします。",
   orcaBotPending: "Orca ボットの返信を待機中…",
   orcaBotError: "Orca ボットの返信に失敗しました",
-  threadReply: "{name} からのスレッド返信"
+  threadReply: "{name} からのスレッド返信",
+  webhookProvisionBtn: "Webhook 自動化を設定",
+  webhookProvisioning: "自動化を設定中…",
+  webhookProvisionCreated: "Webhook 自動化を作成しました: {name}",
+  webhookProvisionReused: "既存の Webhook 自動化を確認しました: {name}",
+  webhookProvisionUpdated: "Webhook 自動化を更新しました: {name}",
+  webhookCopyUrlGuide: "Orca の自動化カードで Copy URL をクリックし、下の Webhook URL 欄に 1 回貼り付けてください。",
+  webhookCliNotFound: "この PC で Orca CLI が見つかりませんでした。",
+  webhookBotNotFound: "選択したローカルの Orca ボットが見つかりませんでした。",
+  webhookGroupRoomDenied: "グループルームではプラグインから Webhook 自動化を作成できません。",
+  webhookProvisionFailed: "Webhook 自動化の設定に失敗しました",
+  webhookFallbackHint: "Orca ボットに戻すか、Webhook URL を手動で貼り付けるか、Orca エージェントを使用できます。"
 } satisfies Messages

@@ -36,7 +36,7 @@ export default {
   protected: "Disimpan di rahasia Orca dan disembunyikan.",
   keyStore: "Orca perlu penyimpanan kunci sistem untuk enkripsi.",
   bridge: "Jembatan balasan otomatis",
-  description: "Secara default, agen Orca membalas @sebutan dan pesan pribadi baru. Anda dapat beralih ke {off} atau {webhook} kapan saja.",
+  description: "Secara default, bot Orca lokal membalas @sebutan dan pesan pribadi baru. Anda dapat beralih ke {off} atau {webhook} kapan saja.",
   mode: "Penerusan otomatis",
   off: "Nonaktif",
   webhook: "Webhook",
@@ -109,5 +109,16 @@ export default {
   orcaBotHint: "Sebutan, pesan pribadi, dan balasan di utas yang dijawab oleh {bot} diteruskan langsung.",
   orcaBotPending: "Menunggu balasan bot Orca…",
   orcaBotError: "Balasan bot Orca gagal",
-  threadReply: "Balasan utas dari {name}"
+  threadReply: "Balasan utas dari {name}",
+  webhookProvisionBtn: "Siapkan otomatisasi webhook",
+  webhookProvisioning: "Menyiapkan otomatisasi…",
+  webhookProvisionCreated: "Otomatisasi webhook dibuat: {name}",
+  webhookProvisionReused: "Otomatisasi webhook yang ada siap: {name}",
+  webhookProvisionUpdated: "Otomatisasi webhook diperbarui: {name}",
+  webhookCopyUrlGuide: "Buka kartu otomatisasi di Orca, klik Copy URL, lalu tempel sekali ke kolom URL webhook di bawah.",
+  webhookCliNotFound: "Orca CLI tidak ditemukan di komputer ini.",
+  webhookBotNotFound: "Bot Orca lokal yang dipilih tidak ditemukan.",
+  webhookGroupRoomDenied: "Plugin tidak dapat membuat otomatisasi webhook di dalam ruang grup.",
+  webhookProvisionFailed: "Gagal menyiapkan otomatisasi webhook",
+  webhookFallbackHint: "Anda dapat kembali ke Bot Orca, menempel URL webhook secara manual, atau memakai Agen Orca."
 } satisfies Messages

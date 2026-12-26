@@ -64,10 +64,14 @@ import {
   type ForwardResult,
   type ForwardStatus,
   type OrcaBotsResult,
+  type ProvisionWebhookResult,
   type ReplyResult,
+  type WebhookAutomationSummary,
+  type WebhookProvisionAction,
   type WorkspacesResult
 } from './protocol'
 import { ReplyBridge, type ReplyBridgeGrant } from './replyBridge'
+import { WebhookProvisioner } from './webhookProvisioner'
 
 /** The subset of a WebSocket the worker uses; Node's global WebSocket (undici) fits it. */
 export interface SocketLike {
@@ -107,6 +111,7 @@ export interface Dependencies {
   orcaBotPollSliceMs?: number
   orcaBotRetryDelayMs?: number
   typingKeepaliveMs?: number
+  webhookProvisionExec?: ExecWithStdinRunner
 }
 
 function defaultDependencies(): Dependencies {
@@ -135,7 +140,7 @@ export function setDependencies(next: Partial<Dependencies> | null): void {
   overrides = next
 }
 
-export const CLIENT_VERSION = '0.4.0'
+export const CLIENT_VERSION = '0.5.0'
 export const DEFAULT_HEARTBEAT_MS = 25_000
 export const BACKOFF_BASE_MS = 1_000
 export const BACKOFF_MAX_MS = 60_000
@@ -261,6 +266,17 @@ export function toFeedItem(
   }
 }
 
+/** Stable thread key for Orca `webhook.call` (`subject-from=body.thread_key`). Never uses `M0...` IDs. */
+export function buildWebhookThreadKey(
+  item: Pick<FeedItem, 'channelId' | 'event' | 'eventId' | 'ts' | 'threadTs'>
+): string {
+  const ch = item.channelId || 'unknown'
+  const threadTs = resolveEventThreadTs(item)
+  if (threadTs) return `${ch}:${threadTs}`
+  if (item.event === 'dm') return `${ch}:dm`
+  return `${ch}:${item.eventId}`
+}
+
 /** The JSON body the webhook bridge POSTs for one event. */
 export function buildWebhookPayload(item: FeedItem): Record<string, unknown> {
   return {
@@ -271,6 +287,7 @@ export function buildWebhookPayload(item: FeedItem): Record<string, unknown> {
     message_id: item.messageId,
     ...(item.ts ? { ts: item.ts } : {}),
     thread_ts: item.threadTs,
+    thread_key: buildWebhookThreadKey(item),
     sender_id: item.senderId,
     sender_name: item.senderName,
     text: item.text,
@@ -520,6 +537,8 @@ class StrylBot {
   private cachedWebhookUrl: string | null = null
   private replyBridge: ReplyBridge | null = null
   private readonly orcaBotBridge: OrcaBotBridge
+  private readonly webhookProvisioner: WebhookProvisioner
+  private readonly webhookProvisionMeta = new Map<string, { action: WebhookProvisionAction; hookState: string | null }>()
   private readonly launchVerifyTimers = new Set<unknown>()
   private readonly typingIntervals = new Set<unknown>()
   private readonly activeTypingScopes = new Map<string, number>()
@@ -538,6 +557,13 @@ class StrylBot {
       turnTimeoutMs: this.deps.orcaBotTurnTimeoutMs,
       pollSliceMs: this.deps.orcaBotPollSliceMs,
       retryDelayMs: this.deps.orcaBotRetryDelayMs
+    })
+    this.webhookProvisioner = new WebhookProvisioner({
+      storage: this.orca.storage,
+      runExec: this.deps.webhookProvisionExec ?? this.deps.orcaBotExec,
+      now: () => this.deps.now(),
+      getSecrets: () => [this.cachedToken, this.cachedWebhookUrl, this.deviceSession?.code],
+      log: (message) => this.log(message)
     })
   }
 
@@ -647,6 +673,18 @@ class StrylBot {
     await this.loadFeed()
     const settings = await this.settings()
     const resolvedAgentKind = await this.resolveDisplayAgent(settings)
+    const rawWebhookAuto = await this.webhookProvisioner.getSummary({
+      botName: settings.orcaBotName,
+      workspaceId: this.workspaceId,
+      botUserId: this.botUserId
+    })
+    const meta = rawWebhookAuto ? this.webhookProvisionMeta.get(rawWebhookAuto.automationId) : undefined
+    const webhookAutomation: WebhookAutomationSummary | null = rawWebhookAuto
+      ? {
+          ...rawWebhookAuto,
+          ...(meta ? { action: meta.action, hookState: meta.hookState } : {})
+        }
+      : null
     return {
       language: this.language,
       status: this.status,
@@ -669,6 +707,7 @@ class StrylBot {
         mode: settings.autoForwardMode,
         orcaBotName: settings.orcaBotName,
         hasWebhookUrl: (await this.webhookUrl()) !== null,
+        webhookAutomation,
         agentWorkspaceId: settings.agentWorkspaceId,
         agentKind: settings.agentKind,
         resolvedAgentKind,
@@ -1392,6 +1431,61 @@ class StrylBot {
     return this.orcaBotBridge.listBots()
   }
 
+  async provisionWebhookAutomation(input?: { botName?: unknown }): Promise<ProvisionWebhookResult> {
+    const [token, webhookUrl] = await Promise.all([this.token(), this.webhookUrl()])
+    const settings = await this.settings()
+    const requested =
+      typeof input?.botName === 'string' && input.botName.trim()
+        ? input.botName.trim()
+        : settings.orcaBotName
+    if (!isValidOrcaBotName(requested)) {
+      return { ok: false, errorCode: 'invalid_bot', error: this.t('needOrcaBot') }
+    }
+    const result = await this.webhookProvisioner.provision({
+      botName: requested,
+      workspaceId: this.workspaceId,
+      botUserId: this.botUserId,
+      workspaceName: this.workspaceName,
+      botDisplayName: resolveBotDisplayName({
+        botDisplayName: this.botDisplayName,
+        botUsername: this.botUsername
+      })
+    })
+    if (!result.ok) {
+      const keyMap: Record<NonNullable<ProvisionWebhookResult['errorCode']>, MessageKey> = {
+        invalid_bot: 'needOrcaBot',
+        cli_not_found: 'webhookCliNotFound',
+        bot_not_found: 'webhookBotNotFound',
+        group_room_denied: 'webhookGroupRoomDenied',
+        cli_failed: 'webhookProvisionFailed'
+      }
+      const label = this.t(keyMap[result.errorCode])
+      const error =
+        result.errorCode === 'cli_failed' && result.detail
+          ? redact(`${label} · ${result.detail}`, token, webhookUrl, this.cachedToken, this.cachedWebhookUrl, this.deviceSession?.code)
+          : label
+      this.log(
+        `webhook provision failed (${result.errorCode}): ${result.detail}`,
+        token,
+        webhookUrl,
+        this.cachedToken,
+        this.cachedWebhookUrl
+      )
+      await this.publish()
+      return { ok: false, errorCode: result.errorCode, error }
+    }
+    if (result.automation.botName !== settings.orcaBotName) {
+      await this.orca.settings.set('orcaBotName', result.automation.botName)
+    }
+    this.webhookProvisionMeta.set(result.automation.automationId, {
+      action: result.action,
+      hookState: result.automation.hookState ?? null
+    })
+    this.log(`webhook automation ${result.action}: ${result.automation.automationId}`)
+    await this.publish()
+    return { ok: true, action: result.action, automation: result.automation }
+  }
+
   async saveAutoForward(input: AutoForwardInput | null | undefined): Promise<ActionResult> {
     const changes: [string, string][] = []
     if (input?.mode !== undefined) {
@@ -1876,6 +1970,7 @@ class StrylBot {
     this.typingIntervals.clear()
     this.activeTypingScopes.clear()
     this.orcaBotBridge.dispose()
+    this.webhookProvisioner.dispose()
     this.dropSocket(1001, 'worker stopping')
     const bridge = this.replyBridge
     this.replyBridge = null
@@ -1904,6 +1999,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.panels.handle('saveAutoForward', (input) => bot.saveAutoForward(input))
   orca.panels.handle('listWorkspaces', () => bot.listWorkspaces())
   orca.panels.handle('listOrcaBots', () => bot.listOrcaBots())
+  orca.panels.handle('provisionWebhookAutomation', (input) => bot.provisionWebhookAutomation(input))
 
   orca.commands.register('stryl-bot.openPanel', () => bot.summary())
   orca.commands.register('stryl-bot.connect', async () => {

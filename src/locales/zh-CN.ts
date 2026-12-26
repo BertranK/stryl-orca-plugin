@@ -36,7 +36,7 @@ export default {
   protected: "已存入 Orca 密钥库并隐藏。",
   keyStore: "Orca 需要系统密钥库才能加密。",
   bridge: "自动回复桥接",
-  description: "默认情况下，Orca 智能体会回复新的 @提及和私信。可随时切换为“{off}”或“{webhook}”。",
+  description: "默认情况下，本地 Orca 机器人会回复新的 @提及和私信。可随时切换为“{off}”或“{webhook}”。",
   mode: "自动转发模式",
   off: "关闭",
   webhook: "Webhook",
@@ -109,5 +109,16 @@ export default {
   orcaBotHint: "提及、私信以及 {bot} 回复过的话题回复都会直接路由。",
   orcaBotPending: "正在等待 Orca 机器人回复…",
   orcaBotError: "Orca 机器人回复失败",
-  threadReply: "来自 {name} 的话题回复"
+  threadReply: "来自 {name} 的话题回复",
+  webhookProvisionBtn: "设置 Webhook 自动化",
+  webhookProvisioning: "正在设置自动化…",
+  webhookProvisionCreated: "已创建 Webhook 自动化：{name}",
+  webhookProvisionReused: "已就绪现有 Webhook 自动化：{name}",
+  webhookProvisionUpdated: "已更新 Webhook 自动化：{name}",
+  webhookCopyUrlGuide: "请在 Orca 的自动化卡片中点击 Copy URL，并粘贴到下方的 Webhook URL 输入框中（仅需一次）。",
+  webhookCliNotFound: "未在此设备上找到 Orca CLI。",
+  webhookBotNotFound: "未找到所选的本地 Orca 机器人。",
+  webhookGroupRoomDenied: "插件无法在群聊房间内创建 Webhook 自动化。",
+  webhookProvisionFailed: "Webhook 自动化设置失败",
+  webhookFallbackHint: "你可以切换回 Orca 机器人、手动粘贴 Webhook URL，或改用 Orca 智能体。"
 } satisfies Messages

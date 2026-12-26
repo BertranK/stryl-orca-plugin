@@ -36,7 +36,7 @@ export default {
   protected: "Orca में सुरक्षित और छिपा हुआ है।",
   keyStore: "एन्क्रिप्शन के लिए सिस्टम कुंजी भंडार चाहिए।",
   bridge: "स्वचालित उत्तर ब्रिज",
-  description: "डिफ़ॉल्ट रूप से Orca एजेंट नए @उल्लेखों और निजी संदेशों का जवाब देता है। कभी भी «{off}» या «{webhook}» चुन सकते हैं।",
+  description: "डिफ़ॉल्ट रूप से स्थानीय Orca बॉट नए @उल्लेखों और निजी संदेशों का जवाब देता है। कभी भी «{off}» या «{webhook}» चुन सकते हैं।",
   mode: "स्वचालित अग्रेषण",
   off: "बंद",
   webhook: "वेबहुक",
@@ -109,5 +109,16 @@ export default {
   orcaBotHint: "उल्लेख, निजी संदेश और {bot} द्वारा जवाब दिए गए थ्रेड के उत्तर सीधे भेजे जाते हैं।",
   orcaBotPending: "Orca बॉट के उत्तर की प्रतीक्षा…",
   orcaBotError: "Orca बॉट का उत्तर विफल",
-  threadReply: "{name} का थ्रेड उत्तर"
+  threadReply: "{name} का थ्रेड उत्तर",
+  webhookProvisionBtn: "वेबहुक ऑटोमेशन सेट करें",
+  webhookProvisioning: "ऑटोमेशन सेट हो रहा है…",
+  webhookProvisionCreated: "वेबहुक ऑटोमेशन बन गया: {name}",
+  webhookProvisionReused: "मौजूदा वेबहुक ऑटोमेशन तैयार है: {name}",
+  webhookProvisionUpdated: "वेबहुक ऑटोमेशन अपडेट हुआ: {name}",
+  webhookCopyUrlGuide: "Orca में ऑटोमेशन कार्ड खोलें, Copy URL पर क्लिक करें और नीचे वेबहुक URL फ़ील्ड में एक बार पेस्ट करें।",
+  webhookCliNotFound: "इस कंप्यूटर पर Orca CLI नहीं मिला।",
+  webhookBotNotFound: "चुना गया स्थानीय Orca बॉट नहीं मिला।",
+  webhookGroupRoomDenied: "प्लगइन ग्रुप रूम में वेबहुक ऑटोमेशन नहीं बना सकते।",
+  webhookProvisionFailed: "वेबहुक ऑटोमेशन सेट नहीं हो सका",
+  webhookFallbackHint: "आप Orca बॉट पर लौट सकते हैं, वेबहुक URL मैन्युअल रूप से पेस्ट कर सकते हैं, या Orca एजेंट उपयोग कर सकते हैं।"
 } satisfies Messages

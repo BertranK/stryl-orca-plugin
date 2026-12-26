@@ -36,7 +36,7 @@ export default {
   protected: "Orca 비밀 저장소에 저장되어 보안상 표시되지 않아요.",
   keyStore: "암호화하려면 OS 키 저장소가 필요해요.",
   bridge: "자동 답장 브리지",
-  description: "기본적으로 Orca 에이전트가 새 @멘션과 DM에 답장해요. 언제든 ‘{off}’ 또는 ‘{webhook}’으로 바꿀 수 있어요.",
+  description: "기본적으로 로컬 Orca 봇이 새 @멘션과 DM에 답장해요. 언제든 ‘{off}’ 또는 ‘{webhook}’으로 바꿀 수 있어요.",
   mode: "자동 전달 방식",
   off: "끄기",
   webhook: "웹훅",
@@ -109,5 +109,16 @@ export default {
   orcaBotHint: "멘션, DM 및 {bot} 봇이 답장한 스레드 답글을 직접 전달해요.",
   orcaBotPending: "Orca 봇 답장 대기 중…",
   orcaBotError: "Orca 봇 답장 실패",
-  threadReply: "{name}님의 스레드 답글"
+  threadReply: "{name}님의 스레드 답글",
+  webhookProvisionBtn: "웹훅 자동화 설정",
+  webhookProvisioning: "자동화 설정 중…",
+  webhookProvisionCreated: "웹훅 자동화를 생성했어요: {name}",
+  webhookProvisionReused: "기존 웹훅 자동화를 확인했어요: {name}",
+  webhookProvisionUpdated: "웹훅 자동화를 업데이트했어요: {name}",
+  webhookCopyUrlGuide: "Orca 자동화 카드에서 Copy URL을 눌러 아래 웹훅 URL 칸에 1회 붙여넣으세요.",
+  webhookCliNotFound: "이 PC에서 Orca CLI를 찾지 못했어요.",
+  webhookBotNotFound: "선택한 로컬 Orca 봇을 찾지 못했어요.",
+  webhookGroupRoomDenied: "그룹룸에서는 플러그인이 웹훅 자동화를 만들 수 없어요.",
+  webhookProvisionFailed: "웹훅 자동화 설정 실패",
+  webhookFallbackHint: "Orca 봇으로 전환하거나 웹훅 URL을 직접 붙여넣거나 Orca 에이전트를 사용할 수 있어요."
 } satisfies Messages
