@@ -1,14 +1,18 @@
 // Unit tests for the idempotent `webhook.call` automation provisioner (`src/webhookProvisioner.ts`).
 import { assert, test } from 'orca/testing'
 import type { BridgeStorageLike, ExecWithStdinRunner } from './orcaBotBridge'
-import { WEBHOOK_PROVISION_STORAGE_KEY } from './protocol'
+import { LAST_CONNECTED_IDENTITY_STORAGE_KEY, WEBHOOK_PROVISION_STORAGE_KEY } from './protocol'
 import {
   WEBHOOK_TRIGGER_RULE,
   WebhookProvisioner,
   buildWebhookAutomationName,
   buildWebhookAutomationPrompt,
   buildWebhookProvisionMarker,
-  hashWebhookPrompt
+  computeTokenFingerprint,
+  doesWebhookUrlMatchHookId,
+  hashWebhookPrompt,
+  isConcreteScopeId,
+  sanitizeLastConnectedIdentity
 } from './webhookProvisioner'
 
 function createMemoryStorage(initial: Record<string, unknown> = {}): BridgeStorageLike & {
@@ -32,7 +36,7 @@ interface FakeAutomation {
   prompt: string
   enabled: boolean
   bot: { botId: string }
-  on: Array<{ source: string; event: string; subjectFrom?: string }>
+  on: Array<{ id?: string; source: string; event: string; subjectFrom?: string }>
 }
 
 interface FakeHook {
@@ -127,6 +131,16 @@ function createFakeOrcaCli(options: {
       }
       if (args.includes('--enabled')) found.enabled = true
       return { code: 0, stdout: JSON.stringify({ id: 'local', ok: true, result: { automation: found } }), stderr: '' }
+    }
+    if (args[0] === 'automations' && args[1] === 'remove') {
+      const id = args[2]
+      const idx = automations.findIndex((a) => a.id === id)
+      if (idx < 0) return { code: 1, stdout: '', stderr: 'Automation not found.' }
+      automations.splice(idx, 1)
+      for (let i = hooks.length - 1; i >= 0; i -= 1) {
+        if (hooks[i].automationId === id) hooks.splice(i, 1)
+      }
+      return { code: 0, stdout: JSON.stringify({ id: 'local', ok: true, result: { removed: true, id } }), stderr: '' }
     }
     return { code: 1, stdout: '', stderr: `unexpected command: ${args.join(' ')}` }
   }
@@ -490,4 +504,308 @@ test('serializes concurrent provision calls and ignores outer RPC envelope id', 
   assert.notEqual(hashWebhookPrompt('a', 'rule-1'), hashWebhookPrompt('a', 'rule-2'))
   provisioner.dispose()
   badEnvelope.dispose()
+})
+
+test('cleanupForDeletedBot fails closed on missing, default, or unsafe IDs with zero CLI calls', async () => {
+  const cli = createFakeOrcaCli()
+  const provisioner = new WebhookProvisioner({ storage: createMemoryStorage(), runExec: cli.runExec })
+  const invalidPairs: Array<[string | null | undefined, string | null | undefined]> = [
+    [null, 'U_BOT'],
+    ['W1', null],
+    ['', 'U_BOT'],
+    ['W1', '   '],
+    ['default', 'U_BOT'],
+    ['W1', 'DEFAULT'],
+    ['bad id', 'U_BOT'],
+    ['W1', 'bad;id']
+  ]
+  for (const [workspaceId, botUserId] of invalidPairs) {
+    const res = await provisioner.cleanupForDeletedBot({ workspaceId, botUserId })
+    assert.equal(res.ok, true)
+    assert.equal(res.skipped, true)
+    assert.equal(res.skipReason, 'missing_identity')
+    assert.deepEqual(res.removedAutomationIds, [])
+  }
+  assert.equal(cli.calls.length, 0)
+  assert.equal(isConcreteScopeId('default'), false)
+  assert.equal(isConcreteScopeId('W1'), true)
+  provisioner.dispose()
+})
+
+test('cleanupForDeletedBot deletes only exact webhook.call marker matches and preserves other automations', async () => {
+  const targetMarker = buildWebhookProvisionMarker({ workspaceId: 'W1', botUserId: 'U_DEL' })
+  const otherMarker = buildWebhookProvisionMarker({ workspaceId: 'W1', botUserId: 'U_KEEP' })
+  const storage = createMemoryStorage({
+    [WEBHOOK_PROVISION_STORAGE_KEY]: {
+      version: 1,
+      records: {
+        'stryl manager\0W1\0U_DEL': {
+          botName: 'Stryl Manager',
+          workspaceId: 'W1',
+          botUserId: 'U_DEL',
+          automationId: 'auto_target_stored',
+          hookId: 'wh_storedHook000001',
+          name: 'Stryl Bot (Target)',
+          promptHash: hashWebhookPrompt('x'),
+          updatedAt: 100
+        },
+        'ops bot\0W1\0U_DEL': {
+          botName: 'Ops Bot',
+          workspaceId: 'W1',
+          botUserId: 'U_DEL',
+          automationId: 'auto_drifted',
+          hookId: 'wh_drifted00000002',
+          name: 'Stryl Bot (Drifted)',
+          promptHash: hashWebhookPrompt('y'),
+          updatedAt: 101
+        }
+      }
+    }
+  })
+  const cli = createFakeOrcaCli({
+    automations: [
+      {
+        id: 'auto_target_stored',
+        name: 'Stryl Bot (Target)',
+        prompt: `Handler ${targetMarker}`,
+        enabled: true,
+        bot: { botId: 'bot-1' },
+        on: [{ id: 'wh-wh_storedHook000001', source: 'webhook', event: 'call', subjectFrom: 'body.thread_key' }]
+      },
+      {
+        id: 'auto_target_list_only',
+        name: 'Stryl Bot (Recovered)',
+        prompt: `Recovered handler ${targetMarker}`,
+        enabled: true,
+        bot: { botId: 'bot-2' },
+        on: [{ id: 'wh-wh_listHook00000003', source: 'webhook', event: 'call', subjectFrom: 'body.thread_key' }]
+      },
+      {
+        id: 'auto_drifted',
+        name: 'Stryl Bot (Drifted)',
+        prompt: `Edited to another bot ${otherMarker}`,
+        enabled: true,
+        bot: { botId: 'bot-2' },
+        on: [{ id: 'wh-wh_drifted00000002', source: 'webhook', event: 'call', subjectFrom: 'body.thread_key' }]
+      },
+      {
+        id: 'auto_other_marker',
+        name: 'Other Bot',
+        prompt: `Other ${otherMarker}`,
+        enabled: true,
+        bot: { botId: 'bot-1' },
+        on: [{ source: 'webhook', event: 'call', subjectFrom: 'body.thread_key' }]
+      },
+      {
+        id: 'auto_manual',
+        name: 'Manual Webhook',
+        prompt: 'User authored automation mentioning stryl',
+        enabled: true,
+        bot: { botId: 'bot-1' },
+        on: [{ source: 'webhook', event: 'call', subjectFrom: 'body.thread_key' }]
+      },
+      {
+        id: 'auto_non_webhook_with_marker',
+        name: 'Scheduled With Marker',
+        prompt: `Schedule ${targetMarker}`,
+        enabled: true,
+        bot: { botId: 'bot-1' },
+        on: [{ source: 'schedule', event: 'cron' }]
+      }
+    ]
+  })
+
+  const provisioner = new WebhookProvisioner({ storage, runExec: cli.runExec })
+  const outcome = await provisioner.cleanupForDeletedBot({ workspaceId: 'W1', botUserId: 'U_DEL' })
+  assert.equal(outcome.ok, true)
+  assert.deepEqual(outcome.removedAutomationIds.sort(), ['auto_target_list_only', 'auto_target_stored'])
+  assert.deepEqual(outcome.removedHookIds.sort(), ['wh_listHook00000003', 'wh_storedHook000001'])
+  assert.deepEqual(outcome.failed, [])
+  assert.deepEqual(
+    cli.automations.map((a) => a.id).sort(),
+    ['auto_drifted', 'auto_manual', 'auto_non_webhook_with_marker', 'auto_other_marker']
+  )
+  const storedRecords = (storage.data[WEBHOOK_PROVISION_STORAGE_KEY] as { records: Record<string, unknown> }).records
+  assert.equal('stryl manager\0W1\0U_DEL' in storedRecords, false)
+  assert.equal('ops bot\0W1\0U_DEL' in storedRecords, true)
+  const removeCalls = cli.calls.filter((c) => c[0] === 'automations' && c[1] === 'remove')
+  for (const call of removeCalls) {
+    assert.equal(call[call.indexOf('--environment') + 1], 'local')
+    assert.ok(call.includes('--json'))
+  }
+  provisioner.dispose()
+})
+
+test('cleanupForDeletedBot treats already-deleted as idempotent but preserves state on CLI missing or failure', async () => {
+  const marker = buildWebhookProvisionMarker({ workspaceId: 'W1', botUserId: 'U_RETRY' })
+  const recordKey = 'stryl manager\0W1\0U_RETRY'
+  const baseRecord = {
+    version: 1,
+    records: {
+      [recordKey]: {
+        botName: 'Stryl Manager',
+        workspaceId: 'W1',
+        botUserId: 'U_RETRY',
+        automationId: 'auto_gone',
+        hookId: 'wh_gone00000000001',
+        name: 'Stryl Bot',
+        promptHash: hashWebhookPrompt('x'),
+        updatedAt: 100
+      }
+    }
+  }
+
+  // 1. CLI missing ("Command not found: orca") must NOT be misclassified as automation not found.
+  const storageNoCli = createMemoryStorage({ [WEBHOOK_PROVISION_STORAGE_KEY]: structuredClone(baseRecord) })
+  const pNoCli = new WebhookProvisioner({
+    storage: storageNoCli,
+    runExec: createFakeOrcaCli({ failOn: () => new Error('Command not found: orca') }).runExec
+  })
+  const noCliRes = await pNoCli.cleanupForDeletedBot({ workspaceId: 'W1', botUserId: 'U_RETRY' })
+  assert.equal(noCliRes.ok, false)
+  assert.equal(noCliRes.errorCode, 'cli_not_found')
+  assert.deepEqual(noCliRes.alreadyGoneAutomationIds, [])
+  assert.ok(recordKey in (storageNoCli.data[WEBHOOK_PROVISION_STORAGE_KEY] as { records: Record<string, unknown> }).records)
+
+  // 2. CLI failure on remove keeps record; retry succeeds cleanly.
+  let failRemove = true
+  const storageRetry = createMemoryStorage({ [WEBHOOK_PROVISION_STORAGE_KEY]: structuredClone(baseRecord) })
+  const cliRetry = createFakeOrcaCli({
+    automations: [
+      {
+        id: 'auto_gone',
+        name: 'Stryl Bot',
+        prompt: `Handler ${marker}`,
+        enabled: true,
+        bot: { botId: 'bot-1' },
+        on: [{ id: 'wh-wh_gone00000000001', source: 'webhook', event: 'call' }]
+      }
+    ],
+    failOn: (args) =>
+      failRemove && args[0] === 'automations' && args[1] === 'remove'
+        ? { code: 1, stderr: 'temporary daemon error' }
+        : null
+  })
+  const pRetry = new WebhookProvisioner({ storage: storageRetry, runExec: cliRetry.runExec })
+  const firstAttempt = await pRetry.cleanupForDeletedBot({ workspaceId: 'W1', botUserId: 'U_RETRY' })
+  assert.equal(firstAttempt.ok, false)
+  assert.equal(firstAttempt.errorCode, 'cli_failed')
+  assert.ok(recordKey in (storageRetry.data[WEBHOOK_PROVISION_STORAGE_KEY] as { records: Record<string, unknown> }).records)
+  failRemove = false
+  const secondAttempt = await pRetry.cleanupForDeletedBot({ workspaceId: 'W1', botUserId: 'U_RETRY' })
+  assert.equal(secondAttempt.ok, true)
+  assert.deepEqual(secondAttempt.removedAutomationIds, ['auto_gone'])
+  assert.deepEqual(secondAttempt.removedHookIds, ['wh_gone00000000001'])
+  assert.equal(recordKey in (storageRetry.data[WEBHOOK_PROVISION_STORAGE_KEY] as { records: Record<string, unknown> }).records, false)
+
+  // 3. Already-removed automation clears state idempotently without adding removedHookIds.
+  const storageGone = createMemoryStorage({ [WEBHOOK_PROVISION_STORAGE_KEY]: structuredClone(baseRecord) })
+  const pGone = new WebhookProvisioner({ storage: storageGone, runExec: createFakeOrcaCli().runExec })
+  const goneRes = await pGone.cleanupForDeletedBot({ workspaceId: 'W1', botUserId: 'U_RETRY' })
+  assert.equal(goneRes.ok, true)
+  assert.deepEqual(goneRes.removedAutomationIds, [])
+  assert.deepEqual(goneRes.alreadyGoneAutomationIds, ['auto_gone'])
+  assert.deepEqual(goneRes.removedHookIds, [])
+  assert.equal(recordKey in (storageGone.data[WEBHOOK_PROVISION_STORAGE_KEY] as { records: Record<string, unknown> }).records, false)
+
+  pNoCli.dispose()
+  pRetry.dispose()
+  pGone.dispose()
+})
+
+test('cleanupForDeletedBot serializes concurrent runs via scopeLock', async () => {
+  const marker = buildWebhookProvisionMarker({ workspaceId: 'W1', botUserId: 'U_LOCK' })
+  const cli = createFakeOrcaCli({
+    automations: [
+      {
+        id: 'auto_lock',
+        name: 'Stryl Bot',
+        prompt: `Handler ${marker}`,
+        enabled: true,
+        bot: { botId: 'bot-1' },
+        on: [{ source: 'webhook', event: 'call' }]
+      }
+    ]
+  })
+  const provisioner = new WebhookProvisioner({ storage: createMemoryStorage(), runExec: cli.runExec })
+  const [a, b] = await Promise.all([
+    provisioner.cleanupForDeletedBot({ workspaceId: 'W1', botUserId: 'U_LOCK' }),
+    provisioner.cleanupForDeletedBot({ workspaceId: 'W1', botUserId: 'U_LOCK' })
+  ])
+  assert.equal(a.ok, true)
+  assert.equal(b.ok, true)
+  assert.equal(cli.calls.filter((c) => c[0] === 'automations' && c[1] === 'remove').length, 1)
+  assert.equal(cli.automations.length, 0)
+  provisioner.dispose()
+})
+
+test('doesWebhookUrlMatchHookId matches Orca hook paths only and rejects manual/colliding URLs', () => {
+  assert.equal(doesWebhookUrlMatchHookId('https://cloud.orca.example/hooks/wh_1234567890abcdef/secretkey', 'wh_1234567890abcdef'), true)
+  assert.equal(doesWebhookUrlMatchHookId('https://cloud.orca.example/hooks/wh_1234567890abcdef', 'wh_1234567890abcdef'), true)
+  assert.equal(doesWebhookUrlMatchHookId('https://cloud.orca.example/v1/webhooks/wh_1234567890abcdef/k', 'wh_1234567890abcdef'), true)
+  assert.equal(doesWebhookUrlMatchHookId('https://hooks.example.com/bot/incoming?token=secret', 'wh_1234567890abcdef'), false)
+  assert.equal(doesWebhookUrlMatchHookId('https://hooks.example.com/incoming?hook=wh_1234567890abcdef', 'wh_1234567890abcdef'), false)
+  assert.equal(doesWebhookUrlMatchHookId('https://cloud.orca.example/hooks/wh_1234567890abcdef0/k', 'wh_1234567890abcdef'), false)
+  assert.equal(doesWebhookUrlMatchHookId('https://cloud.orca.example/hooks/wh_1234567890abcdef/k/extra', 'wh_1234567890abcdef'), false)
+  assert.equal(doesWebhookUrlMatchHookId('not-a-url', 'wh_1234567890abcdef'), false)
+  assert.equal(doesWebhookUrlMatchHookId('https://cloud.orca.example/hooks/wh_1234567890abcdef/k', '--bad'), false)
+})
+
+test('provision uses persisted lastConnectedIdentity only when origin and tokenFingerprint match', async () => {
+  const fpA = computeTokenFingerprint('token-a')
+  const fpB = computeTokenFingerprint('token-b')
+  assert.equal(
+    sanitizeLastConnectedIdentity({ serverOrigin: 'https://app.stryl.dev', workspaceId: 'default', botUserId: 'U1', tokenFingerprint: fpA }),
+    null
+  )
+  assert.equal(
+    sanitizeLastConnectedIdentity({ serverOrigin: 'https://app.stryl.dev', workspaceId: 'W1', botUserId: 'U1', tokenFingerprint: 'short' }),
+    null
+  )
+
+  const storage = createMemoryStorage({
+    [LAST_CONNECTED_IDENTITY_STORAGE_KEY]: {
+      serverOrigin: 'https://app.stryl.dev',
+      workspaceId: 'W_PERSIST',
+      botUserId: 'U_PERSIST',
+      tokenFingerprint: fpA
+    }
+  })
+  const cli = createFakeOrcaCli()
+  const provisioner = new WebhookProvisioner({ storage, runExec: cli.runExec })
+
+  // Matching origin & fingerprint recovers persisted concrete scope.
+  const matched = await provisioner.provision({
+    botName: 'Stryl Manager',
+    workspaceId: null,
+    botUserId: null,
+    serverOrigin: 'https://app.stryl.dev',
+    tokenFingerprint: fpA
+  })
+  assert.equal(matched.ok, true)
+  const firstPrompt = cli.automations[0].prompt
+  assert.ok(firstPrompt.includes(buildWebhookProvisionMarker({ workspaceId: 'W_PERSIST', botUserId: 'U_PERSIST' })))
+
+  // Mismatched tokenFingerprint must NOT reuse persisted identity.
+  const wrongFp = await provisioner.provision({
+    botName: 'Ops Bot',
+    workspaceId: null,
+    botUserId: null,
+    serverOrigin: 'https://app.stryl.dev',
+    tokenFingerprint: fpB
+  })
+  assert.equal(wrongFp.ok, true)
+  assert.ok(cli.automations[1].prompt.includes('[stryl-bot-webhook:v1:ws=default:bot=default]'))
+
+  // Mismatched serverOrigin must NOT reuse persisted identity.
+  const wrongOrigin = await provisioner.provision({
+    botName: 'Ops Bot',
+    workspaceId: null,
+    botUserId: null,
+    serverOrigin: 'https://other-stryl.example.com',
+    tokenFingerprint: fpA
+  })
+  assert.equal(wrongOrigin.ok, true)
+  assert.ok(cli.automations[1].prompt.includes('[stryl-bot-webhook:v1:ws=default:bot=default]'))
+  provisioner.dispose()
 })

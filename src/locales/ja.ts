@@ -120,5 +120,10 @@ export default {
   webhookBotNotFound: "選択したローカルの Orca ボットが見つかりませんでした。",
   webhookGroupRoomDenied: "グループルームではプラグインから Webhook 自動化を作成できません。",
   webhookProvisionFailed: "Webhook 自動化の設定に失敗しました",
-  webhookFallbackHint: "Orca ボットに戻すか、Webhook URL を手動で貼り付けるか、Orca エージェントを使用できます。"
+  webhookFallbackHint: "Orca ボットに戻すか、Webhook URL を手動で貼り付けるか、Orca エージェントを使用できます。",
+  webhookCleanupDoneTitle: "Stryl Bot: Webhook 自動化を削除しました",
+  webhookCleanupDone: "削除されたボットの Orca Webhook 自動化を {n} 件削除しました。",
+  webhookCleanupFailedTitle: "Stryl Bot: Webhook 自動化の削除に失敗",
+  webhookCleanupFailed: "ボットは削除されましたが、Orca の Webhook 自動化を自動削除できませんでした。残っている場合は Orca で手動削除してください。",
+  webhookCleanupCliNotFound: "ボットは削除されましたが、Orca CLI が見つからないため Webhook 自動化を削除できませんでした。Orca で手動削除してください。"
 } satisfies Messages

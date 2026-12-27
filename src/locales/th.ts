@@ -120,5 +120,10 @@ export default {
   webhookBotNotFound: "ไม่พบบอต Orca ในเครื่องที่เลือก",
   webhookGroupRoomDenied: "ปลั๊กอินไม่สามารถสร้างระบบอัตโนมัติเว็บฮุกในห้องกลุ่มได้",
   webhookProvisionFailed: "ตั้งค่าระบบอัตโนมัติเว็บฮุกไม่สำเร็จ",
-  webhookFallbackHint: "คุณสามารถกลับไปใช้บอต Orca วาง URL เว็บฮุกด้วยตนเอง หรือใช้เอเจนต์ Orca ได้"
+  webhookFallbackHint: "คุณสามารถกลับไปใช้บอต Orca วาง URL เว็บฮุกด้วยตนเอง หรือใช้เอเจนต์ Orca ได้",
+  webhookCleanupDoneTitle: "Stryl Bot: ลบระบบอัตโนมัติเว็บฮุกแล้ว",
+  webhookCleanupDone: "ลบระบบอัตโนมัติเว็บฮุก Orca ของบอตที่ถูกลบแล้ว {n} รายการ",
+  webhookCleanupFailedTitle: "Stryl Bot: ล้างข้อมูลเว็บฮุกไม่สำเร็จ",
+  webhookCleanupFailed: "บอตถูกลบแล้ว แต่ไม่สามารถลบระบบอัตโนมัติเว็บฮุก Orca โดยอัตโนมัติได้ หากยังอยู่โปรดลบใน Orca",
+  webhookCleanupCliNotFound: "บอตถูกลบแล้ว แต่ไม่พบ Orca CLI เพื่อลบระบบอัตโนมัติเว็บฮุก โปรดลบด้วยตนเองใน Orca"
 } satisfies Messages

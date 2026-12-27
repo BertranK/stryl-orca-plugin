@@ -1,10 +1,11 @@
 // Idempotent semi-automatic `webhook.call` automation provisioner for local Orca bots.
 // Creates/reuses/updates Orca automations via the local Orca CLI (`shell: false`), never calls
 // Stryl `/v1/webhooks`, and never stores or returns webhook URLs or keys (Orca blocks CLI export).
-import { createHash } from 'node:crypto'
+import { createHash, timingSafeEqual } from 'node:crypto'
 import {
   isSafeId,
   isValidOrcaBotName,
+  parseServerUrl,
   redact,
   sanitizeDisplayLabel,
   sanitizeSafeOrcaId
@@ -16,7 +17,9 @@ import {
   type ExecWithStdinRunner
 } from './orcaBotBridge'
 import {
+  LAST_CONNECTED_IDENTITY_STORAGE_KEY,
   WEBHOOK_PROVISION_STORAGE_KEY,
+  type LastConnectedIdentity,
   type WebhookAutomationSummary,
   type WebhookProvisionAction,
   type WebhookProvisionErrorCode
@@ -28,8 +31,10 @@ export const WEBHOOK_PROVISION_STATE_VERSION = 1
 const MAX_RECORDS = 100
 const DEFAULT_COMMAND_TIMEOUT_MS = 20_000
 const AUTOMATION_NAME_MAX_CHARS = 80
-const CLI_NOT_FOUND_PATTERN = /ENOENT|Command not found|\bnot recognized\b/i
+const CLI_NOT_FOUND_PATTERN = /ENOENT|Command not found|\bnot recognized\b|\borca(?:\.exe|\.cmd)?:\s*not found\b/i
+const NOT_FOUND_ERROR_PATTERN = /\b(?:not[_\s-]?found|does\s+not\s+exist|no\s+such\s+automation|already\s+(?:deleted|removed))\b/i
 const GROUP_ROOM_ERROR_PATTERN = /group\s+room|room\s+seat/i
+const TOKEN_FINGERPRINT_PATTERN = /^[0-9a-f]{64}$/
 
 export interface PersistedWebhookAutomation {
   botName: string
@@ -61,6 +66,7 @@ interface ParsedWebhookEntry {
 }
 
 interface ParsedAutomationTrigger {
+  id: string | null
   source: string | null
   event: string | null
   subjectFrom: string | null
@@ -72,6 +78,7 @@ interface ParsedAutomation {
   prompt: string | null
   enabled: boolean | null
   botId: string | null
+  hookId: string | null
   on: ParsedAutomationTrigger[] | null
 }
 
@@ -90,9 +97,36 @@ export interface WebhookProvisionInput {
   botName: string
   workspaceId?: string | null
   botUserId?: string | null
+  serverOrigin?: string | null
+  tokenFingerprint?: string | null
   workspaceName?: string | null
   botDisplayName?: string | null
   signal?: AbortSignal
+}
+
+export interface DeletedBotCleanupInput {
+  workspaceId?: string | null
+  botUserId?: string | null
+  signal?: AbortSignal
+}
+
+export interface DeletedBotCleanupFailure {
+  automationId: string | null
+  errorCode: WebhookProvisionErrorCode
+  detail: string
+}
+
+export interface DeletedBotCleanupOutcome {
+  ok: boolean
+  skipped?: boolean
+  skipReason?: 'missing_identity'
+  errorCode?: WebhookProvisionErrorCode
+  detail?: string
+  removedAutomationIds: string[]
+  alreadyGoneAutomationIds: string[]
+  removedHookIds: string[]
+  removedRecordKeys: string[]
+  failed: DeletedBotCleanupFailure[]
 }
 
 export type ProvisionOutcome =
@@ -103,6 +137,78 @@ function emptyState(): PersistedWebhookProvisionState {
   return { version: WEBHOOK_PROVISION_STATE_VERSION, records: {} }
 }
 
+export function isConcreteScopeId(value: unknown): value is string {
+  if (typeof value !== 'string') return false
+  const trimmed = value.trim()
+  return isSafeId(trimmed) && trimmed.toLowerCase() !== 'default'
+}
+
+export function computeTokenFingerprint(token: string): string {
+  return createHash('sha256').update(`stryl-bot-token:v1\0${token}`, 'utf8').digest('hex')
+}
+
+export function tokenFingerprintsEqual(a: string, b: string): boolean {
+  if (!TOKEN_FINGERPRINT_PATTERN.test(a) || !TOKEN_FINGERPRINT_PATTERN.test(b)) return false
+  return timingSafeEqual(Buffer.from(a, 'utf8'), Buffer.from(b, 'utf8'))
+}
+
+export function normalizeServerOrigin(raw: unknown): string | null {
+  const parsed = parseServerUrl(raw)
+  if (!parsed.ok) return null
+  try {
+    return new URL(parsed.baseUrl).origin
+  } catch {
+    return null
+  }
+}
+
+export function sanitizeLastConnectedIdentity(raw: unknown): LastConnectedIdentity | null {
+  const obj = asPlainObject(raw)
+  if (!obj) return null
+  const serverOrigin = normalizeServerOrigin(obj.serverOrigin)
+  if (!serverOrigin) return null
+  if (!isConcreteScopeId(obj.workspaceId) || !isConcreteScopeId(obj.botUserId)) return null
+  const tokenFingerprint = typeof obj.tokenFingerprint === 'string' ? obj.tokenFingerprint.trim() : ''
+  if (!TOKEN_FINGERPRINT_PATTERN.test(tokenFingerprint)) return null
+  return {
+    serverOrigin,
+    workspaceId: obj.workspaceId.trim(),
+    botUserId: obj.botUserId.trim(),
+    tokenFingerprint
+  }
+}
+
+export function doesWebhookUrlMatchHookId(savedUrl: string, hookId: string): boolean {
+  const cleanHookId = sanitizeSafeOrcaId(hookId)
+  if (!cleanHookId || typeof savedUrl !== 'string') return false
+  let parsed: URL
+  try {
+    parsed = new URL(savedUrl.trim())
+  } catch {
+    return false
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false
+  let segments: string[]
+  try {
+    segments = parsed.pathname
+      .split('/')
+      .filter((s) => s.length > 0)
+      .map((s) => decodeURIComponent(s))
+  } catch {
+    return false
+  }
+  for (let i = 0; i < segments.length; i += 1) {
+    if (
+      (segments[i] === 'hooks' || segments[i] === 'webhooks') &&
+      segments[i + 1] === cleanHookId &&
+      (i + 2 === segments.length || i + 3 === segments.length)
+    ) {
+      return true
+    }
+  }
+  return false
+}
+
 function normalizeScopePart(value: string | null | undefined): string {
   const clean = typeof value === 'string' && isSafeId(value.trim()) ? value.trim() : 'default'
   return clean
@@ -110,6 +216,10 @@ function normalizeScopePart(value: string | null | undefined): string {
 
 function buildScopeKey(botName: string, workspaceId?: string | null, botUserId?: string | null): string {
   return `${botName.trim().toLowerCase()}\0${normalizeScopePart(workspaceId)}\0${normalizeScopePart(botUserId)}`
+}
+
+function buildBotCleanupScopeKey(workspaceId: string, botUserId: string): string {
+  return `\0cleanup\0${workspaceId}\0${botUserId}`
 }
 
 function asPlainObject(value: unknown): Record<string, unknown> | null {
@@ -289,24 +399,35 @@ function parseAutomationRecord(raw: unknown): ParsedAutomation | null {
   const botObj = asPlainObject(rec.bot)
   const botId = sanitizeSafeOrcaId(botObj?.botId ?? botObj?.id)
   let on: ParsedAutomationTrigger[] | null = null
+  let hookId: string | null = null
   if (Array.isArray(rec.on)) {
     on = []
     for (const entry of rec.on) {
       const trigger = asPlainObject(entry)
       if (!trigger) continue
+      const triggerId = typeof trigger.id === 'string' ? trigger.id : null
+      const source = typeof trigger.source === 'string' ? trigger.source : null
+      const event = typeof trigger.event === 'string' ? trigger.event : null
       on.push({
-        source: typeof trigger.source === 'string' ? trigger.source : null,
-        event: typeof trigger.event === 'string' ? trigger.event : null,
+        id: triggerId,
+        source,
+        event,
         subjectFrom: typeof trigger.subjectFrom === 'string' ? trigger.subjectFrom : null
       })
+      if (!hookId && source === 'webhook' && event === 'call' && triggerId) {
+        const candidate = triggerId.startsWith('wh-') ? triggerId.slice(3) : triggerId
+        hookId = sanitizeSafeOrcaId(candidate)
+      }
     }
   }
+  if (!hookId) hookId = sanitizeSafeOrcaId(rec.hookId)
   return {
     id,
     name: typeof rec.name === 'string' ? rec.name : null,
     prompt: typeof rec.prompt === 'string' ? rec.prompt : null,
     enabled: typeof rec.enabled === 'boolean' ? rec.enabled : null,
     botId,
+    hookId,
     on
   }
 }
@@ -344,10 +465,22 @@ function hasWebhookCallTrigger(auto: ParsedAutomation): boolean {
   return Boolean(auto.on?.some((t) => t.source === 'webhook' && t.event === 'call'))
 }
 
+function matchesDeletedBotAutomation(auto: ParsedAutomation, targetMarker: string): boolean {
+  return hasWebhookCallTrigger(auto) && typeof auto.prompt === 'string' && auto.prompt.includes(targetMarker)
+}
+
 function classifyCliError(rawMessage: string): WebhookProvisionErrorCode {
   if (CLI_NOT_FOUND_PATTERN.test(rawMessage)) return 'cli_not_found'
   if (GROUP_ROOM_ERROR_PATTERN.test(rawMessage)) return 'group_room_denied'
   return 'cli_failed'
+}
+
+function isAutomationNotFoundError(res: { errorCode: WebhookProvisionErrorCode; detail: string }): boolean {
+  if (res.errorCode === 'cli_not_found') return false
+  if (/\borca(?:\.exe|\.cmd)?\b.*not\s+found|not\s+found.*\borca(?:\.exe|\.cmd)?\b/i.test(res.detail)) {
+    return false
+  }
+  return NOT_FOUND_ERROR_PATTERN.test(res.detail)
 }
 
 export class WebhookProvisioner {
@@ -513,20 +646,58 @@ export class WebhookProvisioner {
     }
   }
 
+  private async resolveScopeIdentity(scope: {
+    workspaceId?: string | null
+    botUserId?: string | null
+    serverOrigin?: string | null
+    tokenFingerprint?: string | null
+  }): Promise<{ workspaceId: string; botUserId: string }> {
+    const memWs = isConcreteScopeId(scope.workspaceId) ? scope.workspaceId.trim() : null
+    const memBot = isConcreteScopeId(scope.botUserId) ? scope.botUserId.trim() : null
+    if (memWs && memBot) {
+      return { workspaceId: memWs, botUserId: memBot }
+    }
+    const normalizedOrigin = normalizeServerOrigin(scope.serverOrigin)
+    const fp =
+      typeof scope.tokenFingerprint === 'string' && TOKEN_FINGERPRINT_PATTERN.test(scope.tokenFingerprint)
+        ? scope.tokenFingerprint
+        : null
+    if (normalizedOrigin && fp) {
+      const raw = await this.options.storage.get(LAST_CONNECTED_IDENTITY_STORAGE_KEY).catch(() => null)
+      const persisted = sanitizeLastConnectedIdentity(raw)
+      if (
+        persisted &&
+        persisted.serverOrigin === normalizedOrigin &&
+        tokenFingerprintsEqual(persisted.tokenFingerprint, fp) &&
+        ((!memWs && !memBot) ||
+          (memWs && !memBot && memWs === persisted.workspaceId) ||
+          (memBot && !memWs && memBot === persisted.botUserId))
+      ) {
+        return { workspaceId: persisted.workspaceId, botUserId: persisted.botUserId }
+      }
+    }
+    return {
+      workspaceId: normalizeScopePart(scope.workspaceId),
+      botUserId: normalizeScopePart(scope.botUserId)
+    }
+  }
+
   async getSummary(scope: {
     botName?: string | null
     workspaceId?: string | null
     botUserId?: string | null
+    serverOrigin?: string | null
+    tokenFingerprint?: string | null
   }): Promise<WebhookAutomationSummary | null> {
     await this.load()
     const botName = typeof scope.botName === 'string' ? scope.botName.trim() : ''
     if (!botName) return null
-    const exactKey = buildScopeKey(botName, scope.workspaceId, scope.botUserId)
+    const resolved = await this.resolveScopeIdentity(scope)
+    const exactKey = buildScopeKey(botName, resolved.workspaceId, resolved.botUserId)
     const exact = this.state.records[exactKey]
     if (exact) return this.toSummary(exact)
     const hasExplicitScope =
-      Boolean(scope.workspaceId && isSafeId(scope.workspaceId.trim())) ||
-      Boolean(scope.botUserId && isSafeId(scope.botUserId.trim()))
+      isConcreteScopeId(resolved.workspaceId) || isConcreteScopeId(resolved.botUserId)
     if (!hasExplicitScope) {
       const targetLower = botName.toLowerCase()
       const matches = Object.values(this.state.records)
@@ -547,8 +718,7 @@ export class WebhookProvisioner {
     await this.load()
 
     const requestedBot = input.botName.trim()
-    const workspaceId = normalizeScopePart(input.workspaceId)
-    const botUserId = normalizeScopePart(input.botUserId)
+    const { workspaceId, botUserId } = await this.resolveScopeIdentity(input)
     const scopeKey = buildScopeKey(requestedBot, workspaceId, botUserId)
 
     const controller = new AbortController()
@@ -556,8 +726,8 @@ export class WebhookProvisioner {
     input.signal?.addEventListener('abort', onExternalAbort, { once: true })
     this.activeControllers.add(controller)
 
-    try {
-      return await this.withScopeLock(scopeKey, controller.signal, async () => {
+    const runLocked = async (): Promise<ProvisionOutcome> => {
+      return this.withScopeLock(scopeKey, controller.signal, async () => {
         const botsRes = await this.runCli(
           ['bot', 'list', '--environment', 'local', '--json'],
           controller.signal
@@ -754,9 +924,252 @@ export class WebhookProvisioner {
           automation: this.toSummary(record, 'created', hook?.state ?? null)
         }
       })
+    }
+
+    try {
+      if (isConcreteScopeId(workspaceId) && isConcreteScopeId(botUserId)) {
+        return await this.withScopeLock(
+          buildBotCleanupScopeKey(workspaceId, botUserId),
+          controller.signal,
+          runLocked
+        )
+      }
+      return await runLocked()
     } catch (err) {
       const detail = this.redactText(err)
       return { ok: false, errorCode: classifyCliError(detail), detail }
+    } finally {
+      input.signal?.removeEventListener('abort', onExternalAbort)
+      this.activeControllers.delete(controller)
+    }
+  }
+
+  async cleanupForDeletedBot(input: DeletedBotCleanupInput): Promise<DeletedBotCleanupOutcome> {
+    const emptyOutcome = (): DeletedBotCleanupOutcome => ({
+      ok: true,
+      removedAutomationIds: [],
+      alreadyGoneAutomationIds: [],
+      removedHookIds: [],
+      removedRecordKeys: [],
+      failed: []
+    })
+    if (this.disposed) {
+      return {
+        ...emptyOutcome(),
+        ok: false,
+        errorCode: 'cli_failed',
+        detail: 'Webhook provisioner is disposed'
+      }
+    }
+    if (!isConcreteScopeId(input.workspaceId) || !isConcreteScopeId(input.botUserId)) {
+      return {
+        ...emptyOutcome(),
+        skipped: true,
+        skipReason: 'missing_identity'
+      }
+    }
+
+    await this.load()
+    const workspaceId = input.workspaceId.trim()
+    const botUserId = input.botUserId.trim()
+    const targetMarker = buildWebhookProvisionMarker({ workspaceId, botUserId })
+    const lockKey = buildBotCleanupScopeKey(workspaceId, botUserId)
+
+    const controller = new AbortController()
+    const onExternalAbort = () => controller.abort()
+    input.signal?.addEventListener('abort', onExternalAbort, { once: true })
+    this.activeControllers.add(controller)
+
+    try {
+      return await this.withScopeLock(lockKey, controller.signal, async () => {
+        const recordsByAutomation = new Map<string, { recordKeys: string[]; hookIds: Set<string> }>()
+        for (const [key, rec] of Object.entries(this.state.records)) {
+          if (rec.workspaceId !== workspaceId || rec.botUserId !== botUserId) continue
+          let entry = recordsByAutomation.get(rec.automationId)
+          if (!entry) {
+            entry = { recordKeys: [], hookIds: new Set<string>() }
+            recordsByAutomation.set(rec.automationId, entry)
+          }
+          entry.recordKeys.push(key)
+          if (rec.hookId) entry.hookIds.add(rec.hookId)
+        }
+
+        const targets = new Map<string, { recordKeys: Set<string>; hookIds: Set<string> }>()
+        const alreadyGoneFromShow = new Map<string, Set<string>>()
+        const showFailures = new Map<string, DeletedBotCleanupFailure>()
+        const extraFailures: DeletedBotCleanupFailure[] = []
+
+        const mergeTarget = (
+          automationId: string,
+          recordKeys: Iterable<string>,
+          hookIds: Iterable<string>
+        ): void => {
+          let target = targets.get(automationId)
+          if (!target) {
+            target = { recordKeys: new Set<string>(), hookIds: new Set<string>() }
+            targets.set(automationId, target)
+          }
+          for (const key of recordKeys) target.recordKeys.add(key)
+          for (const hookId of hookIds) {
+            const clean = sanitizeSafeOrcaId(hookId)
+            if (clean) target.hookIds.add(clean)
+          }
+        }
+
+        const buildResult = (
+          removedAutomationIds: string[],
+          alreadyGoneAutomationIds: string[],
+          removedHookIds: Set<string>,
+          removedRecordKeys: string[],
+          failed: DeletedBotCleanupFailure[]
+        ): DeletedBotCleanupOutcome => ({
+          ok: failed.length === 0,
+          ...(failed[0] ? { errorCode: failed[0].errorCode, detail: failed[0].detail } : {}),
+          removedAutomationIds,
+          alreadyGoneAutomationIds,
+          removedHookIds: [...removedHookIds],
+          removedRecordKeys,
+          failed
+        })
+
+        for (const [automationId, entry] of recordsByAutomation) {
+          const showRes = await this.runCli(
+            ['automations', 'show', automationId, '--environment', 'local', '--json'],
+            controller.signal
+          )
+          if (showRes.ok) {
+            const auto = parseAutomationShow(showRes.stdout)
+            if (!auto) {
+              showFailures.set(automationId, {
+                automationId,
+                errorCode: 'cli_failed',
+                detail: 'Invalid automation show response'
+              })
+            } else if (matchesDeletedBotAutomation(auto, targetMarker)) {
+              const hookIds = new Set<string>(entry.hookIds)
+              if (auto.hookId) hookIds.add(auto.hookId)
+              mergeTarget(auto.id, entry.recordKeys, hookIds)
+            }
+            continue
+          }
+          if (showRes.errorCode === 'cli_not_found') {
+            return buildResult([], [], new Set<string>(), [], [
+              { automationId, errorCode: showRes.errorCode, detail: showRes.detail }
+            ])
+          }
+          if (isAutomationNotFoundError(showRes)) {
+            alreadyGoneFromShow.set(automationId, new Set<string>(entry.recordKeys))
+            continue
+          }
+          showFailures.set(automationId, {
+            automationId,
+            errorCode: showRes.errorCode,
+            detail: showRes.detail
+          })
+        }
+
+        const listRes = await this.runCli(
+          ['automations', 'list', '--environment', 'local', '--json'],
+          controller.signal
+        )
+        if (!listRes.ok) {
+          if (listRes.errorCode === 'cli_not_found') {
+            return buildResult([], [], new Set<string>(), [], [
+              { automationId: null, errorCode: listRes.errorCode, detail: listRes.detail }
+            ])
+          }
+          extraFailures.push({
+            automationId: null,
+            errorCode: listRes.errorCode,
+            detail: listRes.detail
+          })
+        } else {
+          for (const auto of parseAutomationList(listRes.stdout)) {
+            if (!matchesDeletedBotAutomation(auto, targetMarker)) continue
+            const recEntry = recordsByAutomation.get(auto.id)
+            const hookIds = new Set<string>(recEntry?.hookIds ?? [])
+            if (auto.hookId) hookIds.add(auto.hookId)
+            mergeTarget(auto.id, recEntry?.recordKeys ?? [], hookIds)
+            alreadyGoneFromShow.delete(auto.id)
+            showFailures.delete(auto.id)
+          }
+        }
+
+        const removedAutomationIds: string[] = []
+        const alreadyGoneAutomationIds: string[] = []
+        const removedHookIds = new Set<string>()
+        const removedRecordKeys: string[] = []
+        const removeFailures: DeletedBotCleanupFailure[] = []
+        let stateDirty = false
+
+        const dropRecordKeys = (keys: Iterable<string>): void => {
+          for (const key of keys) {
+            if (key in this.state.records) {
+              delete this.state.records[key]
+              removedRecordKeys.push(key)
+              stateDirty = true
+            }
+          }
+        }
+
+        for (const [automationId, target] of targets) {
+          const removeRes = await this.runCli(
+            ['automations', 'remove', automationId, '--environment', 'local', '--json'],
+            controller.signal
+          )
+          if (removeRes.ok) {
+            removedAutomationIds.push(automationId)
+            for (const hookId of target.hookIds) removedHookIds.add(hookId)
+            dropRecordKeys(target.recordKeys)
+            showFailures.delete(automationId)
+            continue
+          }
+          if (isAutomationNotFoundError(removeRes)) {
+            alreadyGoneAutomationIds.push(automationId)
+            dropRecordKeys(target.recordKeys)
+            showFailures.delete(automationId)
+            continue
+          }
+          removeFailures.push({
+            automationId,
+            errorCode: removeRes.errorCode,
+            detail: removeRes.detail
+          })
+          if (removeRes.errorCode === 'cli_not_found') {
+            break
+          }
+        }
+
+        const hitCliNotFound = removeFailures.some((f) => f.errorCode === 'cli_not_found')
+        if (listRes.ok && !hitCliNotFound) {
+          for (const [automationId, recordKeys] of alreadyGoneFromShow) {
+            alreadyGoneAutomationIds.push(automationId)
+            dropRecordKeys(recordKeys)
+          }
+        }
+
+        if (stateDirty) {
+          await this.save()
+        }
+
+        const failed = [...showFailures.values(), ...extraFailures, ...removeFailures]
+        return buildResult(
+          removedAutomationIds,
+          alreadyGoneAutomationIds,
+          removedHookIds,
+          removedRecordKeys,
+          failed
+        )
+      })
+    } catch (err) {
+      const detail = this.redactText(err)
+      return {
+        ...emptyOutcome(),
+        ok: false,
+        errorCode: classifyCliError(detail),
+        detail,
+        failed: [{ automationId: null, errorCode: classifyCliError(detail), detail }]
+      }
     } finally {
       input.signal?.removeEventListener('abort', onExternalAbort)
       this.activeControllers.delete(controller)

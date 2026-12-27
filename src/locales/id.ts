@@ -120,5 +120,10 @@ export default {
   webhookBotNotFound: "Bot Orca lokal yang dipilih tidak ditemukan.",
   webhookGroupRoomDenied: "Plugin tidak dapat membuat otomatisasi webhook di dalam ruang grup.",
   webhookProvisionFailed: "Gagal menyiapkan otomatisasi webhook",
-  webhookFallbackHint: "Anda dapat kembali ke Bot Orca, menempel URL webhook secara manual, atau memakai Agen Orca."
+  webhookFallbackHint: "Anda dapat kembali ke Bot Orca, menempel URL webhook secara manual, atau memakai Agen Orca.",
+  webhookCleanupDoneTitle: "Stryl Bot: otomatisasi webhook dihapus",
+  webhookCleanupDone: "Menghapus {n} otomatisasi webhook Orca untuk bot yang dihapus.",
+  webhookCleanupFailedTitle: "Stryl Bot: pembersihan webhook gagal",
+  webhookCleanupFailed: "Bot telah dihapus, tetapi otomatisasi webhook Orca tidak dapat dihapus secara otomatis. Hapus di Orca jika masih ada.",
+  webhookCleanupCliNotFound: "Bot telah dihapus, tetapi Orca CLI tidak ditemukan untuk menghapus otomatisasi webhook-nya. Hapus secara manual di Orca."
 } satisfies Messages

@@ -120,5 +120,10 @@ export default {
   webhookBotNotFound: "चुना गया स्थानीय Orca बॉट नहीं मिला।",
   webhookGroupRoomDenied: "प्लगइन ग्रुप रूम में वेबहुक ऑटोमेशन नहीं बना सकते।",
   webhookProvisionFailed: "वेबहुक ऑटोमेशन सेट नहीं हो सका",
-  webhookFallbackHint: "आप Orca बॉट पर लौट सकते हैं, वेबहुक URL मैन्युअल रूप से पेस्ट कर सकते हैं, या Orca एजेंट उपयोग कर सकते हैं।"
+  webhookFallbackHint: "आप Orca बॉट पर लौट सकते हैं, वेबहुक URL मैन्युअल रूप से पेस्ट कर सकते हैं, या Orca एजेंट उपयोग कर सकते हैं।",
+  webhookCleanupDoneTitle: "Stryl Bot: वेबहुक ऑटोमेशन हटाया गया",
+  webhookCleanupDone: "हटाए गए बॉट के {n} Orca वेबहुक ऑटोमेशन हटाए गए।",
+  webhookCleanupFailedTitle: "Stryl Bot: वेबहुक सफ़ाई विफल",
+  webhookCleanupFailed: "बॉट हटा दिया गया है, लेकिन उसका Orca वेबहुक ऑटोमेशन अपने-आप नहीं हटाया जा सका। यदि यह अभी मौजूद है तो इसे Orca में मैन्युअल रूप से हटाएं।",
+  webhookCleanupCliNotFound: "बॉट हटा दिया गया है, लेकिन उसका वेबहुक ऑटोमेशन हटाने के लिए Orca CLI नहीं मिला। इसे Orca में मैन्युअल रूप से हटाएं।"
 } satisfies Messages

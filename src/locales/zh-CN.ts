@@ -120,5 +120,10 @@ export default {
   webhookBotNotFound: "未找到所选的本地 Orca 机器人。",
   webhookGroupRoomDenied: "插件无法在群聊房间内创建 Webhook 自动化。",
   webhookProvisionFailed: "Webhook 自动化设置失败",
-  webhookFallbackHint: "你可以切换回 Orca 机器人、手动粘贴 Webhook URL，或改用 Orca 智能体。"
+  webhookFallbackHint: "你可以切换回 Orca 机器人、手动粘贴 Webhook URL，或改用 Orca 智能体。",
+  webhookCleanupDoneTitle: "Stryl Bot：已清理 Webhook 自动化",
+  webhookCleanupDone: "已移除已删除机器人的 {n} 个 Orca Webhook 自动化。",
+  webhookCleanupFailedTitle: "Stryl Bot：Webhook 清理失败",
+  webhookCleanupFailed: "机器人已删除，但无法自动移除其 Orca Webhook 自动化。如仍存在，请在 Orca 中手动删除。",
+  webhookCleanupCliNotFound: "机器人已删除，但未找到 Orca CLI，无法移除其 Webhook 自动化。请在 Orca 中手动删除。"
 } satisfies Messages

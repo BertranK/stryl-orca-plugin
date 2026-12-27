@@ -212,10 +212,18 @@ export interface AutoForwardInput {
   channels?: string
 }
 
+export interface LastConnectedIdentity {
+  serverOrigin: string
+  workspaceId: string
+  botUserId: string
+  tokenFingerprint: string
+}
+
 export const FEED_LIMIT = 50
 export const FEED_STORAGE_KEY = 'feed'
 export const ORCA_BOT_STATE_STORAGE_KEY = 'orcaBotBridgeState'
 export const WEBHOOK_PROVISION_STORAGE_KEY = 'webhookAutomationState'
+export const LAST_CONNECTED_IDENTITY_STORAGE_KEY = 'lastConnectedIdentity'
 export const TOKEN_SECRET_KEY = 'botToken'
 export const WEBHOOK_SECRET_KEY = 'webhookUrl'
 export const MAX_REPLY_LENGTH = 4000

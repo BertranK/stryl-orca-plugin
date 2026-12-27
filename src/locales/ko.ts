@@ -120,5 +120,10 @@ export default {
   webhookBotNotFound: "선택한 로컬 Orca 봇을 찾지 못했어요.",
   webhookGroupRoomDenied: "그룹룸에서는 플러그인이 웹훅 자동화를 만들 수 없어요.",
   webhookProvisionFailed: "웹훅 자동화 설정 실패",
-  webhookFallbackHint: "Orca 봇으로 전환하거나 웹훅 URL을 직접 붙여넣거나 Orca 에이전트를 사용할 수 있어요."
+  webhookFallbackHint: "Orca 봇으로 전환하거나 웹훅 URL을 직접 붙여넣거나 Orca 에이전트를 사용할 수 있어요.",
+  webhookCleanupDoneTitle: "Stryl Bot: 웹훅 자동화 정리 완료",
+  webhookCleanupDone: "삭제된 봇의 Orca 웹훅 자동화 {n}건을 삭제했어요.",
+  webhookCleanupFailedTitle: "Stryl Bot: 웹훅 자동화 정리 실패",
+  webhookCleanupFailed: "봇이 삭제됐지만 Orca 웹훅 자동화를 자동으로 삭제하지 못했어요. 남아 있다면 Orca에서 직접 삭제하세요.",
+  webhookCleanupCliNotFound: "봇이 삭제됐지만 Orca CLI를 찾지 못해 웹훅 자동화를 삭제하지 못했어요. Orca에서 직접 삭제하세요."
 } satisfies Messages

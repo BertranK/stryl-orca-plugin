@@ -120,5 +120,10 @@ export default {
   webhookBotNotFound: "Il bot Orca locale selezionato non è stato trovato.",
   webhookGroupRoomDenied: "I plugin non possono creare automazioni webhook in una stanza di gruppo.",
   webhookProvisionFailed: "Configurazione dell’automazione webhook non riuscita",
-  webhookFallbackHint: "Puoi tornare a Bot Orca, incollare manualmente un URL webhook oppure usare Agente Orca."
+  webhookFallbackHint: "Puoi tornare a Bot Orca, incollare manualmente un URL webhook oppure usare Agente Orca.",
+  webhookCleanupDoneTitle: "Stryl Bot: automazione webhook rimossa",
+  webhookCleanupDone: "Rimosse {n} automazioni webhook di Orca per il bot eliminato.",
+  webhookCleanupFailedTitle: "Stryl Bot: pulizia webhook non riuscita",
+  webhookCleanupFailed: "Il bot è stato eliminato, ma non è stato possibile rimuovere automaticamente la sua automazione webhook di Orca. Rimuovila in Orca se esiste ancora.",
+  webhookCleanupCliNotFound: "Il bot è stato eliminato, ma Orca CLI non è stata trovata per rimuovere la sua automazione webhook. Rimuovila manualmente in Orca."
 } satisfies Messages

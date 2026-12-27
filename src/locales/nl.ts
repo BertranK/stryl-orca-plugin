@@ -120,5 +120,10 @@ export default {
   webhookBotNotFound: "De geselecteerde lokale Orca-bot is niet gevonden.",
   webhookGroupRoomDenied: "Plug-ins kunnen geen webhook-automatiseringen maken in een groepsruimte.",
   webhookProvisionFailed: "Instellen van webhook-automatisering mislukt",
-  webhookFallbackHint: "Je kunt terugschakelen naar Orca-bot, handmatig een webhook-URL plakken of Orca-agent gebruiken."
+  webhookFallbackHint: "Je kunt terugschakelen naar Orca-bot, handmatig een webhook-URL plakken of Orca-agent gebruiken.",
+  webhookCleanupDoneTitle: "Stryl Bot: webhook-automatisering verwijderd",
+  webhookCleanupDone: "{n} Orca-webhook-automatisering(en) voor de verwijderde bot verwijderd.",
+  webhookCleanupFailedTitle: "Stryl Bot: opruimen van webhook mislukt",
+  webhookCleanupFailed: "De bot is verwijderd, maar de Orca-webhook-automatisering kon niet automatisch worden verwijderd. Verwijder deze in Orca als die nog bestaat.",
+  webhookCleanupCliNotFound: "De bot is verwijderd, maar Orca CLI is niet gevonden om de webhook-automatisering te verwijderen. Verwijder deze handmatig in Orca."
 } satisfies Messages

@@ -43,6 +43,7 @@ import {
   FEED_LIMIT,
   FEED_STORAGE_KEY,
   FORWARD_TEXT_LIMIT,
+  LAST_CONNECTED_IDENTITY_STORAGE_KEY,
   MAX_REPLY_LENGTH,
   TOKEN_SECRET_KEY,
   TYPING_KEEPALIVE_MS,
@@ -63,6 +64,7 @@ import {
   type FeedItem,
   type ForwardResult,
   type ForwardStatus,
+  type LastConnectedIdentity,
   type OrcaBotsResult,
   type ProvisionWebhookResult,
   type ReplyResult,
@@ -71,7 +73,16 @@ import {
   type WorkspacesResult
 } from './protocol'
 import { ReplyBridge, type ReplyBridgeGrant } from './replyBridge'
-import { WebhookProvisioner } from './webhookProvisioner'
+import {
+  WebhookProvisioner,
+  computeTokenFingerprint,
+  doesWebhookUrlMatchHookId,
+  isConcreteScopeId,
+  normalizeServerOrigin,
+  sanitizeLastConnectedIdentity,
+  tokenFingerprintsEqual,
+  type DeletedBotCleanupOutcome
+} from './webhookProvisioner'
 
 /** The subset of a WebSocket the worker uses; Node's global WebSocket (undici) fits it. */
 export interface SocketLike {
@@ -140,7 +151,7 @@ export function setDependencies(next: Partial<Dependencies> | null): void {
   overrides = next
 }
 
-export const CLIENT_VERSION = '0.5.1'
+export const CLIENT_VERSION = '0.5.2'
 export const DEFAULT_HEARTBEAT_MS = 25_000
 export const BACKOFF_BASE_MS = 1_000
 export const BACKOFF_MAX_MS = 60_000
@@ -539,6 +550,10 @@ class StrylBot {
   private readonly orcaBotBridge: OrcaBotBridge
   private readonly webhookProvisioner: WebhookProvisioner
   private readonly webhookProvisionMeta = new Map<string, { action: WebhookProvisionAction; hookState: string | null }>()
+  private lastConnectedIdentity: LastConnectedIdentity | null = null
+  private lastConnectedIdentityLoaded: Promise<void> | null = null
+  private readonly cleanupInFlight = new Map<string, Promise<DeletedBotCleanupOutcome | null>>()
+  private readonly cleanupCompleted = new Set<string>()
   private readonly launchVerifyTimers = new Set<unknown>()
   private readonly typingIntervals = new Set<unknown>()
   private readonly activeTypingScopes = new Map<string, number>()
@@ -603,6 +618,66 @@ class StrylBot {
       }
     })()
     return this.feedLoaded
+  }
+
+  private loadLastConnectedIdentity(): Promise<void> {
+    this.lastConnectedIdentityLoaded ??= (async () => {
+      const raw = await this.orca.storage.get(LAST_CONNECTED_IDENTITY_STORAGE_KEY).catch(() => null)
+      this.lastConnectedIdentity = sanitizeLastConnectedIdentity(raw)
+    })()
+    return this.lastConnectedIdentityLoaded
+  }
+
+  private async persistLastConnectedIdentity(
+    baseUrl: string | undefined,
+    token: string | undefined,
+    workspaceId: string | null,
+    botUserId: string | null
+  ): Promise<void> {
+    const serverOrigin = normalizeServerOrigin(baseUrl)
+    if (!serverOrigin || !token || !isConcreteScopeId(workspaceId) || !isConcreteScopeId(botUserId)) {
+      return
+    }
+    const identity: LastConnectedIdentity = {
+      serverOrigin,
+      workspaceId: workspaceId.trim(),
+      botUserId: botUserId.trim(),
+      tokenFingerprint: computeTokenFingerprint(token)
+    }
+    this.lastConnectedIdentity = identity
+    this.lastConnectedIdentityLoaded = Promise.resolve()
+    await this.orca.storage.set(LAST_CONNECTED_IDENTITY_STORAGE_KEY, identity as never).catch((error) => {
+      this.log(`identity storage failed: ${(error as Error).message}`)
+    })
+  }
+
+  private async clearLastConnectedIdentity(): Promise<void> {
+    this.lastConnectedIdentity = null
+    this.lastConnectedIdentityLoaded = Promise.resolve()
+    await this.orca.storage.delete(LAST_CONNECTED_IDENTITY_STORAGE_KEY).catch(() => undefined)
+  }
+
+  private async resolveConfirmedIdentity(params: {
+    baseUrl?: string
+    token?: string
+    workspaceId?: string | null
+    botUserId?: string | null
+  }): Promise<{ workspaceId: string; botUserId: string } | null> {
+    const memWs = isConcreteScopeId(params.workspaceId) ? params.workspaceId.trim() : null
+    const memBot = isConcreteScopeId(params.botUserId) ? params.botUserId.trim() : null
+    if (memWs && memBot) {
+      return { workspaceId: memWs, botUserId: memBot }
+    }
+    await this.loadLastConnectedIdentity()
+    const persisted = this.lastConnectedIdentity
+    const serverOrigin = normalizeServerOrigin(params.baseUrl)
+    if (!persisted || !serverOrigin || !params.token) return null
+    if (persisted.serverOrigin !== serverOrigin) return null
+    const fp = computeTokenFingerprint(params.token)
+    if (!tokenFingerprintsEqual(persisted.tokenFingerprint, fp)) return null
+    if (memWs && memWs !== persisted.workspaceId) return null
+    if (memBot && memBot !== persisted.botUserId) return null
+    return { workspaceId: persisted.workspaceId, botUserId: persisted.botUserId }
   }
 
   async settings(): Promise<BotSettings> {
@@ -673,10 +748,13 @@ class StrylBot {
     await this.loadFeed()
     const settings = await this.settings()
     const resolvedAgentKind = await this.resolveDisplayAgent(settings)
+    const token = await this.token()
     const rawWebhookAuto = await this.webhookProvisioner.getSummary({
       botName: settings.orcaBotName,
       workspaceId: this.workspaceId,
-      botUserId: this.botUserId
+      botUserId: this.botUserId,
+      serverOrigin: normalizeServerOrigin(settings.serverUrl),
+      tokenFingerprint: token ? computeTokenFingerprint(token) : null
     })
     const meta = rawWebhookAuto ? this.webhookProvisionMeta.get(rawWebhookAuto.automationId) : undefined
     const webhookAutomation: WebhookAutomationSummary | null = rawWebhookAuto
@@ -697,7 +775,7 @@ class StrylBot {
       workspaceName: this.workspaceName,
       detail: this.statusDetail(),
       serverUrl: settings.serverUrl,
-      hasToken: (await this.token()) !== null,
+      hasToken: token !== null,
       autoConnect: settings.autoConnect,
       notifyMentions: settings.notifyMentions,
       botUserId: this.botUserId,
@@ -831,7 +909,7 @@ class StrylBot {
     }
     socket.onmessage = (event) => {
       if (generation !== this.generation) return
-      void this.onMessage(event.data)
+      void this.onMessage(event.data, parsed.baseUrl, token)
     }
     socket.onerror = () => {
       if (generation !== this.generation) return
@@ -940,7 +1018,7 @@ class StrylBot {
     }
   }
 
-  private async onMessage(data: unknown): Promise<void> {
+  private async onMessage(data: unknown, baseUrl?: string, token?: string): Promise<void> {
     if (typeof data !== 'string') return
     let msg: Record<string, unknown>
     try {
@@ -968,6 +1046,7 @@ class StrylBot {
             : DEFAULT_HEARTBEAT_MS
         )
         this.setStatus('connected')
+        await this.persistLastConnectedIdentity(baseUrl, token, this.workspaceId, this.botUserId)
         return
       }
       case 'pong':
@@ -1445,6 +1524,8 @@ class StrylBot {
       botName: requested,
       workspaceId: this.workspaceId,
       botUserId: this.botUserId,
+      serverOrigin: normalizeServerOrigin(settings.serverUrl),
+      tokenFingerprint: token ? computeTokenFingerprint(token) : null,
       workspaceName: this.workspaceName,
       botDisplayName: resolveBotDisplayName({
         botDisplayName: this.botDisplayName,
@@ -1549,6 +1630,117 @@ class StrylBot {
     }
   }
 
+  private async handleConfirmedBotDeleted(params: {
+    baseUrl?: string
+    token?: string
+    workspaceId?: string | null
+    botUserId?: string | null
+  }): Promise<DeletedBotCleanupOutcome | null> {
+    try {
+      const identity = await this.resolveConfirmedIdentity(params)
+      if (!identity) {
+        this.log('bot_deleted cleanup skipped: missing confirmed identity')
+        return null
+      }
+      const origin = normalizeServerOrigin(params.baseUrl) ?? ''
+      const fp = params.token ? computeTokenFingerprint(params.token) : ''
+      const dedupKey = `${origin}\0${identity.workspaceId}\0${identity.botUserId}\0${fp}`
+      if (this.cleanupCompleted.has(dedupKey)) return null
+      const existing = this.cleanupInFlight.get(dedupKey)
+      if (existing) return await existing
+      const task = this.runDeletedBotCleanup(identity, dedupKey, params.token)
+      this.cleanupInFlight.set(dedupKey, task)
+      try {
+        return await task
+      } finally {
+        if (this.cleanupInFlight.get(dedupKey) === task) {
+          this.cleanupInFlight.delete(dedupKey)
+        }
+      }
+    } catch (error) {
+      this.log(
+        `bot_deleted cleanup error: ${(error as Error).message}`,
+        params.token,
+        this.cachedToken,
+        this.cachedWebhookUrl
+      )
+      return null
+    }
+  }
+
+  private async runDeletedBotCleanup(
+    identity: { workspaceId: string; botUserId: string },
+    dedupKey: string,
+    token?: string
+  ): Promise<DeletedBotCleanupOutcome | null> {
+    const savedWebhookUrl = await this.webhookUrl()
+    const outcome = await this.webhookProvisioner.cleanupForDeletedBot({
+      workspaceId: identity.workspaceId,
+      botUserId: identity.botUserId
+    })
+    for (const id of [...outcome.removedAutomationIds, ...outcome.alreadyGoneAutomationIds]) {
+      this.webhookProvisionMeta.delete(id)
+    }
+    let webhookSecretCleared = false
+    if (outcome.removedAutomationIds.length > 0 && outcome.removedHookIds.length > 0) {
+      const liveWebhookUrl = await this.webhookUrl()
+      if (
+        liveWebhookUrl &&
+        outcome.removedHookIds.some((hookId) => doesWebhookUrlMatchHookId(liveWebhookUrl, hookId))
+      ) {
+        await this.orca.secrets.delete(WEBHOOK_SECRET_KEY).catch(() => undefined)
+        this.cachedWebhookUrl = null
+        webhookSecretCleared = true
+      }
+    }
+    if (outcome.ok) {
+      this.cleanupCompleted.add(dedupKey)
+      if (this.cleanupCompleted.size > SEEN_LIMIT) {
+        const oldest = this.cleanupCompleted.values().next().value
+        if (oldest !== undefined) this.cleanupCompleted.delete(oldest)
+      }
+    }
+    const secrets = [token, this.cachedToken, savedWebhookUrl, this.cachedWebhookUrl]
+    if (!outcome.ok) {
+      this.log(
+        `webhook cleanup failed (${outcome.errorCode ?? 'cli_failed'}): ${outcome.detail ?? ''}`,
+        ...secrets
+      )
+      const bodyKey: MessageKey =
+        outcome.errorCode === 'cli_not_found' ? 'webhookCleanupCliNotFound' : 'webhookCleanupFailed'
+      await this.orca.host
+        .call('notifications.show', {
+          title: this.t('webhookCleanupFailedTitle').slice(0, 120),
+          body: this.t(bodyKey)
+        })
+        .catch(() => undefined)
+    } else if (outcome.removedAutomationIds.length > 0) {
+      this.log(
+        `webhook cleanup removed ${outcome.removedAutomationIds.length} automation(s): ${outcome.removedAutomationIds.join(', ')}${webhookSecretCleared ? ' (webhookUrl cleared)' : ''}`,
+        ...secrets
+      )
+      await this.orca.host
+        .call('notifications.show', {
+          title: this.t('webhookCleanupDoneTitle').slice(0, 120),
+          body: this.t('webhookCleanupDone', { n: outcome.removedAutomationIds.length })
+        })
+        .catch(() => undefined)
+    } else if (outcome.alreadyGoneAutomationIds.length > 0) {
+      this.log(
+        `webhook cleanup cleared stale state for already-removed automation(s): ${outcome.alreadyGoneAutomationIds.join(', ')}`,
+        ...secrets
+      )
+    }
+    if (
+      outcome.removedRecordKeys.length > 0 ||
+      outcome.removedAutomationIds.length > 0 ||
+      webhookSecretCleared
+    ) {
+      await this.publish()
+    }
+    return outcome
+  }
+
   private async onClose(
     code: number,
     reason: string,
@@ -1562,9 +1754,34 @@ class StrylBot {
     const authMessage = AUTH_CLOSE_CODES[code]
     if (authMessage) {
       // Never retry a revoked token or a deleted bot: it would only hammer the server.
+      const capturedWorkspaceId = this.workspaceId
+      const capturedBotUserId = this.botUserId
       this.manualStop = true
       this.log(`closed ${code}; reconnect stopped`)
       this.setStatus('auth_failed', authMessage)
+      if (code === 4003) {
+        if (reason === 'bot_deleted') {
+          await this.handleConfirmedBotDeleted({
+            baseUrl,
+            token,
+            workspaceId: capturedWorkspaceId,
+            botUserId: capturedBotUserId
+          })
+        } else if (baseUrl && token) {
+          const probed = await this.probeHandshakeAuth(baseUrl, token)
+          if (generation !== this.generation || this.stopped) return
+          if (probed === 'deleted') {
+            await this.handleConfirmedBotDeleted({
+              baseUrl,
+              token,
+              workspaceId: capturedWorkspaceId,
+              botUserId: capturedBotUserId
+            })
+          } else if (probed === 'revoked') {
+            this.setStatus('auth_failed', 'revoked')
+          }
+        }
+      }
       return
     }
     if (this.manualStop) {
@@ -1573,12 +1790,22 @@ class StrylBot {
     }
     if (!opened && baseUrl && token) {
       // Node's WebSocket hides HTTP 401 on upgrade behind close 1006; probe once before looping forever.
+      const capturedWorkspaceId = this.workspaceId
+      const capturedBotUserId = this.botUserId
       const rejected = await this.probeHandshakeAuth(baseUrl, token)
       if (generation !== this.generation || this.manualStop || this.stopped) return
       if (rejected) {
         this.manualStop = true
         this.log(`handshake rejected (${rejected}); reconnect stopped`)
         this.setStatus('auth_failed', rejected)
+        if (rejected === 'deleted') {
+          await this.handleConfirmedBotDeleted({
+            baseUrl,
+            token,
+            workspaceId: capturedWorkspaceId,
+            botUserId: capturedBotUserId
+          })
+        }
         return
       }
     }
@@ -1770,11 +1997,17 @@ class StrylBot {
     const token = body.bot_token
     const botObj =
       body.bot && typeof body.bot === 'object'
-        ? (body.bot as { username?: unknown; display_name?: unknown })
+        ? (body.bot as { id?: unknown; username?: unknown; display_name?: unknown })
         : null
+    const wsObj =
+      body.workspace && typeof body.workspace === 'object'
+        ? (body.workspace as { id?: unknown; name?: unknown })
+        : null
+    const rawBotId = typeof botObj?.id === 'string' ? botObj.id : ''
+    const rawWorkspaceId = typeof wsObj?.id === 'string' ? wsObj.id : ''
     const rawUsername = typeof botObj?.username === 'string' ? botObj.username : ''
     const rawDisplayName = typeof botObj?.display_name === 'string' ? botObj.display_name : ''
-    const rawWorkspace = (body.workspace as { name?: unknown } | null)?.name
+    const rawWorkspace = wsObj?.name
     const username = sanitizeDisplayLabel(botObj?.username)
     const displayName = sanitizeDisplayLabel(botObj?.display_name)
     const resolvedBotName = displayName ?? username
@@ -1789,7 +2022,7 @@ class StrylBot {
       !resolvedBotName ||
       typeof rawWorkspace !== 'string' ||
       !workspace ||
-      [rawUsername, rawDisplayName, rawWorkspace].some((name) => name.includes(session.code) || name.includes(token))
+      [rawBotId, rawWorkspaceId, rawUsername, rawDisplayName, rawWorkspace].some((name) => name.includes(session.code) || name.includes(token))
     ) {
       throw new Error('Invalid approval.')
     }
@@ -1805,6 +2038,13 @@ class StrylBot {
     if (session !== this.deviceSession) return
     await this.orca.secrets.set(TOKEN_SECRET_KEY, token)
     this.cachedToken = token
+    if (session !== this.deviceSession) return
+    this.cleanupCompleted.clear()
+    if (isConcreteScopeId(rawWorkspaceId) && isConcreteScopeId(rawBotId)) {
+      await this.persistLastConnectedIdentity(server.baseUrl, token, rawWorkspaceId.trim(), rawBotId.trim())
+    } else {
+      await this.clearLastConnectedIdentity()
+    }
     if (session !== this.deviceSession) return
     this.botDisplayName = resolvedBotName
     this.botUsername = username
@@ -1851,6 +2091,9 @@ class StrylBot {
     } catch (error) {
       return { ok: false, error: redact(`${this.t('failed')} ${(error as Error).message}`, token) }
     }
+    this.botUserId = this.workspaceId = null
+    this.cleanupCompleted.clear()
+    await this.clearLastConnectedIdentity()
     this.botDisplayName = this.botUsername = this.workspaceName = null
     this.log('bot token saved')
     if (this.status === 'not_configured' || this.status === 'auth_failed') {
@@ -1866,6 +2109,8 @@ class StrylBot {
     await this.disconnect()
     this.botDisplayName = this.botUsername = this.workspaceName = null
     this.cachedToken = null
+    this.cleanupCompleted.clear()
+    await this.clearLastConnectedIdentity()
     await this.orca.secrets.delete(TOKEN_SECRET_KEY).catch(() => undefined)
     this.setStatus('not_configured')
     return { ok: true }
@@ -1924,8 +2169,27 @@ class StrylBot {
       if (!response.ok || !payload || payload.ok !== true) {
         const code = str(payload?.error) ?? `http_${response.status}`
         if (code === 'invalid_auth' || code === 'token_revoked' || code === 'not_authed') {
-          await this.disconnect()
-          this.setStatus('auth_failed', AUTH_CLOSE_CODES[4001])
+          if (this.cachedToken === token) {
+            const capturedWorkspaceId = this.workspaceId
+            const capturedBotUserId = this.botUserId
+            const alreadyDeleted = this.status === 'auth_failed' && this.detail === 'deleted'
+            this.endAuth()
+            this.stopSocket()
+            const authGen = this.generation
+            this.setStatus('auth_failed', alreadyDeleted ? 'deleted' : AUTH_CLOSE_CODES[4001])
+            if (code === 'invalid_auth' || code === 'token_revoked') {
+              const probed = await this.probeHandshakeAuth(parsed.baseUrl, token)
+              if (this.generation === authGen && !this.stopped && probed === 'deleted') {
+                this.setStatus('auth_failed', 'deleted')
+                await this.handleConfirmedBotDeleted({
+                  baseUrl: parsed.baseUrl,
+                  token,
+                  workspaceId: capturedWorkspaceId,
+                  botUserId: capturedBotUserId
+                })
+              }
+            }
+          }
         }
         return { ok: false, error: redact(`${this.t('refused')}: ${code}`, token) }
       }

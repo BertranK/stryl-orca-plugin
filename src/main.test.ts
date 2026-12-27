@@ -21,10 +21,17 @@ import {
   AUTO_FORWARD_PER_MINUTE,
   DEFAULT_DEVICE_AUTH_EXPIRES_IN_SECONDS,
   FORWARD_TEXT_LIMIT,
+  LAST_CONNECTED_IDENTITY_STORAGE_KEY,
   ORCA_BOT_STATE_STORAGE_KEY,
   TYPING_KEEPALIVE_MS,
+  WEBHOOK_PROVISION_STORAGE_KEY,
   WEBHOOK_TIMEOUT_MS
 } from './protocol'
+import {
+  buildWebhookProvisionMarker,
+  computeTokenFingerprint,
+  hashWebhookPrompt
+} from './webhookProvisioner'
 
 const TOKEN = 'test-bot-token-0123456789'
 const WEBHOOK = 'https://hooks.example.com/bot/incoming?token=webhook-secret-987654321'
@@ -2357,4 +2364,457 @@ test('cold provisionWebhookAutomation warms secrets before redacting raw errors 
   assert.equal(host.data().settings.orcaBotName, 'Stryl Manager')
   assert.equal(h.fetches.length, 0)
   assertNoSecrets([succeeded, worker.logs, worker.posts, host.data().settings, host.data().storage], TOKEN, WEBHOOK)
+})
+
+function createCleanupCli(options: {
+  workspaceId?: string
+  botUserId?: string
+  automationId?: string
+  hookId?: string
+  failOn?: (args: string[]) => { code: number; stdout?: string; stderr?: string } | Error | null
+} = {}) {
+  const workspaceId = options.workspaceId ?? 'W1'
+  const botUserId = options.botUserId ?? 'U_BOT'
+  const automationId = options.automationId ?? 'auto_cleanup_1'
+  const hookId = options.hookId ?? 'wh_1234567890abcdef'
+  const marker = buildWebhookProvisionMarker({ workspaceId, botUserId })
+  const automations: Array<{
+    id: string
+    name: string
+    prompt: string
+    enabled: boolean
+    bot: { botId: string }
+    on: Array<{ id?: string; source: string; event: string; subjectFrom?: string }>
+  }> = [
+    {
+      id: automationId,
+      name: 'Stryl Bot (Alpha)',
+      prompt: `Handle webhook.call ${marker}`,
+      enabled: true,
+      bot: { botId: 'bot-1' },
+      on: [{ id: `wh-${hookId}`, source: 'webhook', event: 'call', subjectFrom: 'body.thread_key' }]
+    }
+  ]
+  const hooks = [{ hookId, automationId, automationName: 'Stryl Bot (Alpha)', botId: 'bot-1', state: 'live' }]
+  const calls: string[][] = []
+  let createdSeq = 0
+  const runExec: NonNullable<Dependencies['webhookProvisionExec']> = async (_bin, args) => {
+    calls.push([...args])
+    const injected = options.failOn?.(args)
+    if (injected instanceof Error) throw injected
+    if (injected) return { code: injected.code, stdout: injected.stdout ?? '', stderr: injected.stderr ?? '' }
+    if (args[0] === 'bot' && args[1] === 'list') {
+      return { code: 0, stdout: JSON.stringify({ id: 'local', ok: true, result: { bots: [{ id: 'bot-1', name: 'Stryl Manager', agent: 'claude' }] } }), stderr: '' }
+    }
+    if (args[0] === 'webhooks' && args[1] === 'list') {
+      return { code: 0, stdout: JSON.stringify({ id: 'local', ok: true, result: { hooks } }), stderr: '' }
+    }
+    if (args[0] === 'automations' && args[1] === 'list') {
+      return { code: 0, stdout: JSON.stringify({ id: 'local', ok: true, result: { automations } }), stderr: '' }
+    }
+    if (args[0] === 'automations' && args[1] === 'show') {
+      const found = automations.find((a) => a.id === args[2])
+      return found
+        ? { code: 0, stdout: JSON.stringify({ id: 'local', ok: true, result: { automation: found } }), stderr: '' }
+        : { code: 1, stdout: '', stderr: 'Automation not found.' }
+    }
+    if (args[0] === 'automations' && args[1] === 'create') {
+      createdSeq += 1
+      const auto = {
+        id: `auto_created_${createdSeq}`,
+        name: args[args.indexOf('--name') + 1],
+        prompt: args[args.indexOf('--prompt') + 1],
+        enabled: true,
+        bot: { botId: 'bot-1' },
+        on: [{ id: `wh-${hookId}`, source: 'webhook', event: 'call', subjectFrom: 'body.thread_key' }]
+      }
+      automations.push(auto)
+      return { code: 0, stdout: JSON.stringify({ id: 'local', ok: true, result: { automation: auto } }), stderr: '' }
+    }
+    if (args[0] === 'automations' && args[1] === 'remove') {
+      const idx = automations.findIndex((a) => a.id === args[2])
+      if (idx < 0) return { code: 1, stdout: '', stderr: 'Automation not found.' }
+      automations.splice(idx, 1)
+      return { code: 0, stdout: JSON.stringify({ id: 'local', ok: true, result: { removed: true, id: args[2] } }), stderr: '' }
+    }
+    return { code: 1, stdout: '', stderr: `unexpected: ${args.join(' ')}` }
+  }
+  return { runExec, calls, automations, hookId, automationId }
+}
+
+function seededProvisionState(workspaceId = 'W1', botUserId = 'U_BOT', automationId = 'auto_cleanup_1', hookId = 'wh_1234567890abcdef') {
+  return {
+    version: 1,
+    records: {
+      [`stryl manager\0${workspaceId}\0${botUserId}`]: {
+        botName: 'Stryl Manager',
+        workspaceId,
+        botUserId,
+        automationId,
+        hookId,
+        name: 'Stryl Bot (Alpha)',
+        promptHash: hashWebhookPrompt('x'),
+        updatedAt: 100
+      }
+    }
+  }
+}
+
+const ORCA_PROVISIONED_WEBHOOK = 'https://cloud.orca.example/hooks/wh_1234567890abcdef/supersecretkey123'
+
+test('bot.ready and acceptApproval persist hashed lastConnectedIdentity; saveToken and clearToken clear it', async () => {
+  const h = install()
+  const { host, worker } = await readyWorker(h)
+  const expectedFp = computeTokenFingerprint(TOKEN)
+  assert.deepEqual(host.data().storage[LAST_CONNECTED_IDENTITY_STORAGE_KEY], {
+    serverOrigin: 'https://your-stryl-server.example.com',
+    workspaceId: 'W1',
+    botUserId: 'U_BOT',
+    tokenFingerprint: expectedFp
+  })
+  assertNoSecrets(host.data().storage, TOKEN)
+
+  await worker.request('saveToken', { token: 'replacement-token-999' })
+  assert.equal(host.data().storage[LAST_CONNECTED_IDENTITY_STORAGE_KEY], undefined)
+
+  await main.deactivate()
+
+  const dev = await deviceWorker()
+  await dev.worker.request('startDeviceAuth')
+  await dev.advance(3000, 200, {
+    ...APPROVED,
+    bot: { id: 'U_DEV_BOT', username: 'helper', display_name: 'Helper Bot' },
+    workspace: { id: 'W_DEV', name: 'Alpha' }
+  })
+  assert.deepEqual(dev.host.data().storage[LAST_CONNECTED_IDENTITY_STORAGE_KEY], {
+    serverOrigin: SERVER,
+    workspaceId: 'W_DEV',
+    botUserId: 'U_DEV_BOT',
+    tokenFingerprint: computeTokenFingerprint(ISSUED)
+  })
+  assertNoSecrets(dev.host.data().storage, ISSUED, DEVICE)
+
+  await dev.worker.request('clearToken')
+  assert.equal(dev.host.data().storage[LAST_CONNECTED_IDENTITY_STORAGE_KEY], undefined)
+})
+
+test('cold provisionWebhookAutomation uses matching lastConnectedIdentity and ignores mismatched fingerprint', async () => {
+  const cli = createCleanupCli({ workspaceId: 'W_SAVED', botUserId: 'U_SAVED' })
+  cli.automations.length = 0
+  const h = install({ webhookProvisionExec: cli.runExec })
+  const host = mockHost({
+    capabilities: CAPS,
+    settings: { serverUrl: 'https://your-stryl-server.example.com', autoConnect: false, autoForwardMode: 'webhook', orcaBotName: 'Stryl Manager' } as never,
+    secrets: { botToken: TOKEN },
+    storage: {
+      [LAST_CONNECTED_IDENTITY_STORAGE_KEY]: {
+        serverOrigin: 'https://your-stryl-server.example.com',
+        workspaceId: 'W_SAVED',
+        botUserId: 'U_SAVED',
+        tokenFingerprint: computeTokenFingerprint(TOKEN)
+      }
+    }
+  })
+  const worker = await mountWorker(main, { host })
+  await flush()
+
+  const created = await worker.request('provisionWebhookAutomation', { botName: 'Stryl Manager' })
+  assert.equal(created.ok, true)
+  assert.ok(cli.automations[0].prompt.includes(buildWebhookProvisionMarker({ workspaceId: 'W_SAVED', botUserId: 'U_SAVED' })))
+
+  // Fresh cold host with mismatched tokenFingerprint must fall back to default, never reusing wrong bot.
+  await main.deactivate()
+  const mismatchedHost = mockHost({
+    capabilities: CAPS,
+    settings: { serverUrl: 'https://your-stryl-server.example.com', autoConnect: false, autoForwardMode: 'webhook', orcaBotName: 'Stryl Manager' } as never,
+    secrets: { botToken: TOKEN },
+    storage: {
+      [LAST_CONNECTED_IDENTITY_STORAGE_KEY]: {
+        serverOrigin: 'https://your-stryl-server.example.com',
+        workspaceId: 'W_WRONG',
+        botUserId: 'U_WRONG',
+        tokenFingerprint: computeTokenFingerprint('other-token-xyz')
+      }
+    }
+  })
+  const mismatchedWorker = await mountWorker(main, { host: mismatchedHost })
+  await flush()
+  const second = await mismatchedWorker.request('provisionWebhookAutomation', { botName: 'Stryl Manager' })
+  assert.equal(second.ok, true)
+  assert.ok(cli.automations[1].prompt.includes('[stryl-bot-webhook:v1:ws=default:bot=default]'))
+  assert.equal(h.fetches.length, 0)
+})
+
+test('online 4003 bot_deleted cleans up automation and matching provisioned webhookUrl secret', async () => {
+  const cli = createCleanupCli()
+  const h = install({ webhookProvisionExec: cli.runExec })
+  const host = mockHost({
+    capabilities: CAPS,
+    settings: { serverUrl: 'https://your-stryl-server.example.com', autoConnect: true, notifyMentions: false, autoForwardMode: 'webhook', orcaBotName: 'Stryl Manager' } as never,
+    secrets: { botToken: TOKEN, webhookUrl: ORCA_PROVISIONED_WEBHOOK },
+    storage: { [WEBHOOK_PROVISION_STORAGE_KEY]: seededProvisionState() }
+  })
+  const worker = await mountWorker(main, { host })
+  await flush()
+  h.sockets[0].open()
+  h.sockets[0].receive(READY)
+  await flush()
+
+  h.sockets[0].serverClose(4003, 'bot_deleted')
+  await flush()
+
+  const state = await worker.request('getState')
+  assert.equal(state.status, 'auth_failed')
+  assert.equal(state.detail, 'Bot deleted. Create a new bot.')
+  assert.equal(cli.calls.filter((c) => c[0] === 'automations' && c[1] === 'remove').length, 1)
+  assert.equal(cli.automations.length, 0)
+  assert.equal(host.data().secrets.webhookUrl, undefined)
+  assert.equal(Object.keys((host.data().storage[WEBHOOK_PROVISION_STORAGE_KEY] as { records: Record<string, unknown> }).records).length, 0)
+  assert.ok(host.callsOf('notifications.show').some((n) => (n as { title: string }).title.includes('webhook automation removed')))
+  assertNoSecrets([state, worker.logs, worker.posts], TOKEN, ORCA_PROVISIONED_WEBHOOK, 'supersecretkey123')
+})
+
+test('4003 with non-bot_deleted reason probes handshake once and only cleans up when deleted', async () => {
+  for (const [probeStatus, probeError, expectRemove] of [
+    [401, 'bot_deleted', true],
+    [401, 'token_revoked', false],
+    [503, 'unavailable', false]
+  ] as const) {
+    const cli = createCleanupCli()
+    const h = install({ webhookProvisionExec: cli.runExec })
+    h.fetchReply = { ok: false, status: probeStatus, body: { error: probeError } }
+    const host = mockHost({
+      capabilities: CAPS,
+      settings: { serverUrl: 'https://your-stryl-server.example.com', autoConnect: true, notifyMentions: false, autoForwardMode: 'webhook', orcaBotName: 'Stryl Manager' } as never,
+      secrets: { botToken: TOKEN, webhookUrl: ORCA_PROVISIONED_WEBHOOK },
+      storage: { [WEBHOOK_PROVISION_STORAGE_KEY]: seededProvisionState() }
+    })
+    const worker = await mountWorker(main, { host })
+    await flush()
+    h.sockets[0].open()
+    h.sockets[0].receive(READY)
+    await flush()
+
+    h.sockets[0].serverClose(4003, 'other_reason')
+    await flush()
+
+    assert.equal(h.fetches.length, 1)
+    assert.equal(cli.calls.filter((c) => c[0] === 'automations' && c[1] === 'remove').length, expectRemove ? 1 : 0)
+    assert.equal(host.data().secrets.webhookUrl === undefined, expectRemove)
+    if (probeError === 'token_revoked') {
+      assert.equal((await worker.request('getState')).detail, 'Token revoked or expired. Save a new token.')
+    }
+    await main.deactivate()
+  }
+})
+
+test('offline pre-open 1006 with 401 bot_deleted recovers lastConnectedIdentity and cleans up', async () => {
+  const cli = createCleanupCli()
+  const h = install({ webhookProvisionExec: cli.runExec })
+  h.fetchReply = { ok: false, status: 401, body: { error: 'bot_deleted' } }
+  const host = mockHost({
+    capabilities: CAPS,
+    settings: { serverUrl: 'https://your-stryl-server.example.com', autoConnect: true, notifyMentions: false, autoForwardMode: 'webhook', orcaBotName: 'Stryl Manager' } as never,
+    secrets: { botToken: TOKEN, webhookUrl: ORCA_PROVISIONED_WEBHOOK },
+    storage: {
+      [LAST_CONNECTED_IDENTITY_STORAGE_KEY]: {
+        serverOrigin: 'https://your-stryl-server.example.com',
+        workspaceId: 'W1',
+        botUserId: 'U_BOT',
+        tokenFingerprint: computeTokenFingerprint(TOKEN)
+      },
+      [WEBHOOK_PROVISION_STORAGE_KEY]: seededProvisionState()
+    }
+  })
+  const worker = await mountWorker(main, { host })
+  await flush()
+
+  h.sockets[0].serverClose(1006, '')
+  await flush()
+
+  assert.equal((await worker.request('getState')).detail, 'Bot deleted. Create a new bot.')
+  assert.equal(cli.calls.filter((c) => c[0] === 'automations' && c[1] === 'remove').length, 1)
+  assert.equal(host.data().secrets.webhookUrl, undefined)
+})
+
+test('sendReply invalid_auth and token_revoked probe once and only clean up when deleted', async () => {
+  for (const replyError of ['invalid_auth', 'token_revoked'] as const) {
+    for (const [probeStatus, probeError, expectRemove] of [
+      [401, 'bot_deleted', true],
+      [401, 'token_revoked', false],
+      [503, 'unavailable', false]
+    ] as const) {
+      const cli = createCleanupCli()
+      let fetchCount = 0
+      const h = install({
+        webhookProvisionExec: cli.runExec,
+        async fetch(url, init) {
+          fetchCount += 1
+          if (url.endsWith('/api/chat.postMessage')) {
+            return { ok: false, status: 401, json: async () => ({ ok: false, error: replyError }) }
+          }
+          assert.equal(init.method, 'GET')
+          return { ok: false, status: probeStatus, json: async () => ({ error: probeError }) }
+        }
+      })
+      const host = mockHost({
+        capabilities: CAPS,
+        settings: { serverUrl: 'https://your-stryl-server.example.com', autoConnect: true, notifyMentions: false, autoForwardMode: 'webhook', orcaBotName: 'Stryl Manager' } as never,
+        secrets: { botToken: TOKEN, webhookUrl: ORCA_PROVISIONED_WEBHOOK },
+        storage: { [WEBHOOK_PROVISION_STORAGE_KEY]: seededProvisionState() }
+      })
+      const worker = await mountWorker(main, { host })
+      await flush()
+      h.sockets[0].open()
+      h.sockets[0].receive(READY)
+      await flush()
+
+      const res = await worker.request('sendReply', { channelId: 'C1', text: 'hello' })
+      assert.equal(res.ok, false)
+      await flush()
+
+      assert.equal(fetchCount, 2, `${replyError}/${probeStatus}`)
+      assert.equal(cli.calls.filter((c) => c[0] === 'automations' && c[1] === 'remove').length, expectRemove ? 1 : 0, `${replyError}/${probeError}`)
+      assert.equal((await worker.request('getState')).detail, expectRemove ? 'Bot deleted. Create a new bot.' : 'Token revoked or expired. Save a new token.')
+      assert.equal(host.data().secrets.webhookUrl === undefined, expectRemove)
+      await main.deactivate()
+    }
+  }
+})
+
+test('non-deletion close codes and transient probes never remove automations', async () => {
+  const cases: Array<{ code: number; reason: string; opened: boolean; probeStatus?: number; probeError?: string }> = [
+    { code: 4001, reason: 'token_revoked', opened: true },
+    { code: 1001, reason: 'server_restarting', opened: true },
+    { code: 1006, reason: '', opened: true },
+    { code: 1011, reason: 'credential_check_failed', opened: true },
+    { code: 1006, reason: '', opened: false, probeStatus: 502, probeError: 'bad_gateway' },
+    { code: 1006, reason: '', opened: false, probeStatus: 503, probeError: 'unavailable' },
+    { code: 1006, reason: '', opened: false, probeStatus: 401, probeError: 'token_revoked' }
+  ]
+  for (const tc of cases) {
+    const cli = createCleanupCli()
+    const h = install({ webhookProvisionExec: cli.runExec })
+    h.fetchReply = { ok: false, status: tc.probeStatus ?? 503, body: { error: tc.probeError ?? 'unavailable' } }
+    const host = mockHost({
+      capabilities: CAPS,
+      settings: { serverUrl: 'https://your-stryl-server.example.com', autoConnect: true, notifyMentions: false, autoForwardMode: 'webhook', orcaBotName: 'Stryl Manager' } as never,
+      secrets: { botToken: TOKEN, webhookUrl: ORCA_PROVISIONED_WEBHOOK },
+      storage: { [WEBHOOK_PROVISION_STORAGE_KEY]: seededProvisionState() }
+    })
+    await mountWorker(main, { host })
+    await flush()
+    if (tc.opened) {
+      h.sockets[0].open()
+      h.sockets[0].receive(READY)
+      await flush()
+    }
+    h.sockets[0].serverClose(tc.code, tc.reason)
+    await flush()
+    assert.equal(cli.calls.filter((c) => c[0] === 'automations' && c[1] === 'remove').length, 0, `${tc.code}/${tc.reason}/${tc.probeStatus}`)
+    assert.equal(cli.automations.length, 1)
+    assert.equal(host.data().secrets.webhookUrl, ORCA_PROVISIONED_WEBHOOK)
+    await main.deactivate()
+  }
+})
+
+test('manual external webhookUrl secret is preserved when bot_deleted removes automation', async () => {
+  const cli = createCleanupCli()
+  const h = install({ webhookProvisionExec: cli.runExec })
+  const host = mockHost({
+    capabilities: CAPS,
+    settings: { serverUrl: 'https://your-stryl-server.example.com', autoConnect: true, notifyMentions: false, autoForwardMode: 'webhook', orcaBotName: 'Stryl Manager' } as never,
+    secrets: { botToken: TOKEN, webhookUrl: WEBHOOK },
+    storage: { [WEBHOOK_PROVISION_STORAGE_KEY]: seededProvisionState() }
+  })
+  await mountWorker(main, { host })
+  await flush()
+  h.sockets[0].open()
+  h.sockets[0].receive(READY)
+  await flush()
+
+  h.sockets[0].serverClose(4003, 'bot_deleted')
+  await flush()
+
+  assert.equal(cli.calls.filter((c) => c[0] === 'automations' && c[1] === 'remove').length, 1)
+  assert.equal(host.data().secrets.webhookUrl, WEBHOOK)
+})
+
+test('CLI failure during bot_deleted keeps auth_failed deleted state, preserves state record, and notifies', async () => {
+  const cli = createCleanupCli({
+    failOn: (args) => (args[0] === 'automations' && args[1] === 'show' ? new Error('Command not found: orca') : null)
+  })
+  const h = install({ webhookProvisionExec: cli.runExec })
+  const host = mockHost({
+    capabilities: CAPS,
+    settings: { serverUrl: 'https://your-stryl-server.example.com', autoConnect: true, notifyMentions: false, autoForwardMode: 'webhook', orcaBotName: 'Stryl Manager' } as never,
+    secrets: { botToken: TOKEN, webhookUrl: ORCA_PROVISIONED_WEBHOOK },
+    storage: { [WEBHOOK_PROVISION_STORAGE_KEY]: seededProvisionState() }
+  })
+  const worker = await mountWorker(main, { host })
+  await flush()
+  h.sockets[0].open()
+  h.sockets[0].receive(READY)
+  await flush()
+
+  h.sockets[0].serverClose(4003, 'bot_deleted')
+  await flush()
+
+  const state = await worker.request('getState')
+  assert.equal(state.status, 'auth_failed')
+  assert.equal(state.detail, 'Bot deleted. Create a new bot.')
+  assert.ok('stryl manager\0W1\0U_BOT' in (host.data().storage[WEBHOOK_PROVISION_STORAGE_KEY] as { records: Record<string, unknown> }).records)
+  assert.equal(host.data().secrets.webhookUrl, ORCA_PROVISIONED_WEBHOOK)
+  assert.ok(host.callsOf('notifications.show').some((n) => (n as { body: string }).body.includes('Orca CLI was not found')))
+})
+
+test('concurrent 4003 bot_deleted and sendReply invalid_auth deduplicate cleanup to one remove', async () => {
+  const cli = createCleanupCli({
+    failOn: () => null
+  })
+  let releaseRemove!: () => void
+  const removeStarted = new Promise<void>((resolve) => {
+    const orig = cli.runExec
+    cli.runExec = async (bin, args, opts) => {
+      if (args[0] === 'automations' && args[1] === 'remove') {
+        resolve()
+        await new Promise<void>((done) => {
+          releaseRemove = done
+        })
+      }
+      return orig(bin, args, opts)
+    }
+  })
+  const h = install({
+    webhookProvisionExec: (bin, args, opts) => cli.runExec(bin, args, opts),
+    async fetch(url) {
+      if (url.endsWith('/api/chat.postMessage')) {
+        return { ok: false, status: 401, json: async () => ({ ok: false, error: 'invalid_auth' }) }
+      }
+      return { ok: false, status: 401, json: async () => ({ error: 'bot_deleted' }) }
+    }
+  })
+  const host = mockHost({
+    capabilities: CAPS,
+    settings: { serverUrl: 'https://your-stryl-server.example.com', autoConnect: true, notifyMentions: false, autoForwardMode: 'webhook', orcaBotName: 'Stryl Manager' } as never,
+    secrets: { botToken: TOKEN, webhookUrl: ORCA_PROVISIONED_WEBHOOK },
+    storage: { [WEBHOOK_PROVISION_STORAGE_KEY]: seededProvisionState() }
+  })
+  const worker = await mountWorker(main, { host })
+  await flush()
+  h.sockets[0].open()
+  h.sockets[0].receive(READY)
+  await flush()
+
+  h.sockets[0].serverClose(4003, 'bot_deleted')
+  const replyPromise = worker.request('sendReply', { channelId: 'C1', text: 'race' })
+  await removeStarted
+  await flush()
+  releaseRemove()
+  await replyPromise
+  await flush()
+
+  assert.equal(cli.calls.filter((c) => c[0] === 'automations' && c[1] === 'remove').length, 1)
+  assert.equal(host.data().secrets.webhookUrl, undefined)
+  assert.equal((await worker.request('getState')).detail, 'Bot deleted. Create a new bot.')
 })

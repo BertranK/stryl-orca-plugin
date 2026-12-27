@@ -120,5 +120,10 @@ export default {
   webhookBotNotFound: "Выбранный локальный бот Orca не найден.",
   webhookGroupRoomDenied: "Плагины не могут создавать вебхук-автоматизации в групповой комнате.",
   webhookProvisionFailed: "Не удалось настроить вебхук-автоматизацию",
-  webhookFallbackHint: "Можно вернуться к режиму Бот Orca, вставить URL вебхука вручную или выбрать Агент Orca."
+  webhookFallbackHint: "Можно вернуться к режиму Бот Orca, вставить URL вебхука вручную или выбрать Агент Orca.",
+  webhookCleanupDoneTitle: "Stryl Bot: вебхук-автоматизация удалена",
+  webhookCleanupDone: "Удалено вебхук-автоматизаций Orca для удалённого бота: {n}.",
+  webhookCleanupFailedTitle: "Stryl Bot: ошибка очистки вебхука",
+  webhookCleanupFailed: "Бот удалён, но не удалось автоматически удалить его вебхук-автоматизацию Orca. Удалите её вручную в Orca, если она ещё существует.",
+  webhookCleanupCliNotFound: "Бот удалён, но Orca CLI не найден для удаления его вебхук-автоматизации. Удалите её вручную в Orca."
 } satisfies Messages

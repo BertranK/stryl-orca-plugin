@@ -118,7 +118,12 @@ const en = {
   webhookBotNotFound: "Selected local Orca bot was not found.",
   webhookGroupRoomDenied: "Plugins cannot create webhook automations inside a group room.",
   webhookProvisionFailed: "Failed to set up webhook automation",
-  webhookFallbackHint: "You can switch back to Orca bot, paste a webhook URL manually, or use Orca agent."
+  webhookFallbackHint: "You can switch back to Orca bot, paste a webhook URL manually, or use Orca agent.",
+  webhookCleanupDoneTitle: "Stryl Bot: webhook automation removed",
+  webhookCleanupDone: "Removed {n} Orca webhook automation(s) for the deleted bot.",
+  webhookCleanupFailedTitle: "Stryl Bot: webhook cleanup failed",
+  webhookCleanupFailed: "The bot was deleted, but its Orca webhook automation could not be removed automatically. Remove it in Orca if it still exists.",
+  webhookCleanupCliNotFound: "The bot was deleted, but Orca CLI was not found to remove its webhook automation. Remove it manually in Orca."
 }
 
 export type Messages = typeof en

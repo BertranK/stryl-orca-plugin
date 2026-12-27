@@ -120,5 +120,10 @@ export default {
   webhookBotNotFound: "Seçilen yerel Orca botu bulunamadı.",
   webhookGroupRoomDenied: "Eklentiler grup odasında webhook otomasyonu oluşturamaz.",
   webhookProvisionFailed: "Webhook otomasyonu kurulamadı",
-  webhookFallbackHint: "Orca botu’na dönebilir, bir webhook URL’sini elle yapıştırabilir veya Orca aracısı’nı kullanabilirsiniz."
+  webhookFallbackHint: "Orca botu’na dönebilir, bir webhook URL’sini elle yapıştırabilir veya Orca aracısı’nı kullanabilirsiniz.",
+  webhookCleanupDoneTitle: "Stryl Bot: webhook otomasyonu kaldırıldı",
+  webhookCleanupDone: "Silinen bot için {n} Orca webhook otomasyonu kaldırıldı.",
+  webhookCleanupFailedTitle: "Stryl Bot: webhook temizliği başarısız",
+  webhookCleanupFailed: "Bot silindi ancak Orca webhook otomasyonu otomatik olarak kaldırılamadı. Hâlâ duruyorsa Orca’dan kaldırın.",
+  webhookCleanupCliNotFound: "Bot silindi ancak webhook otomasyonunu kaldırmak için Orca CLI bulunamadı. Orca’dan elle kaldırın."
 } satisfies Messages

@@ -120,5 +120,10 @@ export default {
   webhookBotNotFound: "Không tìm thấy bot Orca cục bộ đã chọn.",
   webhookGroupRoomDenied: "Plugin không thể tạo tự động hóa webhook trong phòng nhóm.",
   webhookProvisionFailed: "Không thể thiết lập tự động hóa webhook",
-  webhookFallbackHint: "Bạn có thể quay lại Bot Orca, dán URL webhook thủ công hoặc dùng Tác tử Orca."
+  webhookFallbackHint: "Bạn có thể quay lại Bot Orca, dán URL webhook thủ công hoặc dùng Tác tử Orca.",
+  webhookCleanupDoneTitle: "Stryl Bot: đã xóa tự động hóa webhook",
+  webhookCleanupDone: "Đã xóa {n} tự động hóa webhook Orca của bot đã xóa.",
+  webhookCleanupFailedTitle: "Stryl Bot: dọn dẹp webhook thất bại",
+  webhookCleanupFailed: "Bot đã bị xóa nhưng không thể tự động xóa tự động hóa webhook Orca của nó. Hãy xóa trong Orca nếu vẫn còn.",
+  webhookCleanupCliNotFound: "Bot đã bị xóa nhưng không tìm thấy Orca CLI để xóa tự động hóa webhook. Hãy xóa thủ công trong Orca."
 } satisfies Messages

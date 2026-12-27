@@ -120,5 +120,10 @@ export default {
   webhookBotNotFound: "لم يُعثر على بوت Orca المحلي المحدد.",
   webhookGroupRoomDenied: "لا يمكن للإضافات إنشاء أتمتة ويب هوك داخل غرفة جماعية.",
   webhookProvisionFailed: "فشل إعداد أتمتة ويب هوك",
-  webhookFallbackHint: "يمكنك العودة إلى بوت Orca أو لصق رابط ويب هوك يدويًا أو استخدام وكيل Orca."
+  webhookFallbackHint: "يمكنك العودة إلى بوت Orca أو لصق رابط ويب هوك يدويًا أو استخدام وكيل Orca.",
+  webhookCleanupDoneTitle: "Stryl Bot: تمت إزالة أتمتة الويب هوك",
+  webhookCleanupDone: "تمت إزالة {n} من أتمتة ويب هوك Orca للبوت المحذوف.",
+  webhookCleanupFailedTitle: "Stryl Bot: فشل تنظيف الويب هوك",
+  webhookCleanupFailed: "تم حذف البوت، لكن تعذر إزالة أتمتة ويب هوك Orca الخاصة به تلقائيًا. أزلها في Orca إذا كانت لا تزال موجودة.",
+  webhookCleanupCliNotFound: "تم حذف البوت، لكن لم يُعثر على Orca CLI لإزالة أتمتة الويب هوك الخاصة به. أزلها يدويًا في Orca."
 } satisfies Messages
