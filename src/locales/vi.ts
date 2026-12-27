@@ -125,5 +125,9 @@ export default {
   webhookCleanupDone: "Đã xóa {n} tự động hóa webhook Orca của bot đã xóa.",
   webhookCleanupFailedTitle: "Stryl Bot: dọn dẹp webhook thất bại",
   webhookCleanupFailed: "Bot đã bị xóa nhưng không thể tự động xóa tự động hóa webhook Orca của nó. Hãy xóa trong Orca nếu vẫn còn.",
-  webhookCleanupCliNotFound: "Bot đã bị xóa nhưng không tìm thấy Orca CLI để xóa tự động hóa webhook. Hãy xóa thủ công trong Orca."
+  webhookCleanupCliNotFound: "Bot đã bị xóa nhưng không tìm thấy Orca CLI để xóa tự động hóa webhook. Hãy xóa thủ công trong Orca.",
+  mindmapTrigger: "Yêu cầu sơ đồ tư duy từ {name}",
+  orcaBotWebhookOverlapTitle: "Phát hiện tự động hóa webhook trùng lặp",
+  orcaBotWebhookOverlapBody: "Tự động hóa webhook đang hoạt động ({names}) có thể phản hồi cùng sự kiện Stryl và gây trả lời trùng lặp.",
+  orcaBotWebhookOverlapHint: "Tạm dừng tự động hóa webhook trong Orca để chỉ dùng chế độ Bot Orca, hoặc chuyển chế độ tự động chuyển tiếp sang Webhook."
 } satisfies Messages

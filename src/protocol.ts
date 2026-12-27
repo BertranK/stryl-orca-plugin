@@ -13,7 +13,40 @@ export type ConnectionStatus =
   | 'auth_failed'
   | 'error'
 
-export type BotEventKind = 'mention' | 'dm' | 'thread_reply'
+export type BotEventKind = 'mention' | 'dm' | 'thread_reply' | 'mindmap.trigger'
+
+export interface BotMindmapRecentMessage {
+  id: string
+  user_id: string
+  ts: string
+  thread_ts: string | null
+  text: string
+}
+
+export interface BotMindmapSummary {
+  id: string
+  title: string
+  layout: string
+  version: number
+}
+
+export interface BotMindmapContext {
+  triggerId: string
+  mindmapId: string | null
+  mode: 'generate' | 'refresh'
+  prompt: string | null
+  requestedBy: string
+  recentMessages: BotMindmapRecentMessage[]
+  mindmap: BotMindmapSummary | null
+}
+
+/** Public metadata for an overlapping live Orca webhook automation (never URLs or secrets). */
+export interface OverlappingWebhookInfo {
+  hookId: string
+  automationId: string
+  automationName: string
+  state: string
+}
 
 export interface BotEventMention {
   user_id: string
@@ -56,9 +89,16 @@ export interface BotEvent {
   mentions?: BotEventMention[]
   attachments?: BotEventAttachment[]
   created_at?: string
+  trigger_id?: string
+  mindmap_id?: string | null
+  requested_by?: string
+  mode?: 'generate' | 'refresh' | string
+  prompt?: string | null
+  recent_messages?: BotMindmapRecentMessage[]
+  mindmap?: BotMindmapSummary | null
 }
 
-/** One @mention or DM, as kept in the recent feed (storage key `feed`). */
+/** One @mention, DM, thread reply, or mindmap trigger kept in the recent feed (storage key `feed`). */
 export interface FeedItem {
   eventId: string
   event: BotEventKind
@@ -72,6 +112,7 @@ export interface FeedItem {
   text: string
   mentions?: BotEventMention[]
   attachments?: BotEventAttachment[]
+  mindmap?: BotMindmapContext
   createdAt: string
   receivedAt: number
 }
@@ -123,6 +164,8 @@ export interface AutoForwardState {
   orcaBotName: string
   hasWebhookUrl: boolean
   webhookAutomation: WebhookAutomationSummary | null
+  /** Live Orca webhook automations overlapping with `orca-bot` mode (names/IDs only, never URLs). */
+  overlappingWebhooks?: OverlappingWebhookInfo[]
   agentWorkspaceId: string
   agentKind: AgentSelectionKind
   resolvedAgentKind: AgentKind
@@ -236,6 +279,14 @@ export const WORKSPACE_OPTION_LIMIT = 200
 export const ORCA_BOT_OPTION_LIMIT = 200
 export const TYPING_KEEPALIVE_MS = 4_000
 export const ORCA_BOT_TURN_TIMEOUT_MS = 300_000
+export const ORCA_BOT_THREAD_CHAT_TTL_MS = 30 * 24 * 60 * 60 * 1000
+export const ORCA_BOT_MAX_THREAD_CHATS = 500
+export const ORCA_BOT_COALESCE_DEBOUNCE_MS = 800
+export const ORCA_BOT_MAX_BATCH_ITEMS = 20
+export const ORCA_BOT_MAX_BATCH_TEXT_CHARS = 6_000
+export const ORCA_BOT_MAX_CONCURRENT_TURNS = 4
+export const ORCA_BOT_POLL_INTERVAL_MS = 1_500
+export const ORCA_BOT_AGENT_WAIT_MAX_SECONDS = 600
 /** Default device-auth waiting TTL matching the Stryl server's 1-hour expiry. */
 export const DEFAULT_DEVICE_AUTH_EXPIRES_IN_SECONDS = 3_600
 

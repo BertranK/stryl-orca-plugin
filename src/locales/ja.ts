@@ -125,5 +125,9 @@ export default {
   webhookCleanupDone: "削除されたボットの Orca Webhook 自動化を {n} 件削除しました。",
   webhookCleanupFailedTitle: "Stryl Bot: Webhook 自動化の削除に失敗",
   webhookCleanupFailed: "ボットは削除されましたが、Orca の Webhook 自動化を自動削除できませんでした。残っている場合は Orca で手動削除してください。",
-  webhookCleanupCliNotFound: "ボットは削除されましたが、Orca CLI が見つからないため Webhook 自動化を削除できませんでした。Orca で手動削除してください。"
+  webhookCleanupCliNotFound: "ボットは削除されましたが、Orca CLI が見つからないため Webhook 自動化を削除できませんでした。Orca で手動削除してください。",
+  mindmapTrigger: "{name} からのマインドマップ要求",
+  orcaBotWebhookOverlapTitle: "重複する Webhook 自動化を検出しました",
+  orcaBotWebhookOverlapBody: "有効な Webhook 自動化（{names}）が同じ Stryl イベントに応答し、二重返信が発生する可能性があります。",
+  orcaBotWebhookOverlapHint: "Orca ボットモードのみを使うには、Orca で該当の Webhook 自動化を一時停止するか、自動転送モードを Webhook に切り替えてください。"
 } satisfies Messages

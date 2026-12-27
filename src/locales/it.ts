@@ -125,5 +125,9 @@ export default {
   webhookCleanupDone: "Rimosse {n} automazioni webhook di Orca per il bot eliminato.",
   webhookCleanupFailedTitle: "Stryl Bot: pulizia webhook non riuscita",
   webhookCleanupFailed: "Il bot è stato eliminato, ma non è stato possibile rimuovere automaticamente la sua automazione webhook di Orca. Rimuovila in Orca se esiste ancora.",
-  webhookCleanupCliNotFound: "Il bot è stato eliminato, ma Orca CLI non è stata trovata per rimuovere la sua automazione webhook. Rimuovila manualmente in Orca."
+  webhookCleanupCliNotFound: "Il bot è stato eliminato, ma Orca CLI non è stata trovata per rimuovere la sua automazione webhook. Rimuovila manualmente in Orca.",
+  mindmapTrigger: "Richiesta mappa mentale da {name}",
+  orcaBotWebhookOverlapTitle: "Rilevata automazione webhook sovrapposta",
+  orcaBotWebhookOverlapBody: "L’automazione webhook attiva ({names}) potrebbe rispondere agli stessi eventi Stryl e causare risposte duplicate.",
+  orcaBotWebhookOverlapHint: "Metti in pausa l’automazione webhook in Orca per usare solo la modalità Bot Orca, oppure imposta la modalità di inoltro automatico su Webhook."
 } satisfies Messages

@@ -125,5 +125,9 @@ export default {
   webhookCleanupDone: "हटाए गए बॉट के {n} Orca वेबहुक ऑटोमेशन हटाए गए।",
   webhookCleanupFailedTitle: "Stryl Bot: वेबहुक सफ़ाई विफल",
   webhookCleanupFailed: "बॉट हटा दिया गया है, लेकिन उसका Orca वेबहुक ऑटोमेशन अपने-आप नहीं हटाया जा सका। यदि यह अभी मौजूद है तो इसे Orca में मैन्युअल रूप से हटाएं।",
-  webhookCleanupCliNotFound: "बॉट हटा दिया गया है, लेकिन उसका वेबहुक ऑटोमेशन हटाने के लिए Orca CLI नहीं मिला। इसे Orca में मैन्युअल रूप से हटाएं।"
+  webhookCleanupCliNotFound: "बॉट हटा दिया गया है, लेकिन उसका वेबहुक ऑटोमेशन हटाने के लिए Orca CLI नहीं मिला। इसे Orca में मैन्युअल रूप से हटाएं।",
+  mindmapTrigger: "{name} से माइंडमैप अनुरोध",
+  orcaBotWebhookOverlapTitle: "ओवरलैपिंग वेबहुक ऑटोमेशन मिला",
+  orcaBotWebhookOverlapBody: "सक्रिय वेबहुक ऑटोमेशन ({names}) उन्हीं Stryl ईवेंट का उत्तर दे सकता है जिससे दोहरे उत्तर आ सकते हैं।",
+  orcaBotWebhookOverlapHint: "केवल Orca बॉट मोड उपयोग करने के लिए Orca में इस वेबहुक ऑटोमेशन को रोकें, या ऑटो-फ़ॉरवर्ड मोड को Webhook पर बदलें।"
 } satisfies Messages

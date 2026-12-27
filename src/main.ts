@@ -23,6 +23,7 @@ import {
   redact,
   resolveBotDisplayName,
   resolveEventThreadTs,
+  resolveOrcaBotReplyThreadTs,
   sanitizeDisplayLabel,
   sanitizeMessageTs,
   toAgentKind,
@@ -33,7 +34,6 @@ import {
 } from './config'
 import {
   OrcaBotBridge,
-  buildCanonicalThreadKey,
   type ExecWithStdinRunner
 } from './orcaBotBridge'
 import { resolveLocalOrcaBotMeta, resolveWorkspaceDefaultAgent, type WorkspaceContextLike } from './orcaBotMeta'
@@ -55,6 +55,9 @@ import {
   type BotEvent,
   type BotEventAttachment,
   type BotEventMention,
+  type BotMindmapContext,
+  type BotMindmapRecentMessage,
+  type BotMindmapSummary,
   type BotReady,
   type BotState,
   type ConnectionStatus,
@@ -66,6 +69,7 @@ import {
   type ForwardStatus,
   type LastConnectedIdentity,
   type OrcaBotsResult,
+  type OverlappingWebhookInfo,
   type ProvisionWebhookResult,
   type ReplyResult,
   type WebhookAutomationSummary,
@@ -121,6 +125,8 @@ export interface Dependencies {
   orcaBotTurnTimeoutMs?: number
   orcaBotPollSliceMs?: number
   orcaBotRetryDelayMs?: number
+  orcaBotCoalesceDebounceMs?: number
+  orcaBotMaxConcurrentTurns?: number
   typingKeepaliveMs?: number
   webhookProvisionExec?: ExecWithStdinRunner
 }
@@ -151,7 +157,7 @@ export function setDependencies(next: Partial<Dependencies> | null): void {
   overrides = next
 }
 
-export const CLIENT_VERSION = '0.5.2'
+export const CLIENT_VERSION = '0.5.3'
 export const DEFAULT_HEARTBEAT_MS = 25_000
 export const BACKOFF_BASE_MS = 1_000
 export const BACKOFF_MAX_MS = 60_000
@@ -231,6 +237,62 @@ function parseAttachments(raw: unknown): BotEventAttachment[] | undefined {
   return out.length > 0 ? out : undefined
 }
 
+function parseMindmapContext(rawMsg: Record<string, unknown>, eventId: string): BotMindmapContext {
+  const triggerId = str(rawMsg.trigger_id) ?? eventId
+  const rawMindmapId = str(rawMsg.mindmap_id)
+  const mindmapId = rawMindmapId && isSafeId(rawMindmapId) ? rawMindmapId : null
+  const mode: 'generate' | 'refresh' = rawMsg.mode === 'refresh' ? 'refresh' : 'generate'
+  const rawPrompt = typeof rawMsg.prompt === 'string' ? rawMsg.prompt : ''
+  const cleanPrompt = rawPrompt.replace(BIDI_CONTROL_PATTERN, '').trim().slice(0, FORWARD_TEXT_LIMIT)
+  const prompt = cleanPrompt || null
+  const requestedBy = str(rawMsg.requested_by) ?? str(rawMsg.sender_id) ?? ''
+
+  const recentMessages: BotMindmapRecentMessage[] = []
+  if (Array.isArray(rawMsg.recent_messages)) {
+    for (const entry of rawMsg.recent_messages.slice(0, 200)) {
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue
+      const rec = entry as Record<string, unknown>
+      const id = str(rec.id) ?? ''
+      const userId = str(rec.user_id) ?? ''
+      const msgTs = sanitizeMessageTs(rec.ts) ?? ''
+      const msgThreadTs = sanitizeMessageTs(rec.thread_ts)
+      const msgText =
+        typeof rec.text === 'string' ? rec.text.replace(BIDI_CONTROL_PATTERN, '').slice(0, 1000) : ''
+      if (!id && !msgText) continue
+      recentMessages.push({
+        id,
+        user_id: userId,
+        ts: msgTs,
+        thread_ts: msgThreadTs,
+        text: msgText
+      })
+    }
+  }
+
+  let mindmap: BotMindmapSummary | null = null
+  if (rawMsg.mindmap && typeof rawMsg.mindmap === 'object' && !Array.isArray(rawMsg.mindmap)) {
+    const rec = rawMsg.mindmap as Record<string, unknown>
+    const id = str(rec.id) ?? mindmapId
+    const title = sanitizeDisplayLabel(rec.title, 200) ?? ''
+    const layout = sanitizeDisplayLabel(rec.layout, 64) ?? ''
+    const version =
+      typeof rec.version === 'number' && Number.isFinite(rec.version) ? Math.floor(rec.version) : 0
+    if (id && isSafeId(id)) {
+      mindmap = { id, title, layout, version }
+    }
+  }
+
+  return {
+    triggerId,
+    mindmapId,
+    mode,
+    prompt,
+    requestedBy,
+    recentMessages,
+    mindmap
+  }
+}
+
 /** Turns a `bot.event` message into a feed item, or null when it is malformed. */
 export function toFeedItem(
   msg: BotEvent | Record<string, unknown>,
@@ -239,8 +301,18 @@ export function toFeedItem(
 ): FeedItem | null {
   const rawMsg = msg as Record<string, unknown>
   const event = rawMsg.event
-  if (event !== 'mention' && event !== 'dm' && event !== 'thread_reply') return null
-  const eventId = str(rawMsg.event_id)
+  if (
+    event !== 'mention' &&
+    event !== 'dm' &&
+    event !== 'thread_reply' &&
+    event !== 'mindmap.trigger'
+  ) {
+    return null
+  }
+  const eventId =
+    event === 'mindmap.trigger'
+      ? str(rawMsg.event_id) ?? str(rawMsg.trigger_id) ?? str(rawMsg.id)
+      : str(rawMsg.event_id)
   const channelId = str(rawMsg.channel_id)
   if (!eventId || !channelId) return null
   const cleanedSender = sanitizeDisplayLabel(rawMsg.sender_name, 120)
@@ -248,6 +320,27 @@ export function toFeedItem(
     cleanedSender && !isRawUserId(cleanedSender)
       ? cleanedSender
       : sanitizeDisplayLabel(fallbackSenderName, 120) ?? 'Unknown user'
+  if (event === 'mindmap.trigger') {
+    const mindmap = parseMindmapContext(rawMsg, eventId)
+    const text = (
+      mindmap.prompt ??
+      (mindmap.mindmap?.title ? `${mindmap.mode}: ${mindmap.mindmap.title}` : `mindmap.${mindmap.mode}`)
+    ).slice(0, 4000)
+    return {
+      eventId,
+      event,
+      workspaceId: str(rawMsg.workspace_id) ?? '',
+      channelId,
+      messageId: str(rawMsg.message_id) ?? mindmap.triggerId,
+      threadTs: null,
+      senderId: mindmap.requestedBy,
+      senderName,
+      text,
+      mindmap,
+      createdAt: str(rawMsg.created_at) ?? '',
+      receivedAt
+    }
+  }
   const rawText =
     typeof rawMsg.display_text === 'string'
       ? rawMsg.display_text
@@ -559,6 +652,8 @@ class StrylBot {
   private readonly activeTypingScopes = new Map<string, number>()
   private readonly pendingThreadReplies = new Set<string>()
   private readonly repliedEvents = new Set<string>()
+  private overlappingWebhooksCache: { botKey: string; checkedAt: number; hooks: OverlappingWebhookInfo[] } | null = null
+  private readonly overlappingWebhooksInFlight = new Map<string, Promise<OverlappingWebhookInfo[]>>()
   private stopped = false
 
   constructor(private readonly orca: OrcaWorkerApi) {
@@ -571,7 +666,9 @@ class StrylBot {
       log: (message) => this.log(message),
       turnTimeoutMs: this.deps.orcaBotTurnTimeoutMs,
       pollSliceMs: this.deps.orcaBotPollSliceMs,
-      retryDelayMs: this.deps.orcaBotRetryDelayMs
+      retryDelayMs: this.deps.orcaBotRetryDelayMs,
+      coalesceDebounceMs: this.deps.orcaBotCoalesceDebounceMs,
+      maxConcurrentTurns: this.deps.orcaBotMaxConcurrentTurns
     })
     this.webhookProvisioner = new WebhookProvisioner({
       storage: this.orca.storage,
@@ -740,6 +837,40 @@ class StrylBot {
     return this.resolveEffectiveAgent(settings, workspaceId, context)
   }
 
+  private async getOverlappingWebhooks(settings: BotSettings): Promise<OverlappingWebhookInfo[]> {
+    if (settings.autoForwardMode !== 'orca-bot' || !isValidOrcaBotName(settings.orcaBotName)) {
+      return []
+    }
+    const botName = settings.orcaBotName.trim()
+    const botKey = botName.toLowerCase()
+    const now = this.deps.now()
+    if (
+      this.overlappingWebhooksCache &&
+      this.overlappingWebhooksCache.botKey === botKey &&
+      now - this.overlappingWebhooksCache.checkedAt < 30_000
+    ) {
+      return this.overlappingWebhooksCache.hooks
+    }
+    const existing = this.overlappingWebhooksInFlight.get(botKey)
+    if (existing) return existing
+    const task = this.orcaBotBridge
+      .listOverlappingWebhooks(botName)
+      .catch(() => [] as OverlappingWebhookInfo[])
+      .then((hooks) => {
+        if (!this.stopped) {
+          this.overlappingWebhooksCache = { botKey, checkedAt: this.deps.now(), hooks }
+        }
+        return hooks
+      })
+      .finally(() => {
+        if (this.overlappingWebhooksInFlight.get(botKey) === task) {
+          this.overlappingWebhooksInFlight.delete(botKey)
+        }
+      })
+    this.overlappingWebhooksInFlight.set(botKey, task)
+    return task
+  }
+
   async state(hostLocale?: string): Promise<BotState> {
     if (typeof hostLocale === 'string' && hostLocale !== this.hostLocale) {
       this.hostLocale = hostLocale
@@ -749,6 +880,7 @@ class StrylBot {
     const settings = await this.settings()
     const resolvedAgentKind = await this.resolveDisplayAgent(settings)
     const token = await this.token()
+    const overlappingWebhooks = await this.getOverlappingWebhooks(settings)
     const rawWebhookAuto = await this.webhookProvisioner.getSummary({
       botName: settings.orcaBotName,
       workspaceId: this.workspaceId,
@@ -786,6 +918,7 @@ class StrylBot {
         orcaBotName: settings.orcaBotName,
         hasWebhookUrl: (await this.webhookUrl()) !== null,
         webhookAutomation,
+        overlappingWebhooks,
         agentWorkspaceId: settings.agentWorkspaceId,
         agentKind: settings.agentKind,
         resolvedAgentKind,
@@ -1072,7 +1205,8 @@ class StrylBot {
       this.pendingThreadReplies.add(item.eventId)
       try {
         settings = await this.settings()
-        // Only handle follow-up thread replies for threads this Orca bot already answered.
+        // Stryl already restricts `/v1/bots/ws` thread_reply to threads where this bot is active.
+        // Under Item 1917, replies to a bot's channel message may open a brand-new `:t:<threadTs>` session.
         if (
           !this.botUserId ||
           settings.autoForwardMode !== 'orca-bot' ||
@@ -1081,11 +1215,6 @@ class StrylBot {
         ) {
           return
         }
-        const tracked = await this.orcaBotBridge.hasTrackedThread(
-          settings.orcaBotName.trim(),
-          buildCanonicalThreadKey(item)
-        )
-        if (!tracked) return
       } finally {
         this.pendingThreadReplies.delete(item.eventId)
       }
@@ -1103,7 +1232,13 @@ class StrylBot {
     settings ??= await this.settings()
     if (settings.notifyMentions) {
       const noteKey: MessageKey =
-        item.event === 'dm' ? 'dm' : item.event === 'thread_reply' ? 'threadReply' : 'mention'
+        item.event === 'dm'
+          ? 'dm'
+          : item.event === 'thread_reply'
+            ? 'threadReply'
+            : item.event === 'mindmap.trigger'
+              ? 'mindmapTrigger'
+              : 'mention'
       const title = this.t(noteKey, { name: item.senderName })
       const body = item.text.length > 200 ? `${item.text.slice(0, 199)}…` : item.text
       await this.orca.host
@@ -1155,26 +1290,31 @@ class StrylBot {
     this.log(`auto-forward ${target} ${item.eventId}: ${logOutcome}: ${description} ${safe}${hint}`)
   }
 
-  /** Hands one new event to the webhook or agent bridge, after every loop and flood guard. */
+  /** Hands one new event to the webhook, agent, or orca-bot bridge, after every loop and flood guard. */
   private async autoForward(item: FeedItem, settings: BotSettings): Promise<void> {
     const mode = settings.autoForwardMode
     if (mode === 'off') return
     const target = mode
     // Without bot.ready the worker cannot tell its own messages apart: forward nothing until then.
     if (!this.botUserId || item.senderId === this.botUserId) return
+    if (item.event === 'mindmap.trigger' && target !== 'orca-bot') return
     const channels = parseChannelList(settings.autoForwardChannels)
     if (channels === null) {
       this.recordForward(target, item, 'failed', 'badChannels')
       return
     }
     if (channels.length > 0 && !channels.includes(item.channelId)) return
+    if (target === 'orca-bot') {
+      // Rate limit for orca-bot runs at turn start (after debounce coalescing), never receive time.
+      await this.forwardToOrcaBot(item, settings)
+      return
+    }
     if (!this.takeForwardSlot(this.deps.now())) {
       this.forwardDropped += 1
       this.recordForward(target, item, 'failed', 'rate', AUTO_FORWARD_PER_MINUTE)
       return
     }
     if (target === 'webhook') await this.forwardToWebhook(item)
-    else if (target === 'orca-bot') await this.forwardToOrcaBot(item, settings)
     else await this.forwardToAgent(item, settings)
   }
 
@@ -1184,62 +1324,90 @@ class StrylBot {
       return
     }
     const botName = settings.orcaBotName.trim()
-    const replyThreadTs = resolveEventThreadTs(item)
+    const replyThreadTs = resolveOrcaBotReplyThreadTs(item)
     const token = await this.token()
-    this.recordForward('orca-bot', item, 'pending', 'orcaBotPending', botName, token)
-    await this.publish()
+    let keepalive: { pause(): void; stop(): void } | null = null
 
-    const keepalive = this.startTypingKeepalive(item.channelId, replyThreadTs)
-    try {
-      const turn = await this.orcaBotBridge.runTurn({
-        botName,
-        item,
-        replyThreadTs
-      })
-      if (this.stopped) return
-      if (!turn.ok) {
-        this.recordForward(
-          'orca-bot',
-          item,
-          'failed',
-          turn.timedOut ? 'timeout' : 'orcaBotError',
-          turn.timedOut
-            ? Math.max(1, Math.round((this.deps.orcaBotTurnTimeoutMs ?? 300_000) / 1000))
-            : `${botName} · ${turn.error}`,
-          token
-        )
-        return
+    await this.orcaBotBridge.enqueueTurn({
+      botName,
+      botUserId: this.botUserId,
+      item,
+      replyThreadTs,
+      canStartTurn: (batchItems) => {
+        if (this.takeForwardSlot(this.deps.now())) return true
+        const primary = batchItems[batchItems.length - 1] ?? item
+        this.forwardDropped += 1
+        this.recordForward('orca-bot', primary, 'failed', 'rate', AUTO_FORWARD_PER_MINUTE)
+        void this.publish()
+        return false
+      },
+      onTurnStarted: (batchItems) => {
+        const primary = batchItems[batchItems.length - 1] ?? item
+        this.recordForward('orca-bot', primary, 'pending', 'orcaBotPending', botName, token)
+        void this.publish()
+        if (!batchItems.every((entry) => entry.event === 'mindmap.trigger')) {
+          keepalive = this.startTypingKeepalive(primary.channelId, replyThreadTs)
+        }
+      },
+      onTurnCompleted: async (batchItems, turn) => {
+        try {
+          if (this.stopped || (!turn.ok && turn.rateLimited)) return
+          const primary = batchItems[batchItems.length - 1] ?? item
+          if (!turn.ok) {
+            this.recordForward(
+              'orca-bot',
+              primary,
+              'failed',
+              turn.timedOut ? 'timeout' : 'orcaBotError',
+              turn.timedOut
+                ? Math.max(1, Math.round((this.deps.orcaBotTurnTimeoutMs ?? 300_000) / 1000))
+                : `${botName} · ${turn.error}`,
+              token
+            )
+            await this.publish()
+            return
+          }
+          if (batchItems.every((entry) => entry.event === 'mindmap.trigger')) {
+            this.recordForward('orca-bot', primary, 'ok', 'orcaBot', botName, token)
+            await this.publish()
+            return
+          }
+          const trimmed = turn.output.trim()
+          const replyText =
+            trimmed.length > MAX_REPLY_LENGTH
+              ? `${trimmed.slice(0, MAX_REPLY_LENGTH - 1).trimEnd()}…`
+              : trimmed
+          if (!replyText) {
+            this.recordForward('orca-bot', primary, 'failed', 'orcaBotError', `${botName} · empty reply`, token)
+            await this.publish()
+            return
+          }
+          keepalive?.pause()
+          const sent = await this.sendReply({
+            channelId: primary.channelId,
+            text: replyText,
+            ...(replyThreadTs ? { threadTs: replyThreadTs } : {})
+          })
+          if (!sent.ok) {
+            this.recordForward(
+              'orca-bot',
+              primary,
+              'failed',
+              'orcaBotError',
+              `${botName} · ${sent.error ?? 'send failed'}`,
+              token
+            )
+            await this.publish()
+            return
+          }
+          this.recordForward('orca-bot', primary, 'ok', 'orcaBot', botName, token)
+          await this.publish()
+        } finally {
+          keepalive?.stop()
+          keepalive = null
+        }
       }
-      const trimmed = turn.output.trim()
-      const replyText =
-        trimmed.length > MAX_REPLY_LENGTH
-          ? `${trimmed.slice(0, MAX_REPLY_LENGTH - 1).trimEnd()}…`
-          : trimmed
-      if (!replyText) {
-        this.recordForward('orca-bot', item, 'failed', 'orcaBotError', `${botName} · empty reply`, token)
-        return
-      }
-      keepalive.pause()
-      const sent = await this.sendReply({
-        channelId: item.channelId,
-        text: replyText,
-        threadTs: replyThreadTs
-      })
-      if (!sent.ok) {
-        this.recordForward(
-          'orca-bot',
-          item,
-          'failed',
-          'orcaBotError',
-          `${botName} · ${sent.error ?? 'send failed'}`,
-          token
-        )
-        return
-      }
-      this.recordForward('orca-bot', item, 'ok', 'orcaBot', botName, token)
-    } finally {
-      keepalive.stop()
-    }
+    })
   }
 
   private async forwardToWebhook(item: FeedItem): Promise<void> {
@@ -1507,6 +1675,7 @@ class StrylBot {
   }
 
   async listOrcaBots(): Promise<OrcaBotsResult> {
+    this.overlappingWebhooksCache = null
     return this.orcaBotBridge.listBots()
   }
 
@@ -1603,7 +1772,12 @@ class StrylBot {
       changes.push(['autoForwardChannels', ids.join(', ')])
     }
     if (changes.length === 0) return { ok: false, error: this.t('invalid') }
-    for (const [key, value] of changes) await this.orca.settings.set(key, value)
+    for (const [key, value] of changes) {
+      await this.orca.settings.set(key, value)
+      if (key === 'autoForwardMode' || key === 'orcaBotName') {
+        this.overlappingWebhooksCache = null
+      }
+    }
     void this.publish()
     return { ok: true }
   }
@@ -1674,10 +1848,16 @@ class StrylBot {
     token?: string
   ): Promise<DeletedBotCleanupOutcome | null> {
     const savedWebhookUrl = await this.webhookUrl()
-    const outcome = await this.webhookProvisioner.cleanupForDeletedBot({
-      workspaceId: identity.workspaceId,
-      botUserId: identity.botUserId
-    })
+    const [outcome, bridgeCleanup] = await Promise.all([
+      this.webhookProvisioner.cleanupForDeletedBot({
+        workspaceId: identity.workspaceId,
+        botUserId: identity.botUserId
+      }),
+      this.orcaBotBridge.cleanupForDeletedBot({
+        workspaceId: identity.workspaceId,
+        botUserId: identity.botUserId
+      })
+    ])
     for (const id of [...outcome.removedAutomationIds, ...outcome.alreadyGoneAutomationIds]) {
       this.webhookProvisionMeta.delete(id)
     }
@@ -1731,10 +1911,17 @@ class StrylBot {
         ...secrets
       )
     }
+    if (bridgeCleanup.removedCount > 0) {
+      this.log(
+        `orca-bot thread cleanup removed ${bridgeCleanup.removedCount} session mapping(s) for deleted bot`,
+        ...secrets
+      )
+    }
     if (
       outcome.removedRecordKeys.length > 0 ||
       outcome.removedAutomationIds.length > 0 ||
-      webhookSecretCleared
+      webhookSecretCleared ||
+      bridgeCleanup.removedCount > 0
     ) {
       await this.publish()
     }

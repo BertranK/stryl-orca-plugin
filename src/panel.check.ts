@@ -90,6 +90,38 @@ export default defineCheck({
       }
     }
   },
+  orcaBotOverlapWarning: {
+    requests: {
+      getState: {
+        ...pending,
+        language: 'en',
+        status: 'connected',
+        hasToken: true,
+        botDisplayName: 'Stryl Manager',
+        workspaceName: 'Alpha',
+        deviceAuth: null,
+        autoForward: {
+          ...pending.autoForward,
+          mode: 'orca-bot',
+          orcaBotName: 'Stryl Manager',
+          overlappingWebhooks: [
+            {
+              hookId: 'wh_demo',
+              automationId: 'auto_demo',
+              automationName: 'Stryl Bot (Alpha)',
+              state: 'live'
+            }
+          ]
+        }
+      },
+      listOrcaBots: {
+        ok: true,
+        bots: [
+          { name: 'Stryl Manager', agent: 'claude', paused: false, specialty: 'Workspace manager' }
+        ]
+      }
+    }
+  },
   agentBridge: {
     settings: {
       serverUrl: 'https://app.stryl.dev',

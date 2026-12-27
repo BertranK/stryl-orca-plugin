@@ -125,5 +125,9 @@ export default {
   webhookCleanupDone: "已移除已刪除機器人的 {n} 個 Orca Webhook 自動化。",
   webhookCleanupFailedTitle: "Stryl Bot：Webhook 清理失敗",
   webhookCleanupFailed: "機器人已刪除，但無法自動移除其 Orca Webhook 自動化。若仍存在，請在 Orca 中手動刪除。",
-  webhookCleanupCliNotFound: "機器人已刪除，但找不到 Orca CLI，無法移除其 Webhook 自動化。請在 Orca 中手動刪除。"
+  webhookCleanupCliNotFound: "機器人已刪除，但找不到 Orca CLI，無法移除其 Webhook 自動化。請在 Orca 中手動刪除。",
+  mindmapTrigger: "來自 {name} 的心智圖請求",
+  orcaBotWebhookOverlapTitle: "偵測到重複的 Webhook 自動化",
+  orcaBotWebhookOverlapBody: "啟用中的 Webhook 自動化（{names}）可能會回應相同的 Stryl 事件，導致重複回覆。",
+  orcaBotWebhookOverlapHint: "若只想使用 Orca 機器人模式，請在 Orca 中暫停該 Webhook 自動化，或將自動轉送模式切換為 Webhook。"
 } satisfies Messages

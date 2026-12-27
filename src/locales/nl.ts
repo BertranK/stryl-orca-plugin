@@ -125,5 +125,9 @@ export default {
   webhookCleanupDone: "{n} Orca-webhook-automatisering(en) voor de verwijderde bot verwijderd.",
   webhookCleanupFailedTitle: "Stryl Bot: opruimen van webhook mislukt",
   webhookCleanupFailed: "De bot is verwijderd, maar de Orca-webhook-automatisering kon niet automatisch worden verwijderd. Verwijder deze in Orca als die nog bestaat.",
-  webhookCleanupCliNotFound: "De bot is verwijderd, maar Orca CLI is niet gevonden om de webhook-automatisering te verwijderen. Verwijder deze handmatig in Orca."
+  webhookCleanupCliNotFound: "De bot is verwijderd, maar Orca CLI is niet gevonden om de webhook-automatisering te verwijderen. Verwijder deze handmatig in Orca.",
+  mindmapTrigger: "Mindmapverzoek van {name}",
+  orcaBotWebhookOverlapTitle: "Overlappende webhook-automatisering gedetecteerd",
+  orcaBotWebhookOverlapBody: "De actieve webhook-automatisering ({names}) kan op dezelfde Stryl-gebeurtenissen reageren en dubbele antwoorden veroorzaken.",
+  orcaBotWebhookOverlapHint: "Pauzeer de webhook-automatisering in Orca om alleen de Orca-botmodus te gebruiken, of schakel automatisch doorsturen naar Webhook."
 } satisfies Messages

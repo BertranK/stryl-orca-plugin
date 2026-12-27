@@ -125,5 +125,9 @@ export default {
   webhookCleanupDone: "Удалено вебхук-автоматизаций Orca для удалённого бота: {n}.",
   webhookCleanupFailedTitle: "Stryl Bot: ошибка очистки вебхука",
   webhookCleanupFailed: "Бот удалён, но не удалось автоматически удалить его вебхук-автоматизацию Orca. Удалите её вручную в Orca, если она ещё существует.",
-  webhookCleanupCliNotFound: "Бот удалён, но Orca CLI не найден для удаления его вебхук-автоматизации. Удалите её вручную в Orca."
+  webhookCleanupCliNotFound: "Бот удалён, но Orca CLI не найден для удаления его вебхук-автоматизации. Удалите её вручную в Orca.",
+  mindmapTrigger: "Запрос интеллект-карты от {name}",
+  orcaBotWebhookOverlapTitle: "Обнаружена пересекающаяся вебхук-автоматизация",
+  orcaBotWebhookOverlapBody: "Активная вебхук-автоматизация ({names}) может отвечать на те же события Stryl и вызывать дублирующиеся ответы.",
+  orcaBotWebhookOverlapHint: "Приостановите вебхук-автоматизацию в Orca, чтобы использовать только режим Бот Orca, или переключите автоматическую пересылку на Webhook."
 } satisfies Messages

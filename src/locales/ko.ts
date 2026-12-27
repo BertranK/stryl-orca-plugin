@@ -125,5 +125,9 @@ export default {
   webhookCleanupDone: "삭제된 봇의 Orca 웹훅 자동화 {n}건을 삭제했어요.",
   webhookCleanupFailedTitle: "Stryl Bot: 웹훅 자동화 정리 실패",
   webhookCleanupFailed: "봇이 삭제됐지만 Orca 웹훅 자동화를 자동으로 삭제하지 못했어요. 남아 있다면 Orca에서 직접 삭제하세요.",
-  webhookCleanupCliNotFound: "봇이 삭제됐지만 Orca CLI를 찾지 못해 웹훅 자동화를 삭제하지 못했어요. Orca에서 직접 삭제하세요."
+  webhookCleanupCliNotFound: "봇이 삭제됐지만 Orca CLI를 찾지 못해 웹훅 자동화를 삭제하지 못했어요. Orca에서 직접 삭제하세요.",
+  mindmapTrigger: "{name}님의 마인드맵 요청",
+  orcaBotWebhookOverlapTitle: "중복 웹훅 자동화 감지됨",
+  orcaBotWebhookOverlapBody: "활성 웹훅 자동화({names})가 같은 Stryl 이벤트에 응답해 중복 답장이 발생할 수 있어요.",
+  orcaBotWebhookOverlapHint: "Orca 봇 모드만 사용하려면 Orca에서 해당 웹훅 자동화를 일시 중지하거나 자동 전달 방식을 웹훅으로 전환하세요."
 } satisfies Messages

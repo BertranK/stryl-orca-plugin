@@ -125,5 +125,9 @@ export default {
   webhookCleanupDone: "Menghapus {n} otomatisasi webhook Orca untuk bot yang dihapus.",
   webhookCleanupFailedTitle: "Stryl Bot: pembersihan webhook gagal",
   webhookCleanupFailed: "Bot telah dihapus, tetapi otomatisasi webhook Orca tidak dapat dihapus secara otomatis. Hapus di Orca jika masih ada.",
-  webhookCleanupCliNotFound: "Bot telah dihapus, tetapi Orca CLI tidak ditemukan untuk menghapus otomatisasi webhook-nya. Hapus secara manual di Orca."
+  webhookCleanupCliNotFound: "Bot telah dihapus, tetapi Orca CLI tidak ditemukan untuk menghapus otomatisasi webhook-nya. Hapus secara manual di Orca.",
+  mindmapTrigger: "Permintaan peta pikiran dari {name}",
+  orcaBotWebhookOverlapTitle: "Otomatisasi webhook tumpang tindih terdeteksi",
+  orcaBotWebhookOverlapBody: "Otomatisasi webhook aktif ({names}) dapat membalas acara Stryl yang sama dan menyebabkan balasan ganda.",
+  orcaBotWebhookOverlapHint: "Jeda otomatisasi webhook di Orca untuk memakai mode Bot Orca saja, atau alihkan mode penerusan otomatis ke Webhook."
 } satisfies Messages

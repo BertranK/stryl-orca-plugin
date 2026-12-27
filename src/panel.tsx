@@ -139,6 +139,9 @@ async function loadOrcaBots(quiet = false): Promise<void> {
     const result = await plugin.request('listOrcaBots')
     set(orcaBots, result.bots)
     if (!result.ok && !quiet) set(notice, { tone: 'danger', text: result.error ?? t('failed') })
+    if (!quiet && read(state)?.autoForward.mode === 'orca-bot') {
+      await refresh()
+    }
   } catch {
     set(orcaBots, [])
     if (!quiet) set(notice, { tone: 'danger', text: t('failed') })
@@ -285,7 +288,16 @@ function FeedList({ feed }: { feed: FeedItem[] }) {
       <List label={t('feed')}>
         {feed.map((entry) => (
           <ListItem
-            title={t(entry.event === 'dm' ? 'dm' : entry.event === 'thread_reply' ? 'threadReply' : 'mention', { name: senderLabel(entry) })}
+            title={t(
+              entry.event === 'dm'
+                ? 'dm'
+                : entry.event === 'thread_reply'
+                  ? 'threadReply'
+                  : entry.event === 'mindmap.trigger'
+                    ? 'mindmapTrigger'
+                    : 'mention',
+              { name: senderLabel(entry) }
+            )}
             description={entry.text.length > 140 ? `${entry.text.slice(0, 139)}…` : entry.text}
             icon={entry.event === 'dm' ? 'agent' : 'bell'}
             current={entry.eventId === selected}
@@ -455,6 +467,16 @@ function BridgeCard({ bridge, isBusy }: { bridge: AutoForwardState; isBusy: bool
                   ? t('orcaBotHint', { bot: bridge.orcaBotName })
                   : t('needOrcaBot')}
             </Text>
+            {(bridge.overlappingWebhooks?.length ?? 0) > 0 ? (
+              <Callout tone="warning" title={t('orcaBotWebhookOverlapTitle')}>
+                <Text size="xs">
+                  {t('orcaBotWebhookOverlapBody', {
+                    names: (bridge.overlappingWebhooks ?? []).map((hook) => hook.automationName).join(', ')
+                  })}
+                </Text>
+                <Text muted size="xs">{t('orcaBotWebhookOverlapHint')}</Text>
+              </Callout>
+            ) : null}
           </Stack>
         ) : null}
         {bridge.mode === 'webhook' ? (

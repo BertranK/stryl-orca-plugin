@@ -125,5 +125,9 @@ export default {
   webhookCleanupDone: "تمت إزالة {n} من أتمتة ويب هوك Orca للبوت المحذوف.",
   webhookCleanupFailedTitle: "Stryl Bot: فشل تنظيف الويب هوك",
   webhookCleanupFailed: "تم حذف البوت، لكن تعذر إزالة أتمتة ويب هوك Orca الخاصة به تلقائيًا. أزلها في Orca إذا كانت لا تزال موجودة.",
-  webhookCleanupCliNotFound: "تم حذف البوت، لكن لم يُعثر على Orca CLI لإزالة أتمتة الويب هوك الخاصة به. أزلها يدويًا في Orca."
+  webhookCleanupCliNotFound: "تم حذف البوت، لكن لم يُعثر على Orca CLI لإزالة أتمتة الويب هوك الخاصة به. أزلها يدويًا في Orca.",
+  mindmapTrigger: "طلب خريطة ذهنية من {name}",
+  orcaBotWebhookOverlapTitle: "تم اكتشاف أتمتة ويب هوك متداخلة",
+  orcaBotWebhookOverlapBody: "قد تستجيب أتمتة الويب هوك النشطة ({names}) لنفس أحداث Stryl مما يؤدي إلى ردود مكررة.",
+  orcaBotWebhookOverlapHint: "أوقف أتمتة الويب هوك مؤقتًا في Orca لاستخدام وضع بوت Orca وحده، أو بدّل وضع التوجيه التلقائي إلى ويب هوك."
 } satisfies Messages

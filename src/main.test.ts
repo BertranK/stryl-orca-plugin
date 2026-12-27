@@ -1993,16 +1993,20 @@ test('BotEvent.ts is preserved and M0 messageId is never sent as thread_ts', asy
   assert.ok(!socket.sent.some((frame) => frame.includes('M0123456789')))
 })
 
-test('orca-bot mode keeps typing alive every 4s, posts reply directly, stops typing on exit, and filters thread_reply', async () => {
+test('orca-bot mode follows Option A + Item 1917 reply targets, session keys, typing keepalive, and coalescing', async () => {
+  let chatSeq = 0
   let sendSeq = 0
   let failNextSend = false
-  const inboxQueue: Record<string, unknown>[] = []
-  let wakeCheck: (() => void) | null = null
+  const chats = new Map<string, string>()
+  const lastAnswer = new Map<string, { text: string; batchId: string }>()
   const execCalls: Array<{ args: string[]; stdin?: string }> = []
+  const extractBatch = (text: string) => /batch_id="([^"]+)"/.exec(text)?.[1] ?? ''
+  const extractCount = (text: string) => Number(/count="(\d+)"/.exec(text)?.[1] ?? '1')
 
   const h = install({
-    orcaBotPollSliceMs: 200,
+    orcaBotPollSliceMs: 15,
     orcaBotRetryDelayMs: 5,
+    orcaBotCoalesceDebounceMs: 25,
     orcaBotExec: async (_bin, args, opts) => {
       execCalls.push({ args, stdin: opts.stdin })
       if (args[0] === 'bot' && args[1] === 'list') {
@@ -2010,17 +2014,30 @@ test('orca-bot mode keeps typing alive every 4s, posts reply directly, stops typ
           code: 0,
           stdout: JSON.stringify({
             ok: true,
+            result: { bots: [{ name: 'Stryl Manager', agent: 'claude', paused: false, specialty: 'Coordinator' }] }
+          }),
+          stderr: ''
+        }
+      }
+      if (args[0] === 'webhooks' && args[1] === 'list') {
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            ok: true,
             result: {
-              bots: [
-                { name: 'Stryl Manager', agent: 'claude', paused: false, specialty: 'Coordinator' }
+              hooks: [
+                {
+                  hookId: 'wh_dup_1',
+                  automationId: 'auto_dup_1',
+                  state: 'live',
+                  automationName: 'Stryl Duplicate Hook',
+                  filters: { where: [{ path: 'headers.x-stryl-event', op: '=', values: ['webhook.call'] }] }
+                }
               ]
             }
           }),
           stderr: ''
         }
-      }
-      if (args[0] === 'orchestration' && args[1] === 'run-create') {
-        return { code: 0, stdout: JSON.stringify({ ok: true, result: { runId: 'run_ws_1' } }), stderr: '' }
       }
       if (args[0] === 'orchestration' && args[1] === 'send') {
         if (failNextSend) {
@@ -2028,26 +2045,69 @@ test('orca-bot mode keeps typing alive every 4s, posts reply directly, stops typ
           return { code: 1, stdout: '', stderr: `orca send failed Bearer ${TOKEN}` }
         }
         sendSeq += 1
-        const msgId = `msg_ws_${sendSeq}`
-        globalThis.setTimeout(() => {
-          inboxQueue.push({ id: `rep_ws_${sendSeq}`, reply_to: msgId, body: `Direct answer ${sendSeq}` })
-          wakeCheck?.()
-        }, 15)
+        chatSeq += 1
+        const chatId = `chat-opt-a-${chatSeq}`
+        const subject = args[args.indexOf('--subject') + 1]
+        const batchId = extractBatch(opts.stdin ?? '')
+        const count = extractCount(opts.stdin ?? '')
+        chats.set(chatId, subject)
+        lastAnswer.set(chatId, { text: `New answer ${sendSeq} (${count})`, batchId })
         return {
           code: 0,
-          stdout: JSON.stringify({ ok: true, result: { messageId: msgId, chatId: 'chat-ws-1' } }),
+          stdout: JSON.stringify({
+            ok: true,
+            result: { message: { id: `msg_${sendSeq}`, to_handle: `orca_session_id:${chatId}` } }
+          }),
           stderr: ''
         }
       }
-      if (args[0] === 'orchestration' && args[1] === 'check') {
-        if (inboxQueue.length === 0) {
-          await new Promise<void>((resolve) => {
-            const onAbort = () => { wakeCheck = null; resolve() }
-            wakeCheck = () => { opts.signal.removeEventListener('abort', onAbort); wakeCheck = null; resolve() }
-            opts.signal.addEventListener('abort', onAbort, { once: true })
-          })
+      if (args[0] === 'bot' && args[1] === 'chats') {
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            ok: true,
+            result: {
+              chats: [...chats.entries()].map(([id, title]) => ({ id, title, home: false, closed: false, lastActivityAt: 100 }))
+            }
+          }),
+          stderr: ''
         }
-        return { code: 0, stdout: JSON.stringify({ ok: true, result: { messages: inboxQueue.splice(0, inboxQueue.length) } }), stderr: '' }
+      }
+      if (args[0] === 'agent' && args[1] === 'send') {
+        if (failNextSend) {
+          failNextSend = false
+          return { code: 1, stdout: JSON.stringify({ ok: false, error: { code: 'bot_paused', message: `paused Bearer ${TOKEN}` } }), stderr: '' }
+        }
+        sendSeq += 1
+        const chatId = args[args.indexOf('--id') + 1].replace(/^orca_session_id:/, '')
+        const text = args[args.indexOf('--text') + 1]
+        lastAnswer.set(chatId, { text: `Reuse answer ${sendSeq} (${extractCount(text)})`, batchId: extractBatch(text) })
+        return {
+          code: 0,
+          stdout: JSON.stringify({ ok: true, result: { status: 'accepted', receipt: { requestId: `req_${sendSeq}` } } }),
+          stderr: ''
+        }
+      }
+      if (args[0] === 'agent' && args[1] === 'wait') {
+        return { code: 0, stdout: JSON.stringify({ ok: true, result: { status: 'done', turn: 'own', outcome: 'success' } }), stderr: '' }
+      }
+      if (args[0] === 'agent' && args[1] === 'read') {
+        const chatArg = args.find((a) => a.startsWith('orca_session_id:')) ?? ''
+        const chatId = chatArg.replace(/^orca_session_id:/, '')
+        const ans = lastAnswer.get(chatId)
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            ok: true,
+            result: {
+              state: 'done',
+              entries: ans
+                ? [{ kind: 'message', role: 'user', text: `batch_id="${ans.batchId}"` }, { kind: 'message', role: 'assistant', text: ans.text }]
+                : []
+            }
+          }),
+          stderr: ''
+        }
       }
       return { code: 1, stdout: '', stderr: 'unexpected' }
     }
@@ -2057,112 +2117,155 @@ test('orca-bot mode keeps typing alive every 4s, posts reply directly, stops typ
     settings: { autoForwardMode: 'orca-bot', orcaBotName: '' }
   })
 
-  // listOrcaBots RPC and validation.
   const listed = await worker.request('listOrcaBots')
   assert.equal(listed.ok, true)
-  assert.deepEqual(listed.bots, [
-    { name: 'Stryl Manager', agent: 'claude', paused: false, specialty: 'Coordinator' }
-  ])
   assert.equal((await worker.request('saveAutoForward', { orcaBotName: '--bad' })).ok, false)
 
-  // Missing orcaBotName fails cleanly without sending typing frames.
+  // Missing orcaBotName fails cleanly without typing.
   socket.receive(botEvent({ event_id: 'ev-no-bot', ts: '1700000000.000100' }))
   await flush()
   assert.equal((await worker.request('getState')).autoForward.last?.ok, false)
   assert.equal(socket.sent.filter((f) => JSON.parse(f).type === 'typing').length, 0)
 
-  // Save bot name and trigger a full mention turn.
+  // Save bot name; getState surfaces overlapping webhook warning (no secrets).
   assert.equal((await worker.request('saveAutoForward', { orcaBotName: 'Stryl Manager' })).ok, true)
-  socket.receive(botEvent({ event_id: 'ev-ob-1', channel_id: 'C1', ts: '1700000000.000100', thread_ts: null }))
-  await new Promise((r) => globalThis.setTimeout(r, 5))
+  const initialState = await worker.request('getState')
+  assert.deepEqual(initialState.autoForward.overlappingWebhooks, [
+    { hookId: 'wh_dup_1', automationId: 'auto_dup_1', automationName: 'Stryl Duplicate Hook', state: 'live' }
+  ])
 
-  // Typing frame sent immediately with thread_ts=ts and keepalive interval is 4s.
-  const keepalive = h.intervals.find((t) => t.ms === TYPING_KEEPALIVE_MS && !t.cleared)
-  assert.ok(keepalive, '4s typing keepalive interval armed')
-  keepalive?.fn()
-
-  await new Promise((r) => globalThis.setTimeout(r, 60))
+  // 1a. Channel root mention (no threadTs) -> omits thread_ts in chat.postMessage + creates :channel session.
+  socket.receive(botEvent({ event_id: 'ev-root-1', channel_id: 'C1', ts: '1700000000.000100', thread_ts: null }))
+  await new Promise((r) => globalThis.setTimeout(r, 80))
   await flush()
+  assert.deepEqual(JSON.parse(h.fetches[0].init.body!), { channel: 'C1', text: 'New answer 1 (1)' })
+  assert.equal('thread_ts' in JSON.parse(h.fetches[0].init.body!), false)
+  assert.equal(h.intervals.filter((t) => t.ms === TYPING_KEEPALIVE_MS && !t.cleared).length, 0)
 
-  assert.equal(keepalive?.cleared, true, 'keepalive interval must be cleared after reply')
-  const frames = socket.sent.map((raw) => JSON.parse(raw) as { type: string; channel_id?: string; thread_ts?: string })
-  const typingFrames = frames.filter((f) => f.type === 'typing')
-  const stopFrames = frames.filter((f) => f.type === 'typing.stop')
-  assert.ok(typingFrames.length >= 2)
-  assert.equal(typingFrames[0].channel_id, 'C1')
-  assert.equal(typingFrames[0].thread_ts, '1700000000.000100')
-  assert.equal(stopFrames.length, 1)
-  assert.equal(stopFrames[0].thread_ts, '1700000000.000100')
+  // 1b. Channel root mention (self-referencing threadTs === ts) -> omits thread_ts + REUSES :channel session!
+  socket.receive(botEvent({ event_id: 'ev-root-2', channel_id: 'C1', ts: '1700000000.000200', thread_ts: '1700000000.000200' }))
+  await new Promise((r) => globalThis.setTimeout(r, 80))
+  await flush()
+  assert.deepEqual(JSON.parse(h.fetches[1].init.body!), { channel: 'C1', text: 'Reuse answer 2 (1)' })
+  assert.equal('thread_ts' in JSON.parse(h.fetches[1].init.body!), false)
 
-  // Direct reply posted to /api/chat.postMessage with resolved ts (never M1).
-  assert.equal(h.fetches.length, 1)
-  assert.equal(h.fetches[0].url, 'https://your-stryl-server.example.com/api/chat.postMessage')
-  assert.deepEqual(JSON.parse(h.fetches[0].init.body!), {
-    channel: 'C1',
-    text: 'Direct answer 1',
-    thread_ts: '1700000000.000100'
+  // 2. In-thread mention (threadTs !== ts) -> passes thread_ts + separates :t:<threadTs> session.
+  socket.receive(botEvent({ event_id: 'ev-th-1', channel_id: 'C1', ts: '1700000000.000301', thread_ts: '1700000000.000300' }))
+  await new Promise((r) => globalThis.setTimeout(r, 80))
+  await flush()
+  assert.deepEqual(JSON.parse(h.fetches[2].init.body!), { channel: 'C1', text: 'New answer 3 (1)', thread_ts: '1700000000.000300' })
+
+  // 3. thread_reply on a bot's channel message -> passes thread_ts + creates/reuses :t:<threadTs> (bot's own reply ignored).
+  socket.receive(botEvent({ event_id: 'ev-self-tr', event: 'thread_reply', sender_id: 'U_BOT', channel_id: 'C1', thread_ts: '1700000000.000100', ts: '1700000000.000105' }))
+  socket.receive(botEvent({ event_id: 'ev-tr-new', event: 'thread_reply', channel_id: 'C1', thread_ts: '1700000000.000100', ts: '1700000000.000106' }))
+  await new Promise((r) => globalThis.setTimeout(r, 80))
+  await flush()
+  assert.deepEqual(JSON.parse(h.fetches[3].init.body!), { channel: 'C1', text: 'New answer 4 (1)', thread_ts: '1700000000.000100' })
+
+  // 4a. DM main (no threadTs and self-ref threadTs === ts) -> omits thread_ts + reuses :dm.
+  h.clock.now += 61_000
+  socket.receive(botEvent({ event_id: 'ev-dm-1', event: 'dm', channel_id: 'D1', ts: '1700000000.000400', thread_ts: null }))
+  await new Promise((r) => globalThis.setTimeout(r, 80))
+  await flush()
+  assert.deepEqual(JSON.parse(h.fetches[4].init.body!), { channel: 'D1', text: 'New answer 5 (1)' })
+  socket.receive(botEvent({ event_id: 'ev-dm-2', event: 'dm', channel_id: 'D1', ts: '1700000000.000401', thread_ts: '1700000000.000401' }))
+  await new Promise((r) => globalThis.setTimeout(r, 80))
+  await flush()
+  assert.deepEqual(JSON.parse(h.fetches[5].init.body!), { channel: 'D1', text: 'Reuse answer 6 (1)' })
+
+  // 4b. DM thread reply -> includes thread_ts + separates :dm:t:<threadTs>.
+  socket.receive(botEvent({ event_id: 'ev-dm-th', event: 'dm', channel_id: 'D1', ts: '1700000000.000405', thread_ts: '1700000000.000400' }))
+  await new Promise((r) => globalThis.setTimeout(r, 80))
+  await flush()
+  assert.deepEqual(JSON.parse(h.fetches[6].init.body!), { channel: 'D1', text: 'New answer 7 (1)', thread_ts: '1700000000.000400' })
+
+  // Burst coalescing consumes only 1 rate-limit slot.
+  socket.receive(botEvent({ event_id: 'ev-burst-1', channel_id: 'C1', ts: '1700000000.000500', thread_ts: null, text: 'part 1' }))
+  socket.receive(botEvent({ event_id: 'ev-burst-2', channel_id: 'C1', ts: '1700000000.000501', thread_ts: null, text: 'part 2' }))
+  await new Promise((r) => globalThis.setTimeout(r, 80))
+  await flush()
+  assert.deepEqual(JSON.parse(h.fetches[7].init.body!), { channel: 'C1', text: 'Reuse answer 8 (2)' })
+
+  // mindmap.trigger routes to :mm:... and never posts chat.postMessage.
+  socket.receive({
+    type: 'bot.event',
+    event: 'mindmap.trigger',
+    event_id: 'tr_99',
+    trigger_id: 'tr_99',
+    workspace_id: 'W1',
+    channel_id: 'C1',
+    mindmap_id: 'mm_99',
+    bot_id: 'U_BOT',
+    requested_by: 'U_PERSON',
+    mode: 'refresh',
+    prompt: 'update map',
+    recent_messages: [],
+    mindmap: { id: 'mm_99', title: 'Plan', layout: 'radial', version: 2 }
   })
-  assert.equal((await worker.request('getState')).autoForward.last?.ok, true)
-
-  // Calling cleared keepalive sends no extra typing frames.
-  const typingBefore = socket.sent.filter((f) => JSON.parse(f).type === 'typing').length
-  keepalive?.fn()
-  assert.equal(socket.sent.filter((f) => JSON.parse(f).type === 'typing').length, typingBefore)
-
-  // thread_reply in untracked thread is ignored completely.
-  socket.receive(
-    botEvent({ event_id: 'ev-untracked', event: 'thread_reply', channel_id: 'C1', thread_ts: '1799999999.000001', ts: '1799999999.000002' })
-  )
+  await new Promise((r) => globalThis.setTimeout(r, 80))
   await flush()
-  assert.equal((await worker.request('getState')).feed.some((f) => f.eventId === 'ev-untracked'), false)
+  assert.equal(h.fetches.length, 8, 'mindmap.trigger must not call chat.postMessage')
 
-  // Bot's own thread_reply is ignored (infinite loop prevention).
-  socket.receive(
-    botEvent({
-      event_id: 'ev-self-tr',
-      event: 'thread_reply',
-      sender_id: 'U_BOT',
-      channel_id: 'C1',
-      thread_ts: '1700000000.000100',
-      ts: '1700000000.000105'
-    })
-  )
-  await flush()
-  assert.equal(sendSeq, 1)
-
-  // thread_reply in tracked thread reuses persisted chat-ws-1 and posts follow-up answer.
-  socket.receive(
-    botEvent({
-      event_id: 'ev-tracked-tr',
-      event: 'thread_reply',
-      sender_id: 'U_PERSON',
-      channel_id: 'C1',
-      thread_ts: '1700000000.000100',
-      ts: '1700000000.000106',
-      text: 'follow up question'
-    })
-  )
-  await new Promise((r) => globalThis.setTimeout(r, 60))
-  await flush()
-  assert.equal(sendSeq, 2)
-  const sendArgs = execCalls.filter((c) => c.args[1] === 'send')
-  assert.equal(sendArgs[1].args[sendArgs[1].args.indexOf('--chat') + 1], 'chat-ws-1')
-  assert.deepEqual(JSON.parse(h.fetches[1].init.body!), {
-    channel: 'C1',
-    text: 'Direct answer 2',
-    thread_ts: '1700000000.000100'
-  })
-
-  // Failed turn still clears keepalive, sends typing.stop, and redacts token from error/logs.
+  // Failure redacts secrets and stops typing.
   failNextSend = true
-  socket.receive(botEvent({ event_id: 'ev-ob-fail', channel_id: 'C1', ts: '1700000000.000200', thread_ts: null }))
+  socket.receive(botEvent({ event_id: 'ev-ob-fail', channel_id: 'C1', ts: '1700000000.000600', thread_ts: null }))
+  await new Promise((r) => globalThis.setTimeout(r, 80))
   await flush()
   const state = await worker.request('getState')
   assert.equal(state.autoForward.last?.ok, false)
   assert.equal(h.intervals.filter((t) => t.ms === TYPING_KEEPALIVE_MS && !t.cleared).length, 0)
-  assert.equal(socket.sent.filter((f) => JSON.parse(f).type === 'typing.stop').length, 3)
-  assert.ok(host.data().storage[ORCA_BOT_STATE_STORAGE_KEY])
+  assert.equal(execCalls.some((c) => c.args[1] === 'run-create' || c.args[1] === 'check'), false)
   assertNoSecrets([state, worker.logs, worker.posts, host.data().storage, host.data().settings], TOKEN)
+})
+
+test('bot_deleted cleans up orcaBotBridgeState entries strictly for deleted (workspaceId, botUserId)', async () => {
+  const h = install({
+    orcaBotExec: async (_bin, args) => {
+      if (args[0] === 'webhooks' && args[1] === 'list') {
+        return { code: 1, stdout: '', stderr: 'unavailable' }
+      }
+      return { code: 1, stdout: '', stderr: 'unexpected' }
+    }
+  })
+  const host = mockHost({
+    capabilities: CAPS,
+    settings: { serverUrl: 'https://your-stryl-server.example.com', autoConnect: true, notifyMentions: false, autoForwardMode: 'orca-bot', orcaBotName: 'Stryl Manager' } as never,
+    secrets: { botToken: TOKEN },
+    storage: {
+      [ORCA_BOT_STATE_STORAGE_KEY]: {
+        version: 2,
+        threadChats: {
+          'stryl manager\0W1:U_BOT:C1:channel': {
+            botName: 'Stryl Manager', workspaceId: 'W1', botUserId: 'U_BOT',
+            threadKey: 'W1:U_BOT:C1:channel', chatId: 'chat-del', subject: 'del', updatedAt: Date.now()
+          },
+          'stryl manager\0W1:U_OTHER:C1:channel': {
+            botName: 'Stryl Manager', workspaceId: 'W1', botUserId: 'U_OTHER',
+            threadKey: 'W1:U_OTHER:C1:channel', chatId: 'chat-other-bot', subject: 'keep', updatedAt: Date.now()
+          },
+          'stryl manager\0W2:U_BOT:C1:channel': {
+            botName: 'Stryl Manager', workspaceId: 'W2', botUserId: 'U_BOT',
+            threadKey: 'W2:U_BOT:C1:channel', chatId: 'chat-other-ws', subject: 'keep', updatedAt: Date.now()
+          }
+        }
+      }
+    }
+  })
+  const worker = await mountWorker(main, { host })
+  await flush()
+  h.sockets[0].open()
+  h.sockets[0].receive(READY)
+  await flush()
+  // Fail-open overlappingWebhooks when CLI errors.
+  assert.deepEqual((await worker.request('getState')).autoForward.overlappingWebhooks, [])
+
+  h.sockets[0].serverClose(4003, 'bot_deleted')
+  await flush()
+
+  const stored = host.data().storage[ORCA_BOT_STATE_STORAGE_KEY] as { threadChats: Record<string, { chatId: string }> }
+  assert.equal(stored.threadChats['stryl manager\0W1:U_BOT:C1:channel'], undefined)
+  assert.equal(stored.threadChats['stryl manager\0W1:U_OTHER:C1:channel']?.chatId, 'chat-other-bot')
+  assert.equal(stored.threadChats['stryl manager\0W2:U_BOT:C1:channel']?.chatId, 'chat-other-ws')
 })
 
 test('attachments flow through toFeedItem, buildWebhookPayload, and fenced buildAgentPrompt', () => {

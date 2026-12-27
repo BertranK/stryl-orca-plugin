@@ -125,5 +125,9 @@ export default {
   webhookCleanupDone: "Silinen bot için {n} Orca webhook otomasyonu kaldırıldı.",
   webhookCleanupFailedTitle: "Stryl Bot: webhook temizliği başarısız",
   webhookCleanupFailed: "Bot silindi ancak Orca webhook otomasyonu otomatik olarak kaldırılamadı. Hâlâ duruyorsa Orca’dan kaldırın.",
-  webhookCleanupCliNotFound: "Bot silindi ancak webhook otomasyonunu kaldırmak için Orca CLI bulunamadı. Orca’dan elle kaldırın."
+  webhookCleanupCliNotFound: "Bot silindi ancak webhook otomasyonunu kaldırmak için Orca CLI bulunamadı. Orca’dan elle kaldırın.",
+  mindmapTrigger: "{name} tarafından zihin haritası isteği",
+  orcaBotWebhookOverlapTitle: "Çakışan webhook otomasyonu algılandı",
+  orcaBotWebhookOverlapBody: "Etkin webhook otomasyonu ({names}) aynı Stryl olaylarına yanıt verip yinelenen yanıtlara yol açabilir.",
+  orcaBotWebhookOverlapHint: "Yalnızca Orca botu modunu kullanmak için Orca’da webhook otomasyonunu duraklatın veya otomatik yönlendirme modunu Webhook olarak değiştirin."
 } satisfies Messages

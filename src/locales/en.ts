@@ -123,7 +123,11 @@ const en = {
   webhookCleanupDone: "Removed {n} Orca webhook automation(s) for the deleted bot.",
   webhookCleanupFailedTitle: "Stryl Bot: webhook cleanup failed",
   webhookCleanupFailed: "The bot was deleted, but its Orca webhook automation could not be removed automatically. Remove it in Orca if it still exists.",
-  webhookCleanupCliNotFound: "The bot was deleted, but Orca CLI was not found to remove its webhook automation. Remove it manually in Orca."
+  webhookCleanupCliNotFound: "The bot was deleted, but Orca CLI was not found to remove its webhook automation. Remove it manually in Orca.",
+  mindmapTrigger: "Mindmap request from {name}",
+  orcaBotWebhookOverlapTitle: "Overlapping webhook automation detected",
+  orcaBotWebhookOverlapBody: "Active webhook automation ({names}) may reply to the same Stryl events and cause duplicate replies.",
+  orcaBotWebhookOverlapHint: "Pause the webhook automation in Orca to use Orca bot mode alone, or switch auto-forward mode to Webhook."
 }
 
 export type Messages = typeof en

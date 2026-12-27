@@ -791,3 +791,80 @@ test('webhook mode supports one-click automation provisioning, Copy URL guide, f
   assert.deepEqual(view.errors, [])
   await view.unmount()
 })
+
+test('orca-bot mode warns on overlapping live webhook automations and renders mindmap.trigger items', async () => {
+  const host = mockHost({
+    requests: {
+      getState: () =>
+        baseState({
+          status: 'connected',
+          autoForward: bridge({
+            mode: 'orca-bot',
+            orcaBotName: 'Stryl Manager',
+            overlappingWebhooks: [
+              {
+                hookId: 'wh_overlap_1',
+                automationId: 'auto_overlap_1',
+                automationName: 'Stryl Chat & Mindmap (CAD Bot)',
+                state: 'live'
+              }
+            ]
+          }),
+          feed: [
+            {
+              eventId: 'trig-1',
+              event: 'mindmap.trigger',
+              workspaceId: 'W1',
+              channelId: 'C1',
+              messageId: 'trig-1',
+              threadTs: null,
+              senderId: 'U1',
+              senderName: 'Ada',
+              text: 'Summarize project milestones',
+              createdAt: '2026-12-28T00:00:00Z',
+              receivedAt: 10
+            }
+          ]
+        }),
+      listOrcaBots: () => ({
+        ok: true,
+        bots: [{ name: 'Stryl Manager', agent: 'claude', paused: false, specialty: null }]
+      })
+    }
+  })
+
+  const view = await mount(panel, { host })
+  assert.ok(view.find({ text: /Overlapping webhook automation detected/ }))
+  assert.ok(view.find({ text: /Stryl Chat & Mindmap \(CAD Bot\)/ }))
+  assert.ok(view.find({ text: /Pause the webhook automation in Orca/ }))
+  assert.ok(view.find({ text: /Mindmap request from Ada/ }))
+  assert.ok(!JSON.stringify(view.tree()).includes('panel-webhook-secret-42'))
+
+  // Cleared overlaps hide the warning callout.
+  await view.post(
+    'stateChanged',
+    baseState({
+      status: 'connected',
+      autoForward: bridge({ mode: 'orca-bot', orcaBotName: 'Stryl Manager', overlappingWebhooks: [] })
+    })
+  )
+  assert.equal(view.find({ text: /Overlapping webhook automation detected/ }), null)
+
+  // Non-orca-bot modes never show the overlap warning.
+  await view.post(
+    'stateChanged',
+    baseState({
+      status: 'connected',
+      autoForward: bridge({
+        mode: 'webhook',
+        orcaBotName: 'Stryl Manager',
+        overlappingWebhooks: [
+          { hookId: 'wh_1', automationId: 'auto_1', automationName: 'Overlap', state: 'live' }
+        ]
+      })
+    })
+  )
+  assert.equal(view.find({ text: /Overlapping webhook automation detected/ }), null)
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})

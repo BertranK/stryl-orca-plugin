@@ -125,5 +125,9 @@ export default {
   webhookCleanupDone: "ลบระบบอัตโนมัติเว็บฮุก Orca ของบอตที่ถูกลบแล้ว {n} รายการ",
   webhookCleanupFailedTitle: "Stryl Bot: ล้างข้อมูลเว็บฮุกไม่สำเร็จ",
   webhookCleanupFailed: "บอตถูกลบแล้ว แต่ไม่สามารถลบระบบอัตโนมัติเว็บฮุก Orca โดยอัตโนมัติได้ หากยังอยู่โปรดลบใน Orca",
-  webhookCleanupCliNotFound: "บอตถูกลบแล้ว แต่ไม่พบ Orca CLI เพื่อลบระบบอัตโนมัติเว็บฮุก โปรดลบด้วยตนเองใน Orca"
+  webhookCleanupCliNotFound: "บอตถูกลบแล้ว แต่ไม่พบ Orca CLI เพื่อลบระบบอัตโนมัติเว็บฮุก โปรดลบด้วยตนเองใน Orca",
+  mindmapTrigger: "คำขอแผนผังความคิดจาก {name}",
+  orcaBotWebhookOverlapTitle: "ตรวจพบระบบอัตโนมัติเว็บฮุกที่ซ้ำซ้อน",
+  orcaBotWebhookOverlapBody: "ระบบอัตโนมัติเว็บฮุกที่เปิดใช้งานอยู่ ({names}) อาจตอบกลับเหตุการณ์ Stryl เดียวกันและทำให้เกิดข้อความตอบซ้ำ",
+  orcaBotWebhookOverlapHint: "หยุดระบบอัตโนมัติเว็บฮุกชั่วคราวใน Orca เพื่อใช้โหมดบอต Orca เพียงอย่างเดียว หรือเปลี่ยนโหมดส่งต่ออัตโนมัติเป็น Webhook"
 } satisfies Messages

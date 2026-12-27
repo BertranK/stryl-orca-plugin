@@ -248,6 +248,38 @@ export function resolveEventThreadTs(item: { threadTs?: string | null; ts?: stri
   return sanitizeMessageTs(item.threadTs) ?? sanitizeMessageTs(item.ts)
 }
 
+/**
+ * Resolves the real parent thread timestamp for Item 1917 routing and session keys.
+ * Returns `null` for channel root mentions, DM main messages, self-referencing roots
+ * (`threadTs === ts`), and `mindmap.trigger` events.
+ */
+export function resolveEffectiveParentThreadTs(item: {
+  event: string
+  threadTs?: string | null
+  ts?: string | null
+}): string | null {
+  if (item.event === 'mindmap.trigger') return null
+  const threadTs = sanitizeMessageTs(item.threadTs)
+  if (!threadTs) return null
+  if (item.event === 'thread_reply') return threadTs
+  const messageTs = sanitizeMessageTs(item.ts)
+  if (messageTs && threadTs === messageTs) return null
+  return threadTs
+}
+
+/**
+ * Item 1917 reply destination for `orca-bot` mode:
+ * omit `thread_ts` for channel root mentions, DM main messages, and mindmap triggers;
+ * pass `threadTs` only for thread replies and in-thread mentions/DM replies.
+ */
+export function resolveOrcaBotReplyThreadTs(item: {
+  event: string
+  threadTs?: string | null
+  ts?: string | null
+}): string | null {
+  return resolveEffectiveParentThreadTs(item)
+}
+
 export const MAX_ORCA_BOT_NAME_CHARS = 80
 export const MAX_ORCA_ID_CHARS = 128
 
