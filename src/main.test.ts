@@ -1208,6 +1208,100 @@ test('startDeviceAuth suggests sanitized bot name and PNG avatar from local work
   }
 })
 
+function makeSolidVp8lWebp(width: number, height: number, r: number, g: number, b: number, a: number): Buffer {
+  const bits: number[] = []
+  const push = (val: number, n: number) => {
+    for (let i = 0; i < n; i++) bits.push((val >>> i) & 1)
+  }
+  push(0x2f, 8)
+  push(width - 1, 14)
+  push(height - 1, 14)
+  push(1, 1) // hasAlpha
+  push(0, 3) // version
+  push(0, 1) // no transforms
+  push(0, 1) // no color cache
+  push(0, 1) // no meta prefix codes
+  for (const sym of [g, r, b, a, 0]) {
+    push(1, 1) // simple code
+    push(0, 1) // 1 symbol
+    push(1, 1) // 8-bit
+    push(sym, 8)
+  }
+  const payload = Buffer.alloc(Math.ceil(bits.length / 8))
+  for (let i = 0; i < bits.length; i++) {
+    if (bits[i]) payload[i >> 3] |= 1 << (i & 7)
+  }
+  const pad = payload.byteLength & 1
+  const chunk = Buffer.alloc(8 + payload.byteLength + pad)
+  chunk.set([0x56, 0x50, 0x38, 0x4c], 0) // 'VP8L'
+  chunk[4] = payload.byteLength & 0xff
+  chunk[5] = (payload.byteLength >>> 8) & 0xff
+  chunk[6] = (payload.byteLength >>> 16) & 0xff
+  chunk[7] = (payload.byteLength >>> 24) & 0xff
+  chunk.set(payload, 8)
+  const bodyLen = 4 + chunk.byteLength
+  const hdr = Buffer.alloc(12)
+  hdr.set([0x52, 0x49, 0x46, 0x46], 0) // 'RIFF'
+  hdr[4] = bodyLen & 0xff
+  hdr[5] = (bodyLen >>> 8) & 0xff
+  hdr[6] = (bodyLen >>> 16) & 0xff
+  hdr[7] = (bodyLen >>> 24) & 0xff
+  hdr.set([0x57, 0x45, 0x42, 0x50], 8) // 'WEBP'
+  return Buffer.concat([hdr, chunk])
+}
+
+test('startDeviceAuth sends composited PNG when local mascot bot.json has avatarColor and avatarOutfit', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'stryl-worker-outfit-'))
+  const origArgv1 = process.argv[1]
+  try {
+    const botDir = path.join(root, 'bot')
+    const assetsDir = path.join(root, 'app', 'out', 'renderer', 'assets')
+    const hostScript = path.join(root, 'app', 'out', 'main', 'plugin-host-entry.js')
+    await mkdir(botDir, { recursive: true })
+    await mkdir(assetsDir, { recursive: true })
+    await mkdir(path.dirname(hostScript), { recursive: true })
+    await writeFile(
+      path.join(botDir, 'bot.json'),
+      JSON.stringify({
+        name: 'Outfit Bot',
+        agent: 'codex',
+        avatar: 'mascot:O1',
+        avatarColor: '#3a3f4b',
+        avatarOutfit: 'security'
+      }),
+      'utf8'
+    )
+    await writeFile(path.join(assetsDir, 'O1-base.webp'), makeSolidVp8lWebp(8, 8, 20, 180, 90, 255))
+    await writeFile(path.join(assetsDir, 'O1-rim-1.webp'), makeSolidVp8lWebp(8, 8, 255, 255, 255, 64))
+    await writeFile(
+      path.join(assetsDir, 'security-sm.json'),
+      JSON.stringify({ sheet: [8, 8], layers: { O1: { rect: [0, 0, 8, 8], at: [16, 0, 96, 32] } } }),
+      'utf8'
+    )
+    await writeFile(path.join(assetsDir, 'security-sm.webp'), makeSolidVp8lWebp(8, 8, 220, 30, 50, 255))
+
+    ;(process.argv as string[])[1] = hostScript
+    const { worker, host, h } = await deviceWorker()
+    await worker.request('saveAutoForward', { agentWorkspaceId: 'ws-outfit' })
+    host.respond('workspace.list', {
+      workspaces: [{ id: 'ws-outfit', kind: 'folder', name: 'bot', path: botDir, branch: null, hostId: 'local' }],
+      truncated: false
+    })
+    assert.equal((await worker.request('startDeviceAuth')).ok, true)
+    const body = JSON.parse(h.fetches[0].init.body!)
+    assert.equal(body.suggested_bot_name, 'Outfit Bot')
+    assert.ok(
+      typeof body.suggested_avatar_url === 'string' &&
+        body.suggested_avatar_url.startsWith('data:image/png;base64,'),
+      'expected composited PNG data URL'
+    )
+    assert.ok(body.suggested_avatar_url.length <= 220_000)
+  } finally {
+    ;(process.argv as string[])[1] = origArgv1
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test('agentKind auto follows workspace defaultAgent and local bot.json agent', async () => {
   const botDir = await mkdtemp(path.join(tmpdir(), 'stryl-worker-auto-'))
   try {

@@ -12,6 +12,14 @@ import {
   type AvatarHostLookup,
   type AvatarTransport
 } from './remoteAvatar'
+import {
+  DEFAULT_BOT_AVATAR_COLOR,
+  composeMascotAvatarPngDataUrl,
+  isDarkBotAvatarColor,
+  normalizeBotAvatarColor,
+  normalizeBotAvatarOutfit,
+  resolveMascotOutfitAssets
+} from './mascotAvatarComposer'
 
 export {
   AVATAR_DATA_URL_MAX_LENGTH,
@@ -119,6 +127,8 @@ async function readLocalBotJson(
 
 async function resolveAvatarDataUrl(
   avatarValue: unknown,
+  avatarColorValue: unknown,
+  avatarOutfitValue: unknown,
   wsPath: string,
   pluginHostScriptPath: string | undefined,
   fsOps: BotMetaFsOps,
@@ -164,6 +174,41 @@ async function resolveAvatarDataUrl(
     for (const fileName of candidates) {
       const buf = await readRegularFileLimited(path.join(assetsDir, fileName), AVATAR_MAX_BYTES, fsOps)
       if (!buf || !isWebpBytes(buf)) continue
+      const color = normalizeBotAvatarColor(avatarColorValue)
+      const outfit = normalizeBotAvatarOutfit(avatarOutfitValue)
+      const outfitAssets = outfit
+        ? await resolveMascotOutfitAssets({
+            assetsDir,
+            entries,
+            mascotId: id,
+            outfit,
+            readFileLimited: (filePath, maxBytes) => readRegularFileLimited(filePath, maxBytes, fsOps)
+          })
+        : null
+      if (outfitAssets !== null || color !== null) {
+        let rimWebp: Buffer | null = null
+        if (isDarkBotAvatarColor(color ?? DEFAULT_BOT_AVATAR_COLOR)) {
+          const rimPattern = new RegExp(`^${id}-rim-[A-Za-z0-9_-]+\\.webp$`)
+          const rimFile = entries.filter((name) => rimPattern.test(name)).sort()[0]
+          if (rimFile) {
+            const rimBuf = await readRegularFileLimited(
+              path.join(assetsDir, rimFile),
+              AVATAR_MAX_BYTES,
+              fsOps
+            )
+            if (rimBuf && isWebpBytes(rimBuf)) rimWebp = rimBuf
+          }
+        }
+        const composed = composeMascotAvatarPngDataUrl({
+          baseWebp: buf,
+          rimWebp,
+          avatarColor: color,
+          outfitAssets,
+          maxBytes: AVATAR_MAX_BYTES,
+          maxDataUrlLength: AVATAR_DATA_URL_MAX_LENGTH
+        })
+        if (composed) return composed
+      }
       const dataUrl = `data:image/webp;base64,${buf.toString('base64')}`
       if (dataUrl.length <= AVATAR_DATA_URL_MAX_LENGTH) return dataUrl
     }
@@ -243,6 +288,8 @@ export async function resolveLocalOrcaBotMeta(
 
   const avatarDataUrl = await resolveAvatarDataUrl(
     parsed.avatar,
+    parsed.avatarColor,
+    parsed.avatarOutfit,
     entry.path,
     options.pluginHostScriptPath,
     fsOps,

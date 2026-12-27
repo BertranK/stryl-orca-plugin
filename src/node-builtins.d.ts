@@ -163,6 +163,11 @@ declare module 'node:os' {
   export default osDefault
 }
 
+declare module 'node:zlib' {
+  export function deflateSync(buf: Uint8Array, options?: { level?: number }): Buffer
+  export function inflateSync(buf: Uint8Array): Buffer
+}
+
 declare module 'node:dns/promises' {
   export interface LookupAddress {
     readonly address: string
