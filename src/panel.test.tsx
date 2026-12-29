@@ -868,3 +868,320 @@ test('orca-bot mode warns on overlapping live webhook automations and renders mi
   assert.deepEqual(view.errors, [])
   await view.unmount()
 })
+
+test('switching between orca-bot and webhook preserves orcaBotName and changing bot clears provision error', async () => {
+  let state = baseState({
+    autoForward: bridge({ mode: 'orca-bot', orcaBotName: 'Stryl Manager', hasWebhookUrl: false, webhookAutomation: null })
+  })
+  const saved: unknown[] = []
+  const host = mockHost({
+    requests: {
+      getState: () => state,
+      listOrcaBots: () => ({
+        ok: true,
+        bots: [
+          { name: 'Stryl Manager', agent: 'claude', paused: false, specialty: 'Main' },
+          { name: 'Ops Bot', agent: 'codex', paused: false, specialty: 'Ops' }
+        ]
+      }),
+      saveAutoForward: (input) => {
+        saved.push(input)
+        state = {
+          ...state,
+          autoForward: {
+            ...state.autoForward,
+            ...(input.mode !== undefined ? { mode: input.mode } : {}),
+            ...(input.orcaBotName !== undefined ? { orcaBotName: input.orcaBotName } : {})
+          }
+        }
+        return { ok: true }
+      },
+      provisionWebhookAutomation: () => ({
+        ok: false,
+        errorCode: 'cli_failed',
+        error: 'Provision failed for current bot.'
+      })
+    }
+  })
+
+  const view = await mount(panel, { host })
+  assert.equal(view.valueOf({ label: 'Orca bot' }), 'Stryl Manager')
+  await view.select({ label: 'Auto-forward mode' }, 'webhook')
+  assert.equal(view.valueOf({ label: 'Orca bot' }), 'Stryl Manager')
+
+  await view.press({ text: 'Set up webhook automation' })
+  assert.ok(view.find({ text: /Provision failed for current bot/ }))
+
+  await view.select({ label: 'Orca bot' }, 'Ops Bot')
+  assert.equal(view.valueOf({ label: 'Orca bot' }), 'Ops Bot')
+  assert.equal(view.find({ text: /Provision failed for current bot/ }), null)
+
+  await view.select({ label: 'Auto-forward mode' }, 'orca-bot')
+  assert.equal(view.valueOf({ label: 'Orca bot' }), 'Ops Bot')
+  assert.deepEqual(saved, [
+    { mode: 'webhook' },
+    { orcaBotName: 'Ops Bot' },
+    { mode: 'orca-bot' }
+  ])
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+test('multi-bot panel renders avatars, status/overlap badges, toggle, settings, delete confirm, add bot, and feed filter/badges', async () => {
+  const calls: { name: string; input: unknown }[] = []
+  let state: BotState = baseState({
+    language: 'en',
+    status: 'connected',
+    activeBotId: 'bot_alpha1234567890',
+    bots: [
+      {
+        id: 'bot_alpha1234567890',
+        label: 'Alpha Bot',
+        displayName: 'Alpha Bot',
+        botDisplayName: 'Alpha Bot',
+        workspaceName: 'WS Alpha',
+        avatarUrl: null,
+        enabled: true,
+        status: 'connected',
+        detail: null,
+        serverUrl: 'https://app.stryl.dev',
+        hasToken: true,
+        botUserId: 'U0ALPHA0001',
+        workspaceId: 'W0ALPHA',
+        autoForward: bridge({
+          mode: 'orca-bot',
+          orcaBotName: 'Stryl Manager',
+          reuseThreadSession: true,
+          overlappingWebhooks: [
+            { hookId: 'wh_1', automationId: 'auto_1', automationName: 'Overlap Hook', state: 'live' }
+          ]
+        })
+      },
+      {
+        id: 'bot_beta12345678901',
+        label: 'Beta Ops',
+        displayName: 'Beta Ops',
+        botDisplayName: 'Beta Ops',
+        workspaceName: 'WS Beta',
+        avatarUrl: null,
+        enabled: false,
+        status: 'paused',
+        detail: null,
+        serverUrl: 'https://app.stryl.dev',
+        hasToken: true,
+        botUserId: 'U0BETA00002',
+        workspaceId: 'W0BETA',
+        autoForward: bridge({ mode: 'off', reuseThreadSession: true })
+      }
+    ],
+    feed: [
+      {
+        eventId: 'ev-a',
+        event: 'mention',
+        workspaceId: 'W0ALPHA',
+        channelId: 'C1',
+        messageId: 'M1',
+        ts: '1700000000.000001',
+        threadTs: null,
+        senderId: 'U1',
+        senderName: 'Ada',
+        text: 'Alpha ping',
+        botProfileId: 'bot_alpha1234567890',
+        botDisplayName: 'Alpha Bot',
+        createdAt: '2026-12-29T00:00:00Z',
+        receivedAt: 10
+      },
+      {
+        eventId: 'ev-b',
+        event: 'dm',
+        workspaceId: 'W0BETA',
+        channelId: 'D1',
+        messageId: 'M2',
+        ts: '1700000000.000002',
+        threadTs: null,
+        senderId: 'U2',
+        senderName: 'Lin',
+        text: 'Beta dm',
+        botProfileId: 'bot_beta12345678901',
+        botDisplayName: 'Beta Ops',
+        createdAt: '2026-12-29T00:01:00Z',
+        receivedAt: 20
+      }
+    ]
+  })
+  const host = mockHost({
+    requests: {
+      getState: () => state,
+      listOrcaBots: () => ({
+        ok: true,
+        bots: [{ id: 'ob-1', name: 'Stryl Manager', agent: 'claude', paused: false, specialty: null }]
+      }),
+      toggleBotEnabled: (input) => {
+        calls.push({ name: 'toggleBotEnabled', input })
+        state = {
+          ...state,
+          bots: state.bots?.map((b) =>
+            b.id === input.botId ? { ...b, enabled: input.enabled, status: input.enabled ? 'connecting' : 'paused' } : b
+          )
+        }
+        return { ok: true }
+      },
+      updateBot: (input) => {
+        calls.push({ name: 'updateBot', input })
+        return { ok: true, botId: input.botId }
+      },
+      reconnectBot: (input) => {
+        calls.push({ name: 'reconnectBot', input })
+        return { ok: true }
+      },
+      deleteBot: (input) => {
+        calls.push({ name: 'deleteBot', input })
+        state = {
+          ...state,
+          bots: state.bots?.filter((b) => b.id !== input.botId),
+          feed: state.feed.filter((f) => f.botProfileId !== input.botId)
+        }
+        return { ok: true }
+      },
+      addBot: (input) => {
+        calls.push({ name: 'addBot', input })
+        return { ok: true, botId: 'bot_new123456789012', upserted: false }
+      },
+      sendReply: (input) => {
+        calls.push({ name: 'sendReply', input })
+        return { ok: true, ts: '1.9' }
+      }
+    }
+  })
+
+  const view = await mount(panel, { host })
+  // Aggregate status header, rounded-square avatars, display names, badges, and zero raw user IDs.
+  assert.ok(view.find({ text: '1/1 online' }))
+  assert.ok(view.find({ text: 'AB' }))
+  assert.ok(view.find({ text: 'BO' }))
+  assert.ok(view.find({ text: 'Duplicate webhook' }))
+  assert.ok(view.find({ text: 'Paused' }))
+  assert.equal(view.find({ text: /U0ALPHA0001/ }), null)
+  assert.equal(view.find({ text: /U0BETA00002/ }), null)
+
+  // Feed filter & reply pass botId.
+  await view.select({ label: 'Bot filter' }, 'bot_alpha1234567890')
+  assert.ok(view.find({ text: /Alpha ping/ }))
+  assert.equal(view.find({ text: /Beta dm/ }), null)
+  await view.press({ text: /@mention from Ada/ })
+  await view.type({ label: 'Reply to Ada' }, 'On it')
+  await view.press({ text: 'Send reply' })
+  assert.deepEqual(calls.find((c) => c.name === 'sendReply')?.input, {
+    channelId: 'C1',
+    text: 'On it',
+    threadTs: '1700000000.000001',
+    botId: 'bot_alpha1234567890'
+  })
+
+  // Edit settings: webhook section collapsed by default; reuseThreadSession toggle updates bot.
+  await view.press({ text: 'Settings' })
+  assert.equal(view.find({ label: 'Webhook URL' }), null)
+  await view.toggle({ label: 'Reuse thread sessions' })
+  assert.deepEqual(calls.find((c) => c.name === 'updateBot')?.input, {
+    botId: 'bot_alpha1234567890',
+    reuseThreadSession: false
+  })
+  await view.press({ text: 'Close settings' })
+
+  // Manual reconnect.
+  await view.press({ text: 'Reconnect' })
+  assert.deepEqual(calls.find((c) => c.name === 'reconnectBot')?.input, { botId: 'bot_alpha1234567890' })
+
+  // Add bot via manual token clears secret immediately before calling worker.
+  await view.press({ text: 'Add bot' })
+  await view.toggle({ type: 'Collapsible', text: /Manual setup/ })
+  await view.type({ label: 'Display alias' }, 'Gamma')
+  await view.type({ label: 'Bot token' }, TOKEN)
+  await view.press({ text: 'Add bot with token' })
+  assert.ok(!JSON.stringify(view.tree()).includes(TOKEN))
+  assert.deepEqual(calls.find((c) => c.name === 'addBot')?.input, {
+    serverUrl: 'https://app.stryl.dev',
+    token: TOKEN,
+    label: 'Gamma'
+  })
+
+  // Delete confirmation flow.
+  await view.press({ text: 'Delete' })
+  assert.ok(view.find({ text: /Delete Alpha Bot\?/ }))
+  await view.press({ text: 'Delete bot' })
+  assert.deepEqual(calls.find((c) => c.name === 'deleteBot')?.input, { botId: 'bot_alpha1234567890' })
+  assert.equal(view.find({ text: 'Alpha Bot' }), null)
+  assert.deepEqual(view.errors, [])
+  assert.deepEqual(view.warnings, [])
+  await view.unmount()
+})
+
+test('multi-bot panel displays denied, expired, and error feedback during reauth when Add bot drawer is closed', async () => {
+  const reauthCalls: unknown[] = []
+  const alpha = {
+    id: 'bot_alpha1234567890',
+    label: 'Alpha Bot',
+    displayName: 'Alpha Bot',
+    botDisplayName: 'Alpha Bot',
+    workspaceName: 'WS Alpha',
+    avatarUrl: null,
+    enabled: true,
+    status: 'connected' as const,
+    detail: null,
+    serverUrl: 'https://app.stryl.dev',
+    hasToken: true,
+    botUserId: 'U0ALPHA0001',
+    workspaceId: 'W0ALPHA',
+    autoForward: bridge({ mode: 'orca-bot', orcaBotName: 'Stryl Manager', reuseThreadSession: true })
+  }
+  let state = baseState({
+    language: 'en',
+    status: 'connected',
+    activeBotId: alpha.id,
+    bots: [alpha]
+  })
+  const host = mockHost({
+    requests: {
+      getState: () => state,
+      listOrcaBots: () => ({ ok: true, bots: [] }),
+      startDeviceAuth: (input) => {
+        reauthCalls.push(input)
+        state = {
+          ...state,
+          deviceAuth: {
+            status: 'pending',
+            userCode: 'ABCD-EFGH',
+            verificationUri: 'https://app.stryl.dev/bot-connect',
+            verificationUriComplete: 'https://app.stryl.dev/bot-connect?code=ABCD-EFGH',
+            interval: 3,
+            expiresAt: Date.now() + 60_000
+          }
+        }
+        return { ok: true, verificationUriComplete: 'https://app.stryl.dev/bot-connect?code=ABCD-EFGH' }
+      }
+    }
+  })
+
+  const view = await mount(panel, { host })
+  await view.press({ text: 'Settings' })
+  await view.toggle({ type: 'Collapsible', text: /Manual setup/ })
+  await view.press({ text: 'Connect with Stryl' })
+  assert.deepEqual(reauthCalls, [{
+    serverUrl: 'https://app.stryl.dev',
+    botId: alpha.id,
+    mode: 'reauth'
+  }])
+
+  for (const [status, expected] of [
+    ['denied', 'Approval denied. Try again.'],
+    ['expired', 'Code expired. Request another.'],
+    ['error', 'Authorization failed. Check the server and OS key store.']
+  ] as const) {
+    await view.post('stateChanged', { ...state, deviceAuth: { status } })
+    assert.ok(view.find({ text: expected }), `expected feedback for ${status}`)
+  }
+
+  assert.deepEqual(view.errors, [])
+  assert.deepEqual(view.warnings, [])
+  await view.unmount()
+})

@@ -14,6 +14,7 @@ interface TokenEntry {
   channelId: string
   threadTs: string | null
   eventId?: string
+  botProfileId?: string
   expiresAt: number
 }
 
@@ -28,11 +29,12 @@ export interface ReplyBridgeDeliverInput {
   threadTs: string | null
   text: string
   eventId?: string
+  botProfileId?: string
 }
 
 export interface ReplyBridgeOptions {
   deliver(input: ReplyBridgeDeliverInput): Promise<ReplyResult>
-  onReplied?(eventId: string): void
+  onReplied?(eventId: string, botProfileId?: string): void
   now?: () => number
   ttlMs?: number
   maxPending?: number
@@ -116,7 +118,7 @@ function readJsonBody(req: IncomingMessage, maxBytes: number): Promise<
  */
 export class ReplyBridge {
   private readonly deliver: ReplyBridgeOptions['deliver']
-  private readonly onReplied?: (eventId: string) => void
+  private readonly onReplied?: (eventId: string, botProfileId?: string) => void
   private readonly now: () => number
   private readonly ttlMs: number
   private readonly maxPending: number
@@ -188,7 +190,12 @@ export class ReplyBridge {
     return this.starting
   }
 
-  async issueGrant(target: { channelId: string; threadTs: string | null; eventId?: string }): Promise<ReplyBridgeGrant> {
+  async issueGrant(target: {
+    channelId: string
+    threadTs: string | null
+    eventId?: string
+    botProfileId?: string
+  }): Promise<ReplyBridgeGrant> {
     const port = await this.ensureStarted()
     if (this.closed) {
       throw new Error('ReplyBridge is closed.')
@@ -206,6 +213,7 @@ export class ReplyBridge {
       channelId: target.channelId,
       threadTs: target.threadTs,
       eventId: target.eventId,
+      botProfileId: target.botProfileId,
       expiresAt
     })
     return {
@@ -289,14 +297,15 @@ export class ReplyBridge {
         channelId: entry.channelId,
         threadTs: entry.threadTs,
         text,
-        eventId: entry.eventId
+        eventId: entry.eventId,
+        ...(entry.botProfileId !== undefined ? { botProfileId: entry.botProfileId } : {})
       })
       if (!result.ok) {
         sendJson(res, 502, { ok: false, error: result.error ?? 'delivery_failed' })
         return
       }
       if (entry.eventId) {
-        this.onReplied?.(entry.eventId)
+        this.onReplied?.(entry.eventId, entry.botProfileId)
       }
       sendJson(res, 200, { ok: true, ...(result.ts ? { ts: result.ts } : {}) })
     } catch {

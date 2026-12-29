@@ -219,6 +219,7 @@ export function isAgentSelectionKind(value: unknown): value is AgentSelectionKin
 }
 
 export function toAutoForwardMode(value: unknown): AutoForwardMode {
+  if (value === 'orca-agent') return 'agent'
   return (AUTO_FORWARD_MODES as readonly unknown[]).includes(value) ? (value as AutoForwardMode) : 'orca-bot'
 }
 
@@ -356,6 +357,51 @@ export function sanitizeDisplayLabel(raw: unknown, maxLength = 120): string | nu
     .trim()
   if (!cleaned) return null
   return cleaned.slice(0, maxLength)
+}
+
+export const MAX_BOT_LABEL_CHARS = 80
+
+/** Sanitizes a user-chosen bot profile alias/label, returning '' when absent or blank. */
+export function sanitizeBotLabel(raw: unknown): string {
+  return sanitizeDisplayLabel(raw, MAX_BOT_LABEL_CHARS) ?? ''
+}
+
+/**
+ * Accepts `https://` or loopback `http://` avatar URLs without credentials or fragments.
+ * Returns the normalized URL string or `null` when invalid or unsafe.
+ */
+export function sanitizeAvatarUrl(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null
+  const text = raw.trim()
+  if (!text || text.length > 2048 || /[\s\u0000-\u001f\\]/.test(text)) return null
+  let url: URL
+  try {
+    url = new URL(text)
+  } catch {
+    return null
+  }
+  const host = url.hostname.toLowerCase()
+  if (url.protocol === 'http:') {
+    if (!LOOPBACK_HOSTS.has(host)) return null
+  } else if (url.protocol !== 'https:') {
+    return null
+  }
+  if (!host || url.username || url.password || url.hash || text.includes('#')) return null
+  return url.toString()
+}
+
+/** Builds a 1-2 character uppercase monogram for rounded-square bot avatars. */
+export function buildAvatarInitials(name: string): string {
+  const cleaned = sanitizeDisplayLabel(name, 120)
+  if (!cleaned) return 'SB'
+  const words = cleaned.split(/[\s._-]+/).filter(Boolean)
+  if (words.length >= 2) {
+    const first = Array.from(words[0] ?? '')[0] ?? ''
+    const second = Array.from(words[1] ?? '')[0] ?? ''
+    return `${first}${second}`.toUpperCase() || 'SB'
+  }
+  const chars = Array.from(cleaned)
+  return chars.slice(0, 2).join('').toUpperCase() || 'SB'
 }
 
 /**

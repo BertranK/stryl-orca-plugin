@@ -10,6 +10,7 @@ export type ConnectionStatus =
   | 'connecting'
   | 'connected'
   | 'reconnecting'
+  | 'paused'
   | 'auth_failed'
   | 'error'
 
@@ -113,6 +114,10 @@ export interface FeedItem {
   mentions?: BotEventMention[]
   attachments?: BotEventAttachment[]
   mindmap?: BotMindmapContext
+  /** Bot profile that received this event (optional for legacy stored feed entries). */
+  botProfileId?: string
+  /** Display name of the bot profile that received this event. */
+  botDisplayName?: string | null
   createdAt: string
   receivedAt: number
 }
@@ -162,6 +167,8 @@ export interface ProvisionWebhookResult extends ActionResult {
 export interface AutoForwardState {
   mode: AutoForwardMode
   orcaBotName: string
+  orcaBotId?: string | null
+  reuseThreadSession?: boolean
   hasWebhookUrl: boolean
   webhookAutomation: WebhookAutomationSummary | null
   /** Live Orca webhook automations overlapping with `orca-bot` mode (names/IDs only, never URLs). */
@@ -189,6 +196,24 @@ export interface PendingAuth {
 
 export type DeviceAuthState = PendingAuth | { status: 'denied' | 'expired' | 'error' | 'saving' }
 
+export interface BotProfileState {
+  id: string
+  label: string
+  displayName: string
+  botDisplayName: string | null
+  botUsername?: string | null
+  workspaceName: string | null
+  avatarUrl: string | null
+  enabled: boolean
+  status: ConnectionStatus
+  detail: string | null
+  serverUrl: string
+  hasToken: boolean
+  botUserId: string | null
+  workspaceId: string | null
+  autoForward: AutoForwardState
+}
+
 /** Everything the panel draws. `hasToken` is a flag, never the token. */
 export interface BotState {
   language: Language
@@ -207,6 +232,10 @@ export interface BotState {
   workspaceId: string | null
   feed: FeedItem[]
   autoForward: AutoForwardState
+  /** All configured bot profiles; omitted only in legacy single-bot test fixtures. */
+  bots?: BotProfileState[]
+  /** Currently selected/active bot profile ID. */
+  activeBotId?: string | null
 }
 
 export interface ActionResult {
@@ -237,6 +266,7 @@ export interface WorkspacesResult extends ActionResult {
 
 /** One local Orca bot returned by `orca bot list --json`. */
 export interface OrcaBotOption {
+  id?: string | null
   name: string
   agent: string | null
   paused: boolean
@@ -248,11 +278,49 @@ export interface OrcaBotsResult extends ActionResult {
 }
 
 export interface AutoForwardInput {
+  botId?: string
   mode?: AutoForwardMode
   orcaBotName?: string
+  orcaBotId?: string | null
+  reuseThreadSession?: boolean
   agentWorkspaceId?: string
   agentKind?: AgentSelectionKind
   channels?: string
+}
+
+export interface AddBotInput {
+  serverUrl: string
+  token: string
+  label?: string
+  autoForwardMode?: AutoForwardMode
+  orcaBotName?: string
+  orcaBotId?: string | null
+  reuseThreadSession?: boolean
+  enabled?: boolean
+}
+
+export interface UpdateBotInput {
+  botId: string
+  label?: string
+  serverUrl?: string
+  autoForwardMode?: AutoForwardMode
+  orcaBotName?: string
+  orcaBotId?: string | null
+  reuseThreadSession?: boolean
+  agentWorkspaceId?: string
+  agentKind?: AgentSelectionKind
+  channels?: string
+}
+
+export interface BotMutationResult extends ActionResult {
+  botId?: string
+  upserted?: boolean
+}
+
+export interface DeviceAuthStartInput {
+  serverUrl?: string
+  botId?: string
+  mode?: 'add' | 'reauth'
 }
 
 export interface LastConnectedIdentity {
@@ -264,6 +332,7 @@ export interface LastConnectedIdentity {
 
 export const FEED_LIMIT = 50
 export const FEED_STORAGE_KEY = 'feed'
+export const BOT_PROFILES_STORAGE_KEY = 'botProfiles'
 export const ORCA_BOT_STATE_STORAGE_KEY = 'orcaBotBridgeState'
 export const WEBHOOK_PROVISION_STORAGE_KEY = 'webhookAutomationState'
 export const LAST_CONNECTED_IDENTITY_STORAGE_KEY = 'lastConnectedIdentity'
@@ -294,23 +363,32 @@ declare module 'orca' {
   interface PluginRequests {
     getState: { input: { hostLocale: string } | undefined; output: BotState }
     saveLanguage: { input: { language: Language }; output: ActionResult }
-    startDeviceAuth: { output: DeviceAuthStartResult }
+    startDeviceAuth: { input: DeviceAuthStartInput | undefined; output: DeviceAuthStartResult }
     cancelDeviceAuth: { output: ActionResult }
-    saveToken: { input: { token: string }; output: ActionResult }
-    clearToken: { output: ActionResult }
-    saveServerUrl: { input: { serverUrl: string }; output: ActionResult }
-    connect: { output: ActionResult }
-    disconnect: { output: ActionResult }
+    saveToken: { input: { token: string; botId?: string }; output: ActionResult }
+    clearToken: { input: { botId?: string } | undefined; output: ActionResult }
+    saveServerUrl: { input: { serverUrl: string; botId?: string }; output: ActionResult }
+    connect: { input: { botId?: string } | undefined; output: ActionResult }
+    disconnect: { input: { botId?: string } | undefined; output: ActionResult }
     sendReply: {
-      input: { channelId: string; text: string; threadTs?: string | null }
+      input: { channelId: string; text: string; threadTs?: string | null; botId?: string }
       output: ReplyResult
     }
-    saveWebhookUrl: { input: { url: string }; output: ActionResult }
-    clearWebhookUrl: { output: ActionResult }
+    saveWebhookUrl: { input: { url: string; botId?: string }; output: ActionResult }
+    clearWebhookUrl: { input: { botId?: string } | undefined; output: ActionResult }
     saveAutoForward: { input: AutoForwardInput; output: ActionResult }
     listWorkspaces: { output: WorkspacesResult }
     listOrcaBots: { output: OrcaBotsResult }
-    provisionWebhookAutomation: { input: { botName?: string } | undefined; output: ProvisionWebhookResult }
+    provisionWebhookAutomation: {
+      input: { botName?: string; botId?: string } | undefined
+      output: ProvisionWebhookResult
+    }
+    addBot: { input: AddBotInput; output: BotMutationResult }
+    updateBot: { input: UpdateBotInput; output: BotMutationResult }
+    toggleBotEnabled: { input: { botId: string; enabled: boolean }; output: ActionResult }
+    reconnectBot: { input: { botId: string }; output: ActionResult }
+    deleteBot: { input: { botId: string }; output: ActionResult }
+    selectBot: { input: { botId: string }; output: ActionResult }
   }
   interface PluginPanelEvents {
     /** Posted to every open panel whenever the connection or the feed changes. */

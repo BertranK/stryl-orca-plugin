@@ -189,5 +189,158 @@ export default defineCheck({
         }
       }
     }
+  },
+  multiBotConnected: {
+    requests: {
+      getState: {
+        ...pending,
+        language: 'ko',
+        status: 'connected',
+        hasToken: true,
+        botDisplayName: 'Alpha Bot',
+        workspaceName: 'Alpha Team',
+        deviceAuth: null,
+        activeBotId: 'bot_alpha1234567890',
+        bots: [
+          {
+            id: 'bot_alpha1234567890',
+            label: 'Alpha Bot',
+            displayName: 'Alpha Bot',
+            botDisplayName: 'Alpha Bot',
+            workspaceName: 'Alpha Team',
+            avatarUrl: null,
+            enabled: true,
+            status: 'connected',
+            detail: null,
+            serverUrl: 'https://app.stryl.dev',
+            hasToken: true,
+            botUserId: 'U0ALPHA0001',
+            workspaceId: 'W0ALPHA',
+            autoForward: {
+              ...pending.autoForward,
+              mode: 'orca-bot',
+              orcaBotName: 'Stryl Manager',
+              reuseThreadSession: true,
+              overlappingWebhooks: [
+                {
+                  hookId: 'wh_demo',
+                  automationId: 'auto_demo',
+                  automationName: 'Duplicate Hook',
+                  state: 'live'
+                }
+              ]
+            }
+          },
+          {
+            id: 'bot_beta12345678901',
+            label: '',
+            displayName: 'Beta Ops',
+            botDisplayName: 'Beta Ops',
+            workspaceName: 'Beta Team',
+            avatarUrl: null,
+            enabled: false,
+            status: 'paused',
+            detail: null,
+            serverUrl: 'https://app.stryl.dev',
+            hasToken: true,
+            botUserId: 'U0BETA00002',
+            workspaceId: 'W0BETA',
+            autoForward: {
+              ...pending.autoForward,
+              mode: 'webhook',
+              orcaBotName: 'Ops Bot',
+              reuseThreadSession: true,
+              hasWebhookUrl: true
+            }
+          }
+        ],
+        feed: [
+          {
+            eventId: 'ev-mb-1',
+            event: 'mention',
+            workspaceId: 'W0ALPHA',
+            channelId: 'C1',
+            messageId: 'M1',
+            ts: '1765756800.000001',
+            threadTs: null,
+            senderId: 'U1',
+            senderName: 'Ada',
+            text: '@Alpha Bot check build',
+            botProfileId: 'bot_alpha1234567890',
+            botDisplayName: 'Alpha Bot',
+            createdAt: '2026-12-29T00:00:00Z',
+            receivedAt: 1765756800000
+          }
+        ]
+      },
+      listOrcaBots: {
+        ok: true,
+        bots: [
+          { name: 'Stryl Manager', agent: 'claude', paused: false, specialty: 'Main' },
+          { name: 'Ops Bot', agent: 'codex', paused: false, specialty: 'Ops' }
+        ]
+      }
+    }
+  },
+  multiBotMixedStates: {
+    requests: {
+      getState: {
+        ...pending,
+        language: 'en',
+        status: 'reconnecting',
+        hasToken: true,
+        botDisplayName: 'Bot One',
+        workspaceName: 'WS One',
+        deviceAuth: null,
+        activeBotId: 'bot_one123456789012',
+        bots: [
+          {
+            id: 'bot_one123456789012',
+            label: 'Bot One',
+            displayName: 'Bot One',
+            botDisplayName: 'Bot One',
+            workspaceName: 'WS One',
+            avatarUrl: null,
+            enabled: true,
+            status: 'reconnecting',
+            detail: '1006 Retrying in 2 s.',
+            serverUrl: 'https://app.stryl.dev',
+            hasToken: true,
+            botUserId: 'U0ONE000001',
+            workspaceId: 'W0ONE',
+            autoForward: {
+              ...pending.autoForward,
+              mode: 'orca-bot',
+              orcaBotName: 'Stryl Manager',
+              reuseThreadSession: false
+            }
+          },
+          {
+            id: 'bot_two123456789012',
+            label: 'Bot Two',
+            displayName: 'Bot Two',
+            botDisplayName: 'Bot Two',
+            workspaceName: 'WS Two',
+            avatarUrl: null,
+            enabled: true,
+            status: 'error',
+            detail: 'Connection error',
+            serverUrl: 'https://app.stryl.dev',
+            hasToken: true,
+            botUserId: 'U0TWO000002',
+            workspaceId: 'W0TWO',
+            autoForward: {
+              ...pending.autoForward,
+              mode: 'off',
+              reuseThreadSession: true
+            }
+          }
+        ]
+      },
+      listOrcaBots: {
+        ok: true,
+        bots: [{ name: 'Stryl Manager', agent: 'claude', paused: false, specialty: null }]
+      }
+    }
   }
 })

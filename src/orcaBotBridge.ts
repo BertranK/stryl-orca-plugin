@@ -53,6 +53,7 @@ export interface BridgeStorageLike {
 }
 
 export interface PersistedThreadChat {
+  botProfileId?: string
   botName: string
   workspaceId: string
   botUserId: string
@@ -87,8 +88,11 @@ export interface OrcaBotBridgeOptions {
 }
 
 export interface OrcaBotTurnInput {
+  botProfileId?: string | null
   botName: string
   botUserId?: string | null
+  reuseThreadSession?: boolean
+  allowLegacyFallback?: boolean
   item: FeedItem
   replyThreadTs: string | null
   timeoutMs?: number
@@ -160,8 +164,14 @@ function emptyState(): PersistedBridgeState {
   }
 }
 
-function threadChatStorageKey(botName: string, threadKey: string): string {
-  return `${botName.trim().toLowerCase()}\0${threadKey}`
+function threadChatStorageKey(
+  botName: string,
+  threadKey: string,
+  botProfileId?: string | null
+): string {
+  const pid = typeof botProfileId === 'string' ? botProfileId.trim() : ''
+  const base = `${botName.trim().toLowerCase()}\0${threadKey}`
+  return pid ? `${pid}\0${base}` : base
 }
 
 function asPlainObject(value: unknown): Record<string, unknown> | null {
@@ -293,7 +303,11 @@ function sanitizePersistedState(
       }
       const botName = entry.botName.trim()
       const threadKey = entry.threadKey.trim()
-      const canonicalKey = threadChatStorageKey(botName, threadKey)
+      const botProfileId =
+        typeof entry.botProfileId === 'string' && entry.botProfileId.trim()
+          ? entry.botProfileId.trim()
+          : undefined
+      const canonicalKey = threadChatStorageKey(botName, threadKey, botProfileId)
       if (canonicalKey !== rawKey) mutated = true
       const rawUpdatedAt =
         typeof entry.updatedAt === 'number' && Number.isFinite(entry.updatedAt) && entry.updatedAt > 0
@@ -317,6 +331,7 @@ function sanitizePersistedState(
         continue
       }
       state.threadChats[canonicalKey] = {
+        ...(botProfileId ? { botProfileId } : {}),
         botName,
         workspaceId,
         botUserId,
@@ -724,7 +739,9 @@ export function parseOrcaBotList(stdout: string): OrcaBotOption[] {
     const key = name.toLowerCase()
     if (seen.has(key)) continue
     seen.add(key)
+    const id = sanitizeSafeOrcaId(rec.id)
     out.push({
+      ...(id ? { id } : {}),
       name,
       agent: sanitizeDisplayLabel(rec.agent, 64),
       paused: rec.paused === true,
@@ -1037,6 +1054,9 @@ interface QueuedTurnEntry {
 
 interface ThreadQueue {
   key: string
+  botProfileId: string | null
+  reuseThreadSession: boolean
+  allowLegacyFallback: boolean
   botName: string
   workspaceId: string
   botUserId: string
@@ -1143,11 +1163,14 @@ export class OrcaBotBridge {
   private async lookupEntry(
     botName: string,
     threadKey: string,
-    legacyV1ThreadKey?: string | null
+    legacyV1ThreadKey?: string | null,
+    botProfileId?: string | null,
+    allowLegacyFallback = false
   ): Promise<{ key: string; entry: PersistedThreadChat; legacy: boolean } | null> {
     await this.load()
     const now = this.now()
-    const primaryKey = threadChatStorageKey(botName, threadKey)
+    const pid = typeof botProfileId === 'string' && botProfileId.trim() ? botProfileId.trim() : null
+    const primaryKey = threadChatStorageKey(botName, threadKey, pid)
     const primary = this.state.threadChats[primaryKey]
     if (primary) {
       if (primary.updatedAt > 0 && now - primary.updatedAt > this.threadChatTtlMs) {
@@ -1157,10 +1180,22 @@ export class OrcaBotBridge {
       }
       return { key: primaryKey, entry: primary, legacy: false }
     }
-    if (legacyV1ThreadKey) {
-      const legKey = threadChatStorageKey(botName, legacyV1ThreadKey)
+    if (pid && allowLegacyFallback) {
+      const unNamespacedKey = threadChatStorageKey(botName, threadKey, null)
+      const unNamespaced = this.state.threadChats[unNamespacedKey]
+      if (unNamespaced && !unNamespaced.botProfileId) {
+        if (unNamespaced.updatedAt > 0 && now - unNamespaced.updatedAt > this.threadChatTtlMs) {
+          delete this.state.threadChats[unNamespacedKey]
+          await this.save()
+          return null
+        }
+        return { key: unNamespacedKey, entry: unNamespaced, legacy: true }
+      }
+    }
+    if (legacyV1ThreadKey && (!pid || allowLegacyFallback)) {
+      const legKey = threadChatStorageKey(botName, legacyV1ThreadKey, null)
       const legacy = this.state.threadChats[legKey]
-      if (legacy && legacy.botUserId === '') {
+      if (legacy && !legacy.botProfileId && legacy.botUserId === '') {
         if (legacy.updatedAt > 0 && now - legacy.updatedAt > this.threadChatTtlMs) {
           delete this.state.threadChats[legKey]
           await this.save()
@@ -1175,23 +1210,29 @@ export class OrcaBotBridge {
   async hasTrackedThread(
     botName: string,
     threadKey: string,
-    legacyV1ThreadKey?: string | null
+    legacyV1ThreadKey?: string | null,
+    botProfileId?: string | null,
+    allowLegacyFallback = false
   ): Promise<boolean> {
     if (!isValidOrcaBotName(botName)) return false
-    return (await this.lookupEntry(botName, threadKey, legacyV1ThreadKey)) !== null
+    return (await this.lookupEntry(botName, threadKey, legacyV1ThreadKey, botProfileId, allowLegacyFallback)) !== null
   }
 
   async getThreadChat(
     botName: string,
     threadKey: string,
-    legacyV1ThreadKey?: string | null
+    legacyV1ThreadKey?: string | null,
+    botProfileId?: string | null,
+    allowLegacyFallback = false
   ): Promise<PersistedThreadChat | null> {
     if (!isValidOrcaBotName(botName)) return null
-    const found = await this.lookupEntry(botName, threadKey, legacyV1ThreadKey)
+    const found = await this.lookupEntry(botName, threadKey, legacyV1ThreadKey, botProfileId, allowLegacyFallback)
     return found?.entry ?? null
   }
 
   private async setThreadChat(params: {
+    botProfileId?: string | null
+    allowLegacyFallback?: boolean
     botName: string
     workspaceId: string
     botUserId: string
@@ -1203,14 +1244,25 @@ export class OrcaBotBridge {
     const safeChatId = normalizeOrcaChatId(params.chatId)
     if (!safeChatId || !isValidOrcaBotName(params.botName)) return
     const cleanBot = params.botName.trim()
-    const key = threadChatStorageKey(cleanBot, params.threadKey)
-    if (params.legacyV1ThreadKey) {
-      const legKey = threadChatStorageKey(cleanBot, params.legacyV1ThreadKey)
-      if (legKey !== key && this.state.threadChats[legKey]?.botUserId === '') {
+    const pid = typeof params.botProfileId === 'string' && params.botProfileId.trim()
+      ? params.botProfileId.trim()
+      : null
+    const key = threadChatStorageKey(cleanBot, params.threadKey, pid)
+    if (pid && params.allowLegacyFallback) {
+      const legacyPrimaryKey = threadChatStorageKey(cleanBot, params.threadKey, null)
+      if (legacyPrimaryKey !== key && !this.state.threadChats[legacyPrimaryKey]?.botProfileId) {
+        delete this.state.threadChats[legacyPrimaryKey]
+      }
+    }
+    if (params.legacyV1ThreadKey && (!pid || params.allowLegacyFallback)) {
+      const legKey = threadChatStorageKey(cleanBot, params.legacyV1ThreadKey, null)
+      const legacy = this.state.threadChats[legKey]
+      if (legKey !== key && legacy && !legacy.botProfileId && legacy.botUserId === '') {
         delete this.state.threadChats[legKey]
       }
     }
     this.state.threadChats[key] = {
+      ...(pid ? { botProfileId: pid } : {}),
       botName: cleanBot,
       workspaceId: params.workspaceId,
       botUserId: params.botUserId,
@@ -1223,13 +1275,22 @@ export class OrcaBotBridge {
     await this.save()
   }
 
-  private async deleteThreadChatsByChatId(botName: string, chatId: string): Promise<void> {
+  private async deleteThreadChatsByChatId(
+    botName: string,
+    chatId: string,
+    botProfileId?: string | null
+  ): Promise<void> {
     const lowerBot = botName.trim().toLowerCase()
     const normalizedId = normalizeOrcaChatId(chatId)
+    const targetPid = typeof botProfileId === 'string' ? botProfileId.trim() : ''
     if (!normalizedId) return
     let removed = false
     for (const [key, entry] of Object.entries(this.state.threadChats)) {
-      if (entry.botName.toLowerCase() === lowerBot && entry.chatId === normalizedId) {
+      if (
+        (entry.botProfileId ?? '') === targetPid &&
+        entry.botName.toLowerCase() === lowerBot &&
+        entry.chatId === normalizedId
+      ) {
         delete this.state.threadChats[key]
         removed = true
       }
@@ -1238,28 +1299,186 @@ export class OrcaBotBridge {
   }
 
   /**
-   * Removes persisted session mappings and aborts queued turns strictly for `(workspaceId, botUserId)`.
+   * Moves legacy un-namespaced thread sessions into `botProfileId`'s namespace without
+   * touching entries owned by other profiles or other `(workspaceId, botUserId)` pairs.
+   */
+  async migrateLegacyEntriesToProfile(
+    botProfileId: string,
+    scope?: { workspaceId?: string | null; botUserId?: string | null } | null
+  ): Promise<number> {
+    const pid = typeof botProfileId === 'string' ? botProfileId.trim() : ''
+    if (!pid) return 0
+    const ws =
+      typeof scope?.workspaceId === 'string' &&
+      scope.workspaceId.trim() &&
+      scope.workspaceId.trim() !== 'default'
+        ? scope.workspaceId.trim()
+        : null
+    const bot =
+      typeof scope?.botUserId === 'string' &&
+      scope.botUserId.trim() &&
+      scope.botUserId.trim() !== 'default'
+        ? scope.botUserId.trim()
+        : null
+    await this.load()
+    let migrated = 0
+    for (const [rawKey, entry] of Object.entries({ ...this.state.threadChats })) {
+      if (entry.botProfileId) continue
+      const matchesScope = Boolean(ws && bot && entry.workspaceId === ws && entry.botUserId === bot)
+      const isLegacyV1 = entry.botUserId === ''
+      if (!matchesScope && !isLegacyV1) continue
+      const nextKey = threadChatStorageKey(entry.botName, entry.threadKey, pid)
+      const existing = this.state.threadChats[nextKey]
+      if (nextKey !== rawKey) {
+        delete this.state.threadChats[rawKey]
+      }
+      if (!existing || entry.updatedAt >= existing.updatedAt) {
+        this.state.threadChats[nextKey] = {
+          ...entry,
+          botProfileId: pid
+        }
+      }
+      migrated += 1
+    }
+    if (migrated > 0) {
+      await this.save()
+    }
+    return migrated
+  }
+
+  /**
+   * Migrates thread session mappings owned by `fromBotProfileId` into `toBotProfileId`.
+   * Aborts queued turns for the retiring profile and preserves the newer entry on conflict.
+   */
+  async migrateProfileEntries(
+    fromBotProfileId: string,
+    toBotProfileId: string
+  ): Promise<{ migratedCount: number; preservedConflicts: number }> {
+    const fromId = typeof fromBotProfileId === 'string' ? fromBotProfileId.trim() : ''
+    const toId = typeof toBotProfileId === 'string' ? toBotProfileId.trim() : ''
+    if (!fromId || !toId || fromId === toId) {
+      return { migratedCount: 0, preservedConflicts: 0 }
+    }
+    await this.load()
+    let migratedCount = 0
+    let preservedConflicts = 0
+    let mutated = false
+    for (const [rawKey, entry] of Object.entries({ ...this.state.threadChats })) {
+      if (entry.botProfileId !== fromId) continue
+      const nextKey = threadChatStorageKey(entry.botName, entry.threadKey, toId)
+      const existing = this.state.threadChats[nextKey]
+      if (nextKey !== rawKey) {
+        delete this.state.threadChats[rawKey]
+      }
+      mutated = true
+      if (!existing) {
+        this.state.threadChats[nextKey] = {
+          ...entry,
+          botProfileId: toId
+        }
+        migratedCount += 1
+      } else {
+        preservedConflicts += 1
+        if (entry.updatedAt > existing.updatedAt) {
+          this.state.threadChats[nextKey] = {
+            ...entry,
+            botProfileId: toId
+          }
+          migratedCount += 1
+        }
+      }
+    }
+    for (const [queueKey, queue] of this.threadQueues.entries()) {
+      if (queue.botProfileId === fromId) {
+        this.abortAndClearQueue(queue, 'Bot merged')
+        this.threadQueues.delete(queueKey)
+      }
+    }
+    if (mutated) {
+      await this.save()
+    }
+    return { migratedCount, preservedConflicts }
+  }
+
+  /**
+   * Removes persisted session mappings and aborts queued turns strictly for `botProfileId`.
+   */
+  async cleanupForBotProfile(
+    botProfileId: string,
+    legacyScope?: { workspaceId?: string | null; botUserId?: string | null } | null
+  ): Promise<DeletedBotThreadCleanupResult> {
+    const pid = typeof botProfileId === 'string' ? botProfileId.trim() : ''
+    if (!pid) return { removedCount: 0, removedKeys: [] }
+    const ws =
+      typeof legacyScope?.workspaceId === 'string' &&
+      legacyScope.workspaceId.trim() &&
+      legacyScope.workspaceId.trim() !== 'default'
+        ? legacyScope.workspaceId.trim()
+        : null
+    const bot =
+      typeof legacyScope?.botUserId === 'string' &&
+      legacyScope.botUserId.trim() &&
+      legacyScope.botUserId.trim() !== 'default'
+        ? legacyScope.botUserId.trim()
+        : null
+    await this.load()
+    const removedKeys: string[] = []
+    for (const [key, entry] of Object.entries(this.state.threadChats)) {
+      const matchesProfile = entry.botProfileId === pid
+      const matchesUnNamespacedLegacy = Boolean(
+        !entry.botProfileId && ws && bot && entry.workspaceId === ws && entry.botUserId === bot
+      )
+      if (matchesProfile || matchesUnNamespacedLegacy) {
+        delete this.state.threadChats[key]
+        removedKeys.push(key)
+      }
+    }
+    for (const [queueKey, queue] of this.threadQueues.entries()) {
+      if (queue.botProfileId === pid) {
+        this.abortAndClearQueue(queue, 'Bot removed')
+        this.threadQueues.delete(queueKey)
+      }
+    }
+    if (removedKeys.length > 0) {
+      await this.save()
+    }
+    return { removedCount: removedKeys.length, removedKeys }
+  }
+
+  /**
+   * Removes persisted session mappings and aborts queued turns strictly for `(workspaceId, botUserId)`
+   * (and `botProfileId` when provided so sibling profiles remain completely isolated).
    * Fails closed if either scope identifier is missing or `default`.
    */
   async cleanupForDeletedBot(params: {
     workspaceId: string
     botUserId: string
+    botProfileId?: string | null
   }): Promise<DeletedBotThreadCleanupResult> {
     const ws = typeof params.workspaceId === 'string' ? params.workspaceId.trim() : ''
     const bot = typeof params.botUserId === 'string' ? params.botUserId.trim() : ''
     if (!ws || !bot || ws === 'default' || bot === 'default') {
       return { removedCount: 0, removedKeys: [] }
     }
+    const pid = typeof params.botProfileId === 'string' && params.botProfileId.trim()
+      ? params.botProfileId.trim()
+      : null
     await this.load()
     const removedKeys: string[] = []
     for (const [key, entry] of Object.entries(this.state.threadChats)) {
-      if (entry.workspaceId === ws && entry.botUserId === bot) {
+      const matches = pid
+        ? entry.botProfileId === pid || (!entry.botProfileId && entry.workspaceId === ws && entry.botUserId === bot)
+        : entry.workspaceId === ws && entry.botUserId === bot
+      if (matches) {
         delete this.state.threadChats[key]
         removedKeys.push(key)
       }
     }
     for (const [queueKey, queue] of this.threadQueues.entries()) {
-      if (queue.workspaceId === ws && queue.botUserId === bot) {
+      const matchesQueue = pid
+        ? queue.botProfileId === pid
+        : queue.workspaceId === ws && queue.botUserId === bot
+      if (matchesQueue) {
         this.abortAndClearQueue(queue, 'Bot deleted')
         this.threadQueues.delete(queueKey)
       }
@@ -1605,9 +1824,11 @@ export class OrcaBotBridge {
     batchItems: FeedItem[]
     subject: string
     continuationNotice: boolean
+    persistSession?: boolean
     signal: AbortSignal
   }): Promise<OrcaBotTurnResult> {
     const { queue, batchItems, subject, continuationNotice, signal } = params
+    const persistSession = params.persistSession !== false
     const batchId = randomUUID()
     const retryRequestId = randomUUID()
     const body = wrapOrcaBotBatchPrompt(batchItems, {
@@ -1653,26 +1874,34 @@ export class OrcaBotBridge {
     if (!chatId) {
       throw new Error('orca orchestration send --chat new --full did not return a chat session ID')
     }
-    await this.setThreadChat({
-      botName: queue.botName,
-      workspaceId: queue.workspaceId,
-      botUserId: queue.botUserId,
-      threadKey: queue.threadKey,
-      legacyV1ThreadKey: queue.legacyV1ThreadKey,
-      chatId,
-      subject
-    })
+    if (persistSession) {
+      await this.setThreadChat({
+        botProfileId: queue.botProfileId,
+        allowLegacyFallback: queue.allowLegacyFallback,
+        botName: queue.botName,
+        workspaceId: queue.workspaceId,
+        botUserId: queue.botUserId,
+        threadKey: queue.threadKey,
+        legacyV1ThreadKey: queue.legacyV1ThreadKey,
+        chatId,
+        subject
+      })
+    }
     const allMindmap = batchItems.every((item) => item.event === 'mindmap.trigger')
     const output = await this.pollTurnOneReply({ chatId, batchId, allMindmap, signal })
-    await this.setThreadChat({
-      botName: queue.botName,
-      workspaceId: queue.workspaceId,
-      botUserId: queue.botUserId,
-      threadKey: queue.threadKey,
-      legacyV1ThreadKey: queue.legacyV1ThreadKey,
-      chatId,
-      subject
-    })
+    if (persistSession) {
+      await this.setThreadChat({
+        botProfileId: queue.botProfileId,
+        allowLegacyFallback: queue.allowLegacyFallback,
+        botName: queue.botName,
+        workspaceId: queue.workspaceId,
+        botUserId: queue.botUserId,
+        threadKey: queue.threadKey,
+        legacyV1ThreadKey: queue.legacyV1ThreadKey,
+        chatId,
+        subject
+      })
+    }
     return {
       ok: true,
       output,
@@ -1693,7 +1922,7 @@ export class OrcaBotBridge {
     const open = await this.isChatOpen(queue.botName, existing.chatId, signal)
     if (!open) {
       this.log?.(`orca-bot chat closed/missing for ${queue.botName}; recreating new chat`)
-      await this.deleteThreadChatsByChatId(queue.botName, existing.chatId)
+      await this.deleteThreadChatsByChatId(queue.botName, existing.chatId, queue.botProfileId)
       return this.executeNewChatTurn({
         queue,
         batchItems,
@@ -1751,7 +1980,7 @@ export class OrcaBotBridge {
         }
         if (isClosedOrMissingChatError(err.code, err.message)) {
           this.log?.(`orca-bot chat closed/missing on stdin send for ${queue.botName}; recreating new chat`)
-          await this.deleteThreadChatsByChatId(queue.botName, existing.chatId)
+          await this.deleteThreadChatsByChatId(queue.botName, existing.chatId, queue.botProfileId)
           return this.executeNewChatTurn({
             queue,
             batchItems,
@@ -1771,6 +2000,8 @@ export class OrcaBotBridge {
         signal
       })
       await this.setThreadChat({
+        botProfileId: queue.botProfileId,
+        allowLegacyFallback: queue.allowLegacyFallback,
         botName: queue.botName,
         workspaceId: queue.workspaceId,
         botUserId: queue.botUserId,
@@ -1812,7 +2043,7 @@ export class OrcaBotBridge {
       }
       if (isClosedOrMissingChatError(err.code, err.message)) {
         this.log?.(`orca-bot chat closed/missing on send for ${queue.botName}; recreating new chat`)
-        await this.deleteThreadChatsByChatId(queue.botName, existing.chatId)
+        await this.deleteThreadChatsByChatId(queue.botName, existing.chatId, queue.botProfileId)
         return this.executeNewChatTurn({
           queue,
           batchItems,
@@ -1888,7 +2119,7 @@ export class OrcaBotBridge {
       if (status === 'refused') {
         if (isClosedOrMissingChatError(reason, message)) {
           this.log?.(`orca-bot chat closed/missing on wait for ${queue.botName}; recreating new chat`)
-          await this.deleteThreadChatsByChatId(queue.botName, existing.chatId)
+          await this.deleteThreadChatsByChatId(queue.botName, existing.chatId, queue.botProfileId)
           return this.executeNewChatTurn({
             queue,
             batchItems,
@@ -1918,6 +2149,8 @@ export class OrcaBotBridge {
       signal
     })
     await this.setThreadChat({
+      botProfileId: queue.botProfileId,
+      allowLegacyFallback: queue.allowLegacyFallback,
       botName: queue.botName,
       workspaceId: queue.workspaceId,
       botUserId: queue.botUserId,
@@ -2094,29 +2327,42 @@ export class OrcaBotBridge {
         let result: OrcaBotTurnResult
         try {
           primaryEntry.onTurnStarted?.(batchItems)
-          const existing = await this.lookupEntry(
-            queue.botName,
-            queue.threadKey,
-            queue.legacyV1ThreadKey
-          )
           const subject = buildOrcaChatSubject(primaryItem, queue.threadKey)
-          if (existing) {
-            result = await this.executeExistingChatTurn({
-              queue,
-              existing: existing.entry,
-              batchItems,
-              subject,
-              turnDeadlineMs,
-              signal: controller.signal
-            })
-          } else {
+          if (!queue.reuseThreadSession) {
             result = await this.executeNewChatTurn({
               queue,
               batchItems,
               subject,
               continuationNotice: false,
+              persistSession: false,
               signal: controller.signal
             })
+          } else {
+            const existing = await this.lookupEntry(
+              queue.botName,
+              queue.threadKey,
+              queue.legacyV1ThreadKey,
+              queue.botProfileId,
+              queue.allowLegacyFallback
+            )
+            if (existing) {
+              result = await this.executeExistingChatTurn({
+                queue,
+                existing: existing.entry,
+                batchItems,
+                subject,
+                turnDeadlineMs,
+                signal: controller.signal
+              })
+            } else {
+              result = await this.executeNewChatTurn({
+                queue,
+                batchItems,
+                subject,
+                continuationNotice: false,
+                signal: controller.signal
+              })
+            }
           }
         } catch (err) {
           if (timedOut || (err instanceof Error && err.name === 'TurnTimeoutError')) {
@@ -2169,6 +2415,12 @@ export class OrcaBotBridge {
     }
 
     const botName = input.botName.trim()
+    const botProfileId =
+      typeof input.botProfileId === 'string' && input.botProfileId.trim()
+        ? input.botProfileId.trim()
+        : null
+    const reuseThreadSession = input.reuseThreadSession !== false
+    const allowLegacyFallback = input.allowLegacyFallback === true
     const workspaceId = (input.item.workspaceId || 'default').trim() || 'default'
     const botUserId =
       typeof input.botUserId === 'string' && input.botUserId.trim()
@@ -2176,13 +2428,16 @@ export class OrcaBotBridge {
         : 'default'
     const threadKey = buildCanonicalThreadKey(input.item, botUserId)
     const legacyV1ThreadKey = buildLegacyV1ThreadKey(input.item)
-    const queueKey = threadChatStorageKey(botName, threadKey)
+    const queueKey = threadChatStorageKey(botName, threadKey, botProfileId)
     const timeoutMs = Math.max(100, Math.min(1_800_000, input.timeoutMs ?? this.turnTimeoutMs))
 
     let queue = this.threadQueues.get(queueKey)
     if (!queue) {
       queue = {
         key: queueKey,
+        botProfileId,
+        reuseThreadSession,
+        allowLegacyFallback,
         botName,
         workspaceId,
         botUserId,
@@ -2196,6 +2451,9 @@ export class OrcaBotBridge {
         activeController: null
       }
       this.threadQueues.set(queueKey, queue)
+    } else {
+      queue.reuseThreadSession = reuseThreadSession
+      queue.allowLegacyFallback = allowLegacyFallback
     }
 
     return new Promise<OrcaBotTurnResult>((resolve) => {

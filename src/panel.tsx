@@ -1,9 +1,10 @@
-// Stryl Bot panel: Orca components, no build step. The worker (src/main.ts) owns the socket and
-// the token; this panel only hands a newly typed token over once and then forgets it.
+// Stryl Bot panel: Orca components, no build step. The worker (src/main.ts) owns the sockets and
+// tokens; this panel only hands a newly typed token/webhook URL over once and then forgets it.
 import {
   atom,
   env,
   Badge,
+  Box,
   Button,
   Callout,
   Card,
@@ -21,6 +22,7 @@ import {
   set,
   shell,
   Stack,
+  Switch,
   Text,
   Textarea,
   type PanelContext
@@ -28,6 +30,7 @@ import {
 import {
   AGENT_SELECTION_KINDS,
   AUTO_AGENT,
+  buildAvatarInitials,
   isRawUserId,
   parseChannelList,
   parseServerUrl,
@@ -39,7 +42,16 @@ import {
   type AutoForwardMode
 } from './config'
 import { isLanguage, nativeNames, resolveLocale, translate, type MessageKey } from './i18n'
-import type { AutoForwardState, BotState, ConnectionStatus, FeedItem, OrcaBotOption, WorkspaceOption } from './protocol'
+import type {
+  AutoForwardState,
+  BotProfileState,
+  BotState,
+  ConnectionStatus,
+  FeedItem,
+  OrcaBotOption,
+  WebhookProvisionAction,
+  WorkspaceOption
+} from './protocol'
 
 const state = atom<BotState | null>(null)
 const serverDraft = atom<string | null>(null)
@@ -51,10 +63,26 @@ const orcaBots = atom<OrcaBotOption[] | null>(null)
 const orcaBotsLoading = atom(false)
 const webhookProvisioning = atom(false)
 const webhookProvisionError = atom<string | null>(null)
+const webhookProvisionErrorsByBot = atom<Record<string, string | null>>({})
 const replyTo = atom<string | null>(null)
 const replyDraft = atom('')
 const notice = atom<{ tone: 'success' | 'danger'; text: string } | null>(null)
 const busy = atom(false)
+
+// Multi-bot management panel state
+const editingBotId = atom<string | null>(null)
+const confirmDeleteBotId = atom<string | null>(null)
+const showAddBot = atom(false)
+const addServerDraft = atom('https://app.stryl.dev')
+const addLabelDraft = atom('')
+const addTokenDraft = atom('')
+const feedBotFilter = atom('__all__')
+const labelDrafts = atom<Record<string, string>>({})
+const webhookDrafts = atom<Record<string, string>>({})
+const channelsDrafts = atom<Record<string, string>>({})
+const tokenDrafts = atom<Record<string, string>>({})
+
+const ALL_BOTS_FILTER = '__all__'
 
 function t(key: MessageKey, args?: Record<string, string | number>): string {
   return translate(resolveLocale(read(state)?.language, env.locale), key, args)
@@ -66,14 +94,30 @@ const tones: Record<ConnectionStatus, 'neutral' | 'accent' | 'success' | 'warnin
   connecting: 'accent',
   connected: 'success',
   reconnecting: 'warning',
+  paused: 'neutral',
   auth_failed: 'danger',
   error: 'danger'
+}
+
+function avatarBorder(status: ConnectionStatus): boolean | 'neutral' | 'accent' | 'success' | 'warning' | 'danger' {
+  if (status === 'connected') return 'success'
+  if (status === 'reconnecting') return 'warning'
+  if (status === 'connecting') return 'accent'
+  if (status === 'auth_failed' || status === 'error') return 'danger'
+  return true
+}
+
+function needsOrcaBotsList(next: BotState): boolean {
+  if (next.autoForward.mode === 'orca-bot' || next.autoForward.mode === 'webhook') return true
+  return (next.bots ?? []).some(
+    (bot) => bot.autoForward.mode === 'orca-bot' || bot.autoForward.mode === 'webhook'
+  )
 }
 
 async function refresh(): Promise<void> {
   const next = await plugin.request('getState', { hostLocale: env.locale })
   set(state, next)
-  if ((next.autoForward.mode === 'orca-bot' || next.autoForward.mode === 'webhook') && read(orcaBots) === null) {
+  if (needsOrcaBotsList(next) && read(orcaBots) === null) {
     void loadOrcaBots(true)
   }
 }
@@ -99,24 +143,109 @@ async function saveServer(): Promise<void> {
   if (ok) set(serverDraft, null)
 }
 
-async function saveToken(): Promise<void> {
+async function saveToken(botId?: string): Promise<void> {
+  if (botId) {
+    const currentDrafts = read(tokenDrafts)
+    const token = currentDrafts[botId] ?? ''
+    set(tokenDrafts, { ...currentDrafts, [botId]: '' })
+    await run(() => plugin.request('saveToken', { token, botId }), t('saved'))
+    return
+  }
   const token = read(tokenDraft)
-  // Clear the field before the round trip so the token never lingers in panel state.
   set(tokenDraft, '')
   await run(() => plugin.request('saveToken', { token }), t('saved'))
 }
 
-async function saveWebhook(): Promise<void> {
+async function saveWebhook(botId?: string): Promise<void> {
+  if (botId) {
+    const currentDrafts = read(webhookDrafts)
+    const url = currentDrafts[botId] ?? ''
+    set(webhookDrafts, { ...currentDrafts, [botId]: '' })
+    await run(() => plugin.request('saveWebhookUrl', { url, botId }), t('saved'))
+    return
+  }
   const url = read(webhookDraft)
-  // Like the token: the URL may hold a secret, so it leaves panel state before the round trip.
   set(webhookDraft, '')
   await run(() => plugin.request('saveWebhookUrl', { url }), t('saved'))
 }
 
-async function saveChannels(): Promise<void> {
+async function saveChannels(botId?: string): Promise<void> {
+  if (botId) {
+    const bot = read(state)?.bots?.find((entry) => entry.id === botId)
+    const currentDrafts = read(channelsDrafts)
+    const channels = currentDrafts[botId] ?? bot?.autoForward.channels.join(', ') ?? ''
+    const ok = await run(() => plugin.request('saveAutoForward', { botId, channels }), t('saved'))
+    if (ok) {
+      const next = { ...read(channelsDrafts) }
+      delete next[botId]
+      set(channelsDrafts, next)
+    }
+    return
+  }
   const channels = read(channelsDraft) ?? read(state)?.autoForward.channels.join(', ') ?? ''
   const ok = await run(() => plugin.request('saveAutoForward', { channels }), t('saved'))
   if (ok) set(channelsDraft, null)
+}
+
+async function saveBotLabel(bot: BotProfileState): Promise<void> {
+  const currentDrafts = read(labelDrafts)
+  const label = currentDrafts[bot.id] ?? bot.label
+  const ok = await run(() => plugin.request('updateBot', { botId: bot.id, label }), t('botUpdated'))
+  if (ok) {
+    const next = { ...read(labelDrafts) }
+    delete next[bot.id]
+    set(labelDrafts, next)
+  }
+}
+
+async function addBotWithToken(): Promise<void> {
+  const serverUrl = read(addServerDraft)
+  const label = read(addLabelDraft)
+  const token = read(addTokenDraft)
+  // Clear token from panel state immediately before crossing the worker boundary.
+  set(addTokenDraft, '')
+  const ok = await run(
+    () => plugin.request('addBot', { serverUrl, token, label }),
+    t('botAdded')
+  )
+  if (ok) {
+    set(addLabelDraft, '')
+    set(showAddBot, false)
+  }
+}
+
+async function startAddBotDeviceAuth(): Promise<void> {
+  const serverUrl = read(addServerDraft)
+  await run(async () => {
+    const started = await plugin.request('startDeviceAuth', { serverUrl, mode: 'add' })
+    if (started.ok && started.verificationUriComplete) {
+      void shell.openExternal(started.verificationUriComplete).catch(() => undefined)
+    }
+    return started
+  }, '')
+}
+
+async function startBotReauth(bot: BotProfileState): Promise<void> {
+  await run(async () => {
+    const started = await plugin.request('startDeviceAuth', {
+      serverUrl: bot.serverUrl,
+      botId: bot.id,
+      mode: 'reauth'
+    })
+    if (started.ok && started.verificationUriComplete) {
+      void shell.openExternal(started.verificationUriComplete).catch(() => undefined)
+    }
+    return started
+  }, '')
+}
+
+async function confirmDeleteBot(botId: string): Promise<void> {
+  const ok = await run(() => plugin.request('deleteBot', { botId }), t('botDeletedSuccess'))
+  if (ok) {
+    set(confirmDeleteBotId, null)
+    if (read(editingBotId) === botId) set(editingBotId, null)
+    if (read(feedBotFilter) === botId) set(feedBotFilter, ALL_BOTS_FILTER)
+  }
 }
 
 async function loadWorkspaces(): Promise<void> {
@@ -139,8 +268,11 @@ async function loadOrcaBots(quiet = false): Promise<void> {
     const result = await plugin.request('listOrcaBots')
     set(orcaBots, result.bots)
     if (!result.ok && !quiet) set(notice, { tone: 'danger', text: result.error ?? t('failed') })
-    if (!quiet && read(state)?.autoForward.mode === 'orca-bot') {
-      await refresh()
+    if (!quiet) {
+      const current = read(state)
+      if (current && needsOrcaBotsList(current)) {
+        await refresh()
+      }
     }
   } catch {
     set(orcaBots, [])
@@ -150,26 +282,42 @@ async function loadOrcaBots(quiet = false): Promise<void> {
   }
 }
 
-async function provisionWebhook(botName: string): Promise<void> {
+function webhookProvisionActionKey(action: WebhookProvisionAction | undefined): MessageKey {
+  if (action === 'reused') return 'webhookProvisionReused'
+  if (action === 'updated') return 'webhookProvisionUpdated'
+  return 'webhookProvisionCreated'
+}
+
+async function provisionWebhook(botName: string, botId?: string): Promise<void> {
   if (!botName || read(webhookProvisioning)) return
   set(webhookProvisioning, true)
-  set(webhookProvisionError, null)
+  if (botId) {
+    set(webhookProvisionErrorsByBot, { ...read(webhookProvisionErrorsByBot), [botId]: null })
+  } else {
+    set(webhookProvisionError, null)
+  }
   try {
-    const result = await plugin.request('provisionWebhookAutomation', { botName })
+    const result = await plugin.request('provisionWebhookAutomation', botId ? { botName, botId } : { botName })
     if (result.ok && result.automation) {
-      const key: MessageKey =
-        result.action === 'reused'
-          ? 'webhookProvisionReused'
-          : result.action === 'updated'
-            ? 'webhookProvisionUpdated'
-            : 'webhookProvisionCreated'
-      set(notice, { tone: 'success', text: t(key, { name: result.automation.automationName }) })
+      set(notice, { tone: 'success', text: t(webhookProvisionActionKey(result.action), { name: result.automation.automationName }) })
+    } else if (botId) {
+      set(webhookProvisionErrorsByBot, {
+        ...read(webhookProvisionErrorsByBot),
+        [botId]: result.error ?? t('webhookProvisionFailed')
+      })
     } else {
       set(webhookProvisionError, result.error ?? t('webhookProvisionFailed'))
     }
     await refresh()
   } catch {
-    set(webhookProvisionError, t('webhookProvisionFailed'))
+    if (botId) {
+      set(webhookProvisionErrorsByBot, {
+        ...read(webhookProvisionErrorsByBot),
+        [botId]: t('webhookProvisionFailed')
+      })
+    } else {
+      set(webhookProvisionError, t('webhookProvisionFailed'))
+    }
   } finally {
     set(webhookProvisioning, false)
   }
@@ -178,7 +326,13 @@ async function provisionWebhook(botName: string): Promise<void> {
 async function sendReply(item: FeedItem): Promise<void> {
   const text = read(replyDraft)
   const ok = await run(
-    () => plugin.request('sendReply', { channelId: item.channelId, text, threadTs: resolveEventThreadTs(item) }),
+    () =>
+      plugin.request('sendReply', {
+        channelId: item.channelId,
+        text,
+        threadTs: resolveEventThreadTs(item),
+        ...(item.botProfileId ? { botId: item.botProfileId } : {})
+      }),
     t('sent')
   )
   if (ok) {
@@ -187,13 +341,12 @@ async function sendReply(item: FeedItem): Promise<void> {
   }
 }
 
-async function openStryl(): Promise<void> {
-  const parsed = parseServerUrl(read(state)?.serverUrl ?? '')
+async function openStryl(targetUrl?: string): Promise<void> {
+  const parsed = parseServerUrl(targetUrl ?? read(state)?.serverUrl ?? '')
   if (!parsed.ok) {
     set(notice, { tone: 'danger', text: t(parsed.error) })
     return
   }
-  // Only ever from this button's press: Orca refuses openExternal without a gesture.
   await shell.openExternal(parsed.baseUrl).catch(() => undefined)
 }
 
@@ -206,9 +359,6 @@ async function startDeviceAuth(): Promise<void> {
       set(serverDraft, null)
     }
     const started = await plugin.request('startDeviceAuth')
-    // Same press as "Connect with Stryl": open the approval page from the link the worker just
-    // returned, before any state refresh, so it stays inside Orca's press window. If Orca refuses
-    // (window passed, consent cancelled), "Open Stryl approval page" stays as the fallback.
     if (started.ok && started.verificationUriComplete) {
       void shell.openExternal(started.verificationUriComplete).catch(() => undefined)
     }
@@ -222,8 +372,6 @@ function sameServer(a: string, b: string): boolean {
   return left.ok && right.ok ? left.baseUrl === right.baseUrl : a.trim() === b.trim()
 }
 
-// One primary action: a saved token that has not been rejected reconnects directly, anything
-// else (no token, revoked token, a new server URL, or relinking while online) starts approval.
 function reusesSavedToken(current: BotState, live: boolean): boolean {
   const draft = read(serverDraft)
   const serverChanged = draft !== null && !sameServer(draft, current.serverUrl)
@@ -232,7 +380,6 @@ function reusesSavedToken(current: BotState, live: boolean): boolean {
 
 async function linkOrConnect(current: BotState, live: boolean): Promise<void> {
   if (reusesSavedToken(current, live)) {
-    // An equivalent edit (say a trailing slash) changes nothing worth saving.
     set(serverDraft, null)
     await run(() => plugin.request('connect'), t('connecting'))
     return
@@ -259,6 +406,25 @@ function Approval({ current }: { current: BotState }) {
   )
 }
 
+function BotAvatar({ name, status }: { name: string; status: ConnectionStatus }) {
+  return (
+    <Box
+      width={36}
+      height={36}
+      radius="md"
+      border={avatarBorder(status)}
+      background="muted"
+      align="center"
+      justify="center"
+      shrink={false}
+    >
+      <Text weight="semibold" size="sm">
+        {buildAvatarInitials(name)}
+      </Text>
+    </Box>
+  )
+}
+
 export function setup(ctx: PanelContext): void {
   ctx.subscriptions.push(plugin.on('stateChanged', (next) => {
     if (next.language !== read(state)?.language) set(notice, null)
@@ -267,14 +433,51 @@ export function setup(ctx: PanelContext): void {
   void refresh().catch(() => set(notice, { tone: 'danger', text: t('failed') }))
 }
 
-function FeedList({ feed }: { feed: FeedItem[] }) {
-  if (feed.length === 0) {
+function resolveFeedBotName(entry: FeedItem, bots: readonly BotProfileState[] | undefined): string | null {
+  if (entry.botProfileId && bots) {
+    const matched = bots.find((b) => b.id === entry.botProfileId)
+    if (matched) return matched.displayName
+  }
+  const storedName = sanitizeDisplayLabel(entry.botDisplayName, 80)
+  return storedName && !isRawUserId(storedName) ? storedName : null
+}
+
+function FeedList({ feed, bots }: { feed: FeedItem[]; bots?: readonly BotProfileState[] }) {
+  const activeFilter = read(feedBotFilter)
+  const effectiveFilter =
+    bots && activeFilter !== ALL_BOTS_FILTER && bots.some((b) => b.id === activeFilter)
+      ? activeFilter
+      : ALL_BOTS_FILTER
+  const visibleFeed =
+    effectiveFilter === ALL_BOTS_FILTER
+      ? feed
+      : feed.filter((entry) => entry.botProfileId === effectiveFilter)
+
+  const filterControl = bots && bots.length > 0 ? (
+    <Select
+      label={t('feedBotFilter')}
+      value={effectiveFilter}
+      options={[
+        { value: ALL_BOTS_FILTER, label: t('allBots') },
+        ...bots.map((bot) => ({ value: bot.id, label: bot.displayName }))
+      ]}
+      onChange={(next) => {
+        set(feedBotFilter, next)
+        set(replyTo, null)
+      }}
+    />
+  ) : null
+
+  if (visibleFeed.length === 0) {
     return (
-      <EmptyState
-        icon="bell"
-        title={t('empty')}
-        description={t('emptyHint')}
-      />
+      <Stack gap="sm">
+        {filterControl}
+        <EmptyState
+          icon="bell"
+          title={t('empty')}
+          description={t('emptyHint')}
+        />
+      </Stack>
     )
   }
   const senderLabel = (entry: FeedItem): string => {
@@ -282,28 +485,35 @@ function FeedList({ feed }: { feed: FeedItem[] }) {
     return cleaned && !isRawUserId(cleaned) ? cleaned : t('unknownSender')
   }
   const selected = read(replyTo)
-  const item = feed.find((entry) => entry.eventId === selected) ?? null
+  const item = visibleFeed.find((entry) => entry.eventId === selected) ?? null
   return (
     <Stack gap="sm">
+      {filterControl}
       <List label={t('feed')}>
-        {feed.map((entry) => (
-          <ListItem
-            title={t(
-              entry.event === 'dm'
-                ? 'dm'
-                : entry.event === 'thread_reply'
-                  ? 'threadReply'
-                  : entry.event === 'mindmap.trigger'
-                    ? 'mindmapTrigger'
-                    : 'mention',
-              { name: senderLabel(entry) }
-            )}
-            description={entry.text.length > 140 ? `${entry.text.slice(0, 139)}…` : entry.text}
-            icon={entry.event === 'dm' ? 'agent' : 'bell'}
-            current={entry.eventId === selected}
-            onPress={() => set(replyTo, entry.eventId === selected ? null : entry.eventId)}
-          />
-        ))}
+        {visibleFeed.map((entry, idx) => {
+          const botName = bots ? resolveFeedBotName(entry, bots) : null
+          return (
+            <ListItem
+              key={`${entry.botProfileId ?? 'legacy'}:${entry.eventId}:${idx}`}
+              title={t(
+                entry.event === 'dm'
+                  ? 'dm'
+                  : entry.event === 'thread_reply'
+                    ? 'threadReply'
+                    : entry.event === 'mindmap.trigger'
+                      ? 'mindmapTrigger'
+                      : 'mention',
+                { name: senderLabel(entry) }
+              )}
+              description={entry.text.length > 140 ? `${entry.text.slice(0, 139)}…` : entry.text}
+              icon={entry.event === 'dm' ? 'agent' : 'bell'}
+              current={entry.eventId === selected}
+              onPress={() => set(replyTo, entry.eventId === selected ? null : entry.eventId)}
+            >
+              {botName ? <Badge tone="neutral">{botName}</Badge> : null}
+            </ListItem>
+          )
+        })}
       </List>
       {item ? (
         <Stack gap="xs">
@@ -386,41 +596,90 @@ function LastForward({ bridge }: { bridge: AutoForwardState }) {
   )
 }
 
-function BridgeCard({ bridge, isBusy }: { bridge: AutoForwardState; isBusy: boolean }) {
-  const webhookText = read(webhookDraft)
-  const webhookCheck = webhookText.trim() ? parseWebhookUrl(webhookText) : null
-  const channels = read(channelsDraft) ?? bridge.channels.join(', ')
-  const channelsOk = parseChannelList(channels) !== null
+function OrcaBotSelector({
+  value,
+  options,
+  noBotSelected,
+  isBusy,
+  botLoading,
+  onSelectBot,
+  provisionButton
+}: {
+  value: string
+  options: { value: string; label: string }[]
+  noBotSelected: string
+  isBusy: boolean
+  botLoading: boolean
+  onSelectBot: (orcaBotName: string) => unknown
+  provisionButton?: { disabled: boolean; label: string; onPress: () => unknown }
+}) {
+  return (
+    <>
+      <Select
+        label={t('orcaBotLabel')}
+        value={value || noBotSelected}
+        options={options}
+        disabled={isBusy}
+        onChange={(next) => onSelectBot(next === noBotSelected ? '' : next)}
+      />
+      <Row gap={provisionButton ? 'xs' : undefined}>
+        <Button size="sm" variant="outline" icon="refresh" disabled={isBusy || botLoading} onPress={() => loadOrcaBots(false)}>
+          {t('loadOrcaBots')}
+        </Button>
+        {provisionButton ? (
+          <Button size="sm" icon="zap" disabled={provisionButton.disabled} onPress={provisionButton.onPress}>
+            {provisionButton.label}
+          </Button>
+        ) : null}
+      </Row>
+    </>
+  )
+}
+
+function buildWorkspaceOptions(agentWorkspaceId: string): { focused: string; options: { value: string; label: string }[] } {
   const loaded = read(workspaces)
-  const workspaceOptions = (loaded ?? []).map((ws) => ({
+  const options = (loaded ?? []).map((ws) => ({
     value: ws.id,
     label: [ws.project, ws.name, ws.branch && ws.branch !== ws.name ? ws.branch : null]
       .filter(Boolean)
       .join(' · ')
       .slice(0, 200)
   }))
-  if (bridge.agentWorkspaceId && !workspaceOptions.some((option) => option.value === bridge.agentWorkspaceId)) {
-    workspaceOptions.unshift({ value: bridge.agentWorkspaceId, label: t('savedWorkspace') })
+  if (agentWorkspaceId && !options.some((option) => option.value === agentWorkspaceId)) {
+    options.unshift({ value: agentWorkspaceId, label: t('savedWorkspace') })
   }
-  // Keep the panel-only value distinct even if a host workspace has the same ID.
   let focused = '__focused__'
-  while (workspaceOptions.some((option) => option.value === focused)) focused += '_'
-  workspaceOptions.unshift({ value: focused, label: t('focusedWorkspace') })
+  while (options.some((option) => option.value === focused)) focused += '_'
+  options.unshift({ value: focused, label: t('focusedWorkspace') })
+  return { focused, options }
+}
+
+function buildOrcaBotOptions(currentName: string): { noBotSelected: string; options: { value: string; label: string }[]; loadedBots: OrcaBotOption[] | null } {
   const loadedBots = read(orcaBots)
-  const botLoading = read(orcaBotsLoading)
-  const botOptions = (loadedBots ?? []).map((bot) => {
+  const options = (loadedBots ?? []).map((bot) => {
     const meta = [bot.agent, bot.paused ? t('orcaBotPaused') : null].filter(Boolean).join(', ')
     return {
       value: bot.name,
       label: meta ? `${bot.name} (${meta})` : bot.name
     }
   })
-  if (bridge.orcaBotName && !botOptions.some((option) => option.value === bridge.orcaBotName)) {
-    botOptions.unshift({ value: bridge.orcaBotName, label: bridge.orcaBotName })
+  if (currentName && !options.some((option) => option.value === currentName)) {
+    options.unshift({ value: currentName, label: currentName })
   }
   let noBotSelected = '__none__'
-  while (botOptions.some((option) => option.value === noBotSelected)) noBotSelected += '_'
-  botOptions.unshift({ value: noBotSelected, label: t('selectOrcaBot') })
+  while (options.some((option) => option.value === noBotSelected)) noBotSelected += '_'
+  options.unshift({ value: noBotSelected, label: t('selectOrcaBot') })
+  return { noBotSelected, options, loadedBots }
+}
+
+function BridgeCard({ bridge, isBusy }: { bridge: AutoForwardState; isBusy: boolean }) {
+  const webhookText = read(webhookDraft)
+  const webhookCheck = webhookText.trim() ? parseWebhookUrl(webhookText) : null
+  const channels = read(channelsDraft) ?? bridge.channels.join(', ')
+  const channelsOk = parseChannelList(channels) !== null
+  const { focused, options: workspaceOptions } = buildWorkspaceOptions(bridge.agentWorkspaceId)
+  const { noBotSelected, options: botOptions, loadedBots } = buildOrcaBotOptions(bridge.orcaBotName)
+  const botLoading = read(orcaBotsLoading)
   return (
     <Card
       title={t('bridge')}
@@ -443,23 +702,14 @@ function BridgeCard({ bridge, isBusy }: { bridge: AutoForwardState; isBusy: bool
         />
         {bridge.mode === 'orca-bot' ? (
           <Stack gap="xs">
-            <Select
-              label={t('orcaBotLabel')}
-              value={bridge.orcaBotName || noBotSelected}
+            <OrcaBotSelector
+              value={bridge.orcaBotName}
               options={botOptions}
-              disabled={isBusy}
-              onChange={(value) =>
-                run(
-                  () => plugin.request('saveAutoForward', { orcaBotName: value === noBotSelected ? '' : value }),
-                  t('saved')
-                )
-              }
+              noBotSelected={noBotSelected}
+              isBusy={isBusy}
+              botLoading={botLoading}
+              onSelectBot={(orcaBotName) => run(() => plugin.request('saveAutoForward', { orcaBotName }), t('saved'))}
             />
-            <Row>
-              <Button size="sm" variant="outline" icon="refresh" disabled={isBusy || botLoading} onPress={() => loadOrcaBots(false)}>
-                {t('loadOrcaBots')}
-              </Button>
-            </Row>
             <Text muted size="xs">
               {loadedBots !== null && loadedBots.length === 0
                 ? t('noOrcaBots')
@@ -481,32 +731,22 @@ function BridgeCard({ bridge, isBusy }: { bridge: AutoForwardState; isBusy: bool
         ) : null}
         {bridge.mode === 'webhook' ? (
           <Stack gap="xs">
-            <Select
-              label={t('orcaBotLabel')}
-              value={bridge.orcaBotName || noBotSelected}
+            <OrcaBotSelector
+              value={bridge.orcaBotName}
               options={botOptions}
-              disabled={isBusy}
-              onChange={(value) => {
+              noBotSelected={noBotSelected}
+              isBusy={isBusy}
+              botLoading={botLoading}
+              onSelectBot={(orcaBotName) => {
                 set(webhookProvisionError, null)
-                return run(
-                  () => plugin.request('saveAutoForward', { orcaBotName: value === noBotSelected ? '' : value }),
-                  t('saved')
-                )
+                return run(() => plugin.request('saveAutoForward', { orcaBotName }), t('saved'))
+              }}
+              provisionButton={{
+                disabled: isBusy || read(webhookProvisioning) || !bridge.orcaBotName,
+                label: read(webhookProvisioning) ? t('webhookProvisioning') : t('webhookProvisionBtn'),
+                onPress: () => provisionWebhook(bridge.orcaBotName)
               }}
             />
-            <Row gap="xs">
-              <Button size="sm" variant="outline" icon="refresh" disabled={isBusy || botLoading} onPress={() => loadOrcaBots(false)}>
-                {t('loadOrcaBots')}
-              </Button>
-              <Button
-                size="sm"
-                icon="zap"
-                disabled={isBusy || read(webhookProvisioning) || !bridge.orcaBotName}
-                onPress={() => provisionWebhook(bridge.orcaBotName)}
-              >
-                {read(webhookProvisioning) ? t('webhookProvisioning') : t('webhookProvisionBtn')}
-              </Button>
-            </Row>
             {loadedBots !== null && loadedBots.length === 0 ? (
               <Text muted size="xs">
                 {t('noOrcaBots')} {t('webhookFallbackHint')}
@@ -517,14 +757,9 @@ function BridgeCard({ bridge, isBusy }: { bridge: AutoForwardState; isBusy: bool
               bridge.webhookAutomation.botName.toLowerCase() === bridge.orcaBotName.toLowerCase()) ? (
               <Callout
                 tone={bridge.hasWebhookUrl ? 'success' : 'accent'}
-                title={t(
-                  bridge.webhookAutomation.action === 'reused'
-                    ? 'webhookProvisionReused'
-                    : bridge.webhookAutomation.action === 'updated'
-                      ? 'webhookProvisionUpdated'
-                      : 'webhookProvisionCreated',
-                  { name: bridge.webhookAutomation.automationName }
-                )}
+                title={t(webhookProvisionActionKey(bridge.webhookAutomation.action), {
+                  name: bridge.webhookAutomation.automationName
+                })}
               >
                 <Text size="xs">{t('webhookCopyUrlGuide')}</Text>
               </Callout>
@@ -551,7 +786,7 @@ function BridgeCard({ bridge, isBusy }: { bridge: AutoForwardState; isBusy: bool
             />
             {webhookCheck && !webhookCheck.ok ? <Text tone="danger" size="xs">{t(webhookCheck.error)}</Text> : null}
             <Row gap="xs">
-              <Button size="sm" disabled={isBusy || !webhookCheck?.ok} onPress={saveWebhook}>
+              <Button size="sm" disabled={isBusy || !webhookCheck?.ok} onPress={() => saveWebhook()}>
                 {t('saveHook')}
               </Button>
               <Button
@@ -627,7 +862,7 @@ function BridgeCard({ bridge, isBusy }: { bridge: AutoForwardState; isBusy: bool
                   onSubmit={() => saveChannels()}
                 />
                 <Row>
-                  <Button size="sm" disabled={isBusy || !channelsOk || read(channelsDraft) === null} onPress={saveChannels}>
+                  <Button size="sm" disabled={isBusy || !channelsOk || read(channelsDraft) === null} onPress={() => saveChannels()}>
                     {t('saveChannels')}
                   </Button>
                 </Row>
@@ -641,11 +876,561 @@ function BridgeCard({ bridge, isBusy }: { bridge: AutoForwardState; isBusy: bool
   )
 }
 
+function BotSettingsEditor({ bot, isBusy }: { bot: BotProfileState; isBusy: boolean }) {
+  const bridge = bot.autoForward
+  const labelText = read(labelDrafts)[bot.id] ?? bot.label
+  const webhookText = read(webhookDrafts)[bot.id] ?? ''
+  const webhookCheck = webhookText.trim() ? parseWebhookUrl(webhookText) : null
+  const channels = read(channelsDrafts)[bot.id] ?? bridge.channels.join(', ')
+  const channelsOk = parseChannelList(channels) !== null
+  const tokenText = read(tokenDrafts)[bot.id] ?? ''
+  const provisionErr = read(webhookProvisionErrorsByBot)[bot.id] ?? null
+  const { focused, options: workspaceOptions } = buildWorkspaceOptions(bridge.agentWorkspaceId)
+  const { noBotSelected, options: botOptions, loadedBots } = buildOrcaBotOptions(bridge.orcaBotName)
+  const botLoading = read(orcaBotsLoading)
+
+  const handleSelectOrcaBot = (orcaBotName: string) => {
+    set(webhookProvisionErrorsByBot, { ...read(webhookProvisionErrorsByBot), [bot.id]: null })
+    const matched = (loadedBots ?? []).find((entry) => entry.name === orcaBotName)
+    return run(
+      () =>
+        plugin.request('updateBot', {
+          botId: bot.id,
+          orcaBotName,
+          orcaBotId: matched?.id ?? null
+        }),
+      t('botUpdated')
+    )
+  }
+
+  return (
+    <Stack gap="sm">
+      <Stack gap="xs">
+        <Input
+          label={t('botLabel')}
+          value={labelText}
+          placeholder={t('botLabelPlaceholder')}
+          maxLength={80}
+          disabled={isBusy}
+          onChange={(value) => set(labelDrafts, { ...read(labelDrafts), [bot.id]: value })}
+          onSubmit={() => saveBotLabel(bot)}
+        />
+        <Row>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={isBusy || (read(labelDrafts)[bot.id] === undefined)}
+            onPress={() => saveBotLabel(bot)}
+          >
+            {t('saveLabel')}
+          </Button>
+        </Row>
+      </Stack>
+      <Select
+        label={t('mode')}
+        value={bridge.mode}
+        options={(['orca-bot', 'agent', 'webhook', 'off'] as const).map((value) => ({ value, label: t(value) }))}
+        disabled={isBusy}
+        onChange={(value) => {
+          const nextMode = value as AutoForwardMode
+          set(webhookProvisionErrorsByBot, { ...read(webhookProvisionErrorsByBot), [bot.id]: null })
+          if ((nextMode === 'orca-bot' || nextMode === 'webhook') && read(orcaBots) === null) {
+            void loadOrcaBots(true)
+          }
+          return run(
+            () => plugin.request('updateBot', { botId: bot.id, autoForwardMode: nextMode }),
+            t('botUpdated')
+          )
+        }}
+      />
+      {bridge.mode === 'orca-bot' ? (
+        <Stack gap="xs">
+          <OrcaBotSelector
+            value={bridge.orcaBotName}
+            options={botOptions}
+            noBotSelected={noBotSelected}
+            isBusy={isBusy}
+            botLoading={botLoading}
+            onSelectBot={handleSelectOrcaBot}
+          />
+          <Switch
+            label={t('reuseThreadSession')}
+            checked={bridge.reuseThreadSession !== false}
+            disabled={isBusy}
+            onChange={(checked) =>
+              run(
+                () => plugin.request('updateBot', { botId: bot.id, reuseThreadSession: checked }),
+                t('botUpdated')
+              )
+            }
+          />
+          <Text muted size="xs">{t('reuseThreadSessionHint')}</Text>
+          {(bridge.overlappingWebhooks?.length ?? 0) > 0 ? (
+            <Callout tone="warning" title={t('orcaBotWebhookOverlapTitle')}>
+              <Text size="xs">
+                {t('orcaBotWebhookOverlapBody', {
+                  names: (bridge.overlappingWebhooks ?? []).map((hook) => hook.automationName).join(', ')
+                })}
+              </Text>
+              <Text muted size="xs">{t('orcaBotWebhookOverlapHint')}</Text>
+            </Callout>
+          ) : null}
+        </Stack>
+      ) : null}
+      {bridge.mode === 'agent' ? (
+        <Stack gap="xs">
+          <Select
+            label={t('workspace')}
+            value={bridge.agentWorkspaceId || focused}
+            options={workspaceOptions}
+            disabled={isBusy}
+            onChange={(value) =>
+              run(
+                () => plugin.request('updateBot', { botId: bot.id, agentWorkspaceId: value === focused ? '' : value }),
+                t('botUpdated')
+              )
+            }
+          />
+          <Row>
+            <Button size="sm" variant="outline" icon="refresh" disabled={isBusy} onPress={loadWorkspaces}>
+              {t('load')}
+            </Button>
+          </Row>
+          <Select
+            label={t('agentLabel')}
+            value={bridge.agentKind}
+            options={AGENT_SELECTION_KINDS.map((kind) => ({
+              value: kind,
+              label: kind === AUTO_AGENT ? t('agentAutoOption') : kind
+            }))}
+            disabled={isBusy}
+            onChange={(value) =>
+              run(
+                () => plugin.request('updateBot', { botId: bot.id, agentKind: value as AgentSelectionKind }),
+                t('botUpdated')
+              )
+            }
+          />
+          {bridge.agentKind === AUTO_AGENT ? (
+            <Text muted size="xs">{t('resolvedAgentHint', { agent: bridge.resolvedAgentKind })}</Text>
+          ) : null}
+        </Stack>
+      ) : null}
+      <Collapsible
+        title={t('webhookSection')}
+        defaultOpen={false}
+        description={bridge.hasWebhookUrl ? t('protected') : undefined}
+      >
+        <Stack gap="xs">
+          <OrcaBotSelector
+            value={bridge.orcaBotName}
+            options={botOptions}
+            noBotSelected={noBotSelected}
+            isBusy={isBusy}
+            botLoading={botLoading}
+            onSelectBot={handleSelectOrcaBot}
+            provisionButton={{
+              disabled: isBusy || read(webhookProvisioning) || !bridge.orcaBotName,
+              label: read(webhookProvisioning) ? t('webhookProvisioning') : t('webhookProvisionBtn'),
+              onPress: () => provisionWebhook(bridge.orcaBotName, bot.id)
+            }}
+          />
+          {bridge.webhookAutomation &&
+          (!bridge.orcaBotName ||
+            bridge.webhookAutomation.botName.toLowerCase() === bridge.orcaBotName.toLowerCase()) ? (
+            <Callout
+              tone={bridge.hasWebhookUrl ? 'success' : 'accent'}
+              title={t(webhookProvisionActionKey(bridge.webhookAutomation.action), {
+                name: bridge.webhookAutomation.automationName
+              })}
+            >
+              <Text size="xs">{t('webhookCopyUrlGuide')}</Text>
+            </Callout>
+          ) : null}
+          {provisionErr ? (
+            <Callout tone="danger" title={t('webhookProvisionFailed')}>
+              <Text size="xs">{provisionErr}</Text>
+              <Text muted size="xs">{t('webhookFallbackHint')}</Text>
+            </Callout>
+          ) : null}
+          <Input
+            label={t('hookUrl')}
+            type="password"
+            value={webhookText}
+            placeholder={bridge.hasWebhookUrl ? t('replace') : 'https://…'}
+            invalid={webhookCheck !== null && !webhookCheck.ok}
+            onChange={(value) => set(webhookDrafts, { ...read(webhookDrafts), [bot.id]: value })}
+            onSubmit={() => saveWebhook(bot.id)}
+          />
+          {webhookCheck && !webhookCheck.ok ? <Text tone="danger" size="xs">{t(webhookCheck.error)}</Text> : null}
+          <Row gap="xs">
+            <Button size="sm" disabled={isBusy || !webhookCheck?.ok} onPress={() => saveWebhook(bot.id)}>
+              {t('saveHook')}
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              tone="danger"
+              disabled={isBusy || !bridge.hasWebhookUrl}
+              onPress={() => run(() => plugin.request('clearWebhookUrl', { botId: bot.id }), t('removed'))}
+            >
+              {t('clearHook')}
+            </Button>
+          </Row>
+        </Stack>
+      </Collapsible>
+      {bridge.mode !== 'off' ? (
+        <Stack gap="xs">
+          <Collapsible
+            title={t('channelsAdvanced')}
+            description={
+              bridge.channels.length > 0
+                ? t('channelsFiltered', { n: bridge.channels.length })
+                : t('allChannelsSummary')
+            }
+          >
+            <Stack gap="xs">
+              <Input
+                label={t('channels')}
+                value={channels}
+                placeholder={t('all')}
+                invalid={!channelsOk}
+                onChange={(value) => set(channelsDrafts, { ...read(channelsDrafts), [bot.id]: value })}
+                onSubmit={() => saveChannels(bot.id)}
+              />
+              <Row>
+                <Button
+                  size="sm"
+                  disabled={isBusy || !channelsOk || read(channelsDrafts)[bot.id] === undefined}
+                  onPress={() => saveChannels(bot.id)}
+                >
+                  {t('saveChannels')}
+                </Button>
+              </Row>
+            </Stack>
+          </Collapsible>
+          <LastForward bridge={bridge} />
+        </Stack>
+      ) : null}
+      <Collapsible
+        title={t('manual')}
+        description={bot.hasToken ? t('protected') : t('pasteToken')}
+      >
+        <Stack gap="xs">
+          <Button size="sm" variant="outline" disabled={isBusy} onPress={() => startBotReauth(bot)}>
+            {t('link')}
+          </Button>
+          <Input
+            label={t('token')}
+            type="password"
+            value={tokenText}
+            placeholder={bot.hasToken ? t('replace') : t('pasteToken')}
+            onChange={(value) => set(tokenDrafts, { ...read(tokenDrafts), [bot.id]: value })}
+            onSubmit={() => saveToken(bot.id)}
+          />
+          <Row gap="xs">
+            <Button size="sm" disabled={isBusy || tokenText.trim() === ''} onPress={() => saveToken(bot.id)}>
+              {t('saveToken')}
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              tone="danger"
+              disabled={isBusy || !bot.hasToken}
+              onPress={() => run(() => plugin.request('clearToken', { botId: bot.id }), t('removed'))}
+            >
+              {t('clearToken')}
+            </Button>
+          </Row>
+        </Stack>
+      </Collapsible>
+    </Stack>
+  )
+}
+
+function BotCard({ bot, isBusy }: { bot: BotProfileState; isBusy: boolean }) {
+  const isEditing = read(editingBotId) === bot.id
+  const isConfirmingDelete = read(confirmDeleteBotId) === bot.id
+  const hasOverlap =
+    bot.autoForward.mode === 'orca-bot' && (bot.autoForward.overlappingWebhooks?.length ?? 0) > 0
+  const workspaceName = sanitizeDisplayLabel(bot.workspaceName)
+  const modeSummary = bot.autoForward.orcaBotName
+    ? `${t(bot.autoForward.mode)} · ${bot.autoForward.orcaBotName}`
+    : t(bot.autoForward.mode)
+
+  return (
+    <Box key={bot.id} border padding="sm" radius="md" background="card" gap="xs">
+      <Row justify="between" align="center" gap="sm" wrap>
+        <Row gap="sm" align="center">
+          <BotAvatar name={bot.displayName} status={bot.status} />
+          <Stack gap="none">
+            <Text weight="semibold" size="sm">{bot.displayName}</Text>
+            <Text muted size="xs">
+              {workspaceName ? `${workspaceName} · ${modeSummary}` : modeSummary}
+            </Text>
+          </Stack>
+        </Row>
+        <Row gap="xs" wrap>
+          <Badge tone={tones[bot.status]}>{t(bot.status)}</Badge>
+          {hasOverlap ? <Badge tone="warning">{t('overlapBadge')}</Badge> : null}
+        </Row>
+      </Row>
+      {bot.detail ? (
+        <Text
+          tone={bot.status === 'auth_failed' || bot.status === 'error' ? 'danger' : 'warning'}
+          size="xs"
+        >
+          {bot.detail}
+        </Text>
+      ) : null}
+      <Row gap="xs" align="center" wrap>
+        <Switch
+          label={t('botEnabled')}
+          checked={bot.enabled}
+          disabled={isBusy}
+          onChange={(enabled) =>
+            run(() => plugin.request('toggleBotEnabled', { botId: bot.id, enabled }), '')
+          }
+        />
+        <Button
+          size="sm"
+          variant="outline"
+          icon="settings"
+          disabled={isBusy}
+          onPress={() => {
+            set(confirmDeleteBotId, null)
+            set(editingBotId, isEditing ? null : bot.id)
+          }}
+        >
+          {isEditing ? t('closeSettings') : t('editBot')}
+        </Button>
+        <Button
+          size="sm"
+          variant="outline"
+          icon="refresh"
+          disabled={isBusy || !bot.enabled || !bot.hasToken}
+          onPress={() => run(() => plugin.request('reconnectBot', { botId: bot.id }), t('connecting'))}
+        >
+          {t('reconnectBot')}
+        </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          tone="danger"
+          icon="delete"
+          disabled={isBusy}
+          onPress={() => set(confirmDeleteBotId, isConfirmingDelete ? null : bot.id)}
+        >
+          {t('deleteBot')}
+        </Button>
+      </Row>
+      {isConfirmingDelete ? (
+        <Callout tone="danger" title={t('deleteBotConfirmTitle', { name: bot.displayName })}>
+          <Stack gap="xs">
+            <Text size="xs">{t('deleteBotConfirmBody')}</Text>
+            <Row gap="xs">
+              <Button
+                size="sm"
+                tone="danger"
+                disabled={isBusy}
+                onPress={() => confirmDeleteBot(bot.id)}
+              >
+                {t('deleteBotConfirm')}
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={isBusy}
+                onPress={() => set(confirmDeleteBotId, null)}
+              >
+                {t('cancel')}
+              </Button>
+            </Row>
+          </Stack>
+        </Callout>
+      ) : null}
+      {isEditing ? <BotSettingsEditor bot={bot} isBusy={isBusy} /> : null}
+    </Box>
+  )
+}
+
+function AddBotSection({ current, isBusy }: { current: BotState; isBusy: boolean }) {
+  const serverText = read(addServerDraft)
+  const serverCheck = serverText.trim() ? parseServerUrl(serverText) : null
+  const labelText = read(addLabelDraft)
+  const tokenText = read(addTokenDraft)
+  const auth = current.deviceAuth?.status
+  const authorizing = auth === 'pending' || auth === 'saving'
+
+  return (
+    <Box border padding="sm" radius="md" background="muted" gap="sm">
+      <Row justify="between" align="center">
+        <Text weight="semibold" size="sm">{t('addBotTitle')}</Text>
+        <Button size="xs" variant="ghost" disabled={isBusy || authorizing} onPress={() => set(showAddBot, false)}>
+          {t('cancel')}
+        </Button>
+      </Row>
+      {auth === 'denied' ? <Text tone="danger" size="xs">{t('denied')}</Text> : null}
+      {auth === 'expired' ? <Text tone="warning" size="xs">{t('expired')}</Text> : null}
+      {auth === 'error' ? <Text tone="danger" size="xs">{t('authError')}</Text> : null}
+      {authorizing ? (
+        <Approval current={current} />
+      ) : (
+        <Stack gap="sm">
+          <Input
+            label={t('server')}
+            value={serverText}
+            placeholder="https://app.stryl.dev"
+            invalid={serverCheck !== null && !serverCheck.ok}
+            disabled={isBusy}
+            onChange={(value) => set(addServerDraft, value)}
+          />
+          {serverCheck && !serverCheck.ok ? <Text tone="danger" size="xs">{t(serverCheck.error)}</Text> : null}
+          <Button disabled={isBusy || !serverCheck?.ok} onPress={startAddBotDeviceAuth}>
+            {t('link')}
+          </Button>
+          <Collapsible title={t('manual')} description={t('pasteToken')}>
+            <Stack gap="xs">
+              <Input
+                label={t('botLabel')}
+                value={labelText}
+                placeholder={t('botLabelPlaceholder')}
+                maxLength={80}
+                disabled={isBusy}
+                onChange={(value) => set(addLabelDraft, value)}
+              />
+              <Input
+                label={t('token')}
+                type="password"
+                value={tokenText}
+                placeholder={t('pasteToken')}
+                disabled={isBusy}
+                onChange={(value) => set(addTokenDraft, value)}
+                onSubmit={addBotWithToken}
+              />
+              <Row>
+                <Button
+                  size="sm"
+                  disabled={isBusy || !serverCheck?.ok || tokenText.trim() === ''}
+                  onPress={addBotWithToken}
+                >
+                  {t('addBotWithToken')}
+                </Button>
+              </Row>
+            </Stack>
+          </Collapsible>
+        </Stack>
+      )}
+    </Box>
+  )
+}
+
+function MultiBotPanel({ current }: { current: BotState }) {
+  const bots = current.bots ?? []
+  const isBusy = read(busy)
+  const message = read(notice)
+  const enabledBots = bots.filter((b) => b.enabled)
+  const onlineCount = enabledBots.filter((b) => b.status === 'connected').length
+  const hasAuthFail = enabledBots.some((b) => b.status === 'auth_failed')
+  const hasIssue = enabledBots.some((b) => b.status === 'error' || b.status === 'reconnecting')
+  const headerTone: 'neutral' | 'accent' | 'success' | 'warning' | 'danger' =
+    bots.length === 0
+      ? 'warning'
+      : bots.length === 1
+        ? tones[bots[0].status]
+        : enabledBots.length === 0
+          ? 'neutral'
+          : hasAuthFail
+            ? 'danger'
+            : onlineCount === enabledBots.length
+              ? 'success'
+              : onlineCount > 0 || hasIssue
+                ? 'warning'
+                : 'neutral'
+  const headerLabel =
+    bots.length === 0
+      ? t('not_configured')
+      : bots.length === 1
+        ? t(bots[0].status)
+        : t('botsSummary', { online: onlineCount, total: enabledBots.length })
+  const auth = current.deviceAuth?.status
+  const authorizing = auth === 'pending' || auth === 'saving'
+  const addingOpen = read(showAddBot)
+
+  return (
+    <Stack gap="md">
+      <Row justify="between">
+        <Heading>Stryl Bot</Heading>
+        <Badge tone={headerTone}>{headerLabel}</Badge>
+      </Row>
+      <Select
+        label={t('language')}
+        value={current.language}
+        options={[
+          { value: 'auto', label: t('auto') },
+          ...Object.entries(nativeNames).map(([value, label]) => ({ value, label }))
+        ]}
+        disabled={isBusy}
+        onChange={(language) => {
+          if (isLanguage(language)) return run(() => plugin.request('saveLanguage', { language }), '')
+        }}
+      />
+      {message ? <Text tone={message.tone} size="sm">{message.text}</Text> : null}
+      <Card title={t('botsTitle')}>
+        <Stack gap="sm">
+          <Row gap="xs" wrap>
+            <Button
+              size="sm"
+              icon="add"
+              disabled={isBusy}
+              onPress={() => {
+                set(confirmDeleteBotId, null)
+                set(showAddBot, !addingOpen)
+              }}
+            >
+              {t('addBot')}
+            </Button>
+            <Button variant="ghost" size="sm" icon="open-external" disabled={!current.serverUrl} onPress={() => openStryl()}>
+              {t('open')}
+            </Button>
+          </Row>
+          {!addingOpen && auth === 'denied' ? <Text tone="danger" size="xs">{t('denied')}</Text> : null}
+          {!addingOpen && auth === 'expired' ? <Text tone="warning" size="xs">{t('expired')}</Text> : null}
+          {!addingOpen && auth === 'error' ? <Text tone="danger" size="xs">{t('authError')}</Text> : null}
+          {authorizing && !addingOpen ? <Approval current={current} /> : null}
+          {addingOpen ? <AddBotSection current={current} isBusy={isBusy} /> : null}
+          {bots.length === 0 ? (
+            <EmptyState
+              icon="bot"
+              title={t('noBotsYet')}
+              description={t('noBotsHint')}
+            />
+          ) : (
+            <Stack gap="sm">
+              {bots.map((bot) => (
+                <BotCard key={bot.id} bot={bot} isBusy={isBusy} />
+              ))}
+            </Stack>
+          )}
+        </Stack>
+      </Card>
+      <Card title={t('feed')}>
+        <FeedList feed={current.feed} bots={bots} />
+      </Card>
+    </Stack>
+  )
+}
+
 export default function Panel() {
   const current = read(state)
   if (!current) {
     return <Text muted>{read(notice)?.text ?? t('loading')}</Text>
   }
+  if (Array.isArray(current.bots)) {
+    return <MultiBotPanel current={current} />
+  }
+
+  // Legacy single-bot view preserved for older mocked state fixtures omitting `bots`.
   const view = { tone: tones[current.status], label: t(current.status) }
   const draft = read(serverDraft) ?? current.serverUrl
   const draftCheck = draft.trim() ? parseServerUrl(draft) : null
@@ -720,7 +1505,7 @@ export default function Panel() {
         >
           {t('disconnect')}
         </Button>
-        <Button variant="ghost" icon="open-external" disabled={!current.serverUrl} onPress={openStryl}>
+        <Button variant="ghost" icon="open-external" disabled={!current.serverUrl} onPress={() => openStryl()}>
           {t('open')}
         </Button>
       </Row>
@@ -739,7 +1524,7 @@ export default function Panel() {
             onSubmit={() => saveToken()}
           />
           <Row gap="xs">
-            <Button size="sm" disabled={isBusy || read(tokenDraft).trim() === ''} onPress={saveToken}>
+            <Button size="sm" disabled={isBusy || read(tokenDraft).trim() === ''} onPress={() => saveToken()}>
               {t('saveToken')}
             </Button>
             <Button
