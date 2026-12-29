@@ -504,6 +504,7 @@ test('4) orca-bot isolates thread_key namespaces per bot, respects reuseThreadSe
         }
       }
       if (args[0] === 'orchestration' && args[1] === 'send') {
+        assert.equal(args.includes('--retry-request'), false)
         const chatArg = args[args.indexOf('--chat') + 1]
         const chatId = chatArg === 'new' ? `chat_${++chatSeq}` : chatArg
         openChats.add(chatId)
@@ -519,6 +520,7 @@ test('4) orca-bot isolates thread_key namespaces per bot, respects reuseThreadSe
         }
       }
       if (args[0] === 'agent' && args[1] === 'send') {
+        assert.equal(args.includes('--retry-request'), false)
         const chatId = args[args.indexOf('--id') + 1].replace('orca_session_id:', '')
         const text = args[args.indexOf('--text') + 1]
         lastBatchByChat.set(chatId, extractBatchId(text))

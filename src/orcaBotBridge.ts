@@ -1830,7 +1830,6 @@ export class OrcaBotBridge {
     const { queue, batchItems, subject, continuationNotice, signal } = params
     const persistSession = params.persistSession !== false
     const batchId = randomUUID()
-    const retryRequestId = randomUUID()
     const body = wrapOrcaBotBatchPrompt(batchItems, {
       botName: queue.botName,
       threadKey: queue.threadKey,
@@ -1855,8 +1854,6 @@ export class OrcaBotBridge {
       subject,
       '--body-file',
       '-',
-      '--retry-request',
-      retryRequestId,
       '--full',
       '--json'
     ]
@@ -1906,7 +1903,7 @@ export class OrcaBotBridge {
       ok: true,
       output,
       chatId,
-      orcaMessageId: orcaMessageId ?? retryRequestId
+      orcaMessageId: orcaMessageId ?? batchId
     }
   }
 
@@ -1933,7 +1930,6 @@ export class OrcaBotBridge {
     }
 
     const batchId = randomUUID()
-    const retryRequestId = randomUUID()
     const allMindmap = batchItems.every((item) => item.event === 'mindmap.trigger')
     const promptBody = wrapOrcaBotBatchPrompt(batchItems, {
       botName: queue.botName,
@@ -1965,8 +1961,6 @@ export class OrcaBotBridge {
           subject,
           '--body-file',
           '-',
-          '--retry-request',
-          retryRequestId,
           '--full',
           '--json'
         ],
@@ -2014,7 +2008,7 @@ export class OrcaBotBridge {
         ok: true,
         output,
         chatId: existing.chatId,
-        orcaMessageId: orcaMessageId ?? retryRequestId
+        orcaMessageId: orcaMessageId ?? batchId
       }
     }
     const sendRes = await this.exec(
@@ -2028,8 +2022,6 @@ export class OrcaBotBridge {
         `orca_session_id:${existing.chatId}`,
         '--text',
         promptBody,
-        '--retry-request',
-        retryRequestId,
         '--json'
       ],
       { cwd: this.workdir, timeoutMs: 30_000, signal }

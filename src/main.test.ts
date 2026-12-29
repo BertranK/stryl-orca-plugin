@@ -2040,6 +2040,7 @@ test('orca-bot mode follows Option A + Item 1917 reply targets, session keys, ty
         }
       }
       if (args[0] === 'orchestration' && args[1] === 'send') {
+        assert.equal(args.includes('--retry-request'), false)
         if (failNextSend) {
           failNextSend = false
           return { code: 1, stdout: '', stderr: `orca send failed Bearer ${TOKEN}` }
@@ -2074,6 +2075,7 @@ test('orca-bot mode follows Option A + Item 1917 reply targets, session keys, ty
         }
       }
       if (args[0] === 'agent' && args[1] === 'send') {
+        assert.equal(args.includes('--retry-request'), false)
         if (failNextSend) {
           failNextSend = false
           return { code: 1, stdout: JSON.stringify({ ok: false, error: { code: 'bot_paused', message: `paused Bearer ${TOKEN}` } }), stderr: '' }

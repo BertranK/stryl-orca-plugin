@@ -243,6 +243,7 @@ test('Option A Turn 1 (--chat new --full + agent read poll) and Turn 2+ (bot cha
       assert.equal(args[args.indexOf('--from') + 1], 'stryl-bot')
       assert.ok(args.includes('--full'))
       assert.equal(args[args.indexOf('--body-file') + 1], '-')
+      assert.equal(args.includes('--retry-request'), false, 'initial orchestration send must not pass --retry-request')
       lastBatchId = extractBatchId(opts.stdin ?? '')
       return {
         code: 0,
@@ -274,6 +275,7 @@ test('Option A Turn 1 (--chat new --full + agent read poll) and Turn 2+ (bot cha
     }
     if (args[0] === 'agent' && args[1] === 'send') {
       assert.equal(args[args.indexOf('--id') + 1], 'orca_session_id:chat-uuid-1')
+      assert.equal(args.includes('--retry-request'), false, 'initial agent send must not pass --retry-request')
       lastBatchId = extractBatchId(args[args.indexOf('--text') + 1])
       return {
         code: 0,
@@ -387,6 +389,7 @@ test('Option A Turn 1 (--chat new --full + agent read poll) and Turn 2+ (bot cha
     assert.equal(r1.ok, true)
     if (r1.ok) {
       assert.equal(r1.chatId, 'chat-uuid-1')
+      assert.equal(r1.orcaMessageId, 'msg_turn1')
       assert.equal(r1.output, 'First answer [redacted]')
     }
     assert.equal(await bridge.hasTrackedThread('Stryl Manager', 'W1:U_BOT:C1:channel'), true)
@@ -400,6 +403,7 @@ test('Option A Turn 1 (--chat new --full + agent read poll) and Turn 2+ (bot cha
     assert.equal(r2.ok, true)
     if (r2.ok) {
       assert.equal(r2.chatId, 'chat-uuid-1')
+      assert.equal(r2.orcaMessageId, 'req-turn2')
       assert.equal(r2.output, 'Second fresh answer')
     }
 
@@ -911,6 +915,7 @@ test('Major #1: oversized XML-escaped Turn 2+ prompt falls back to orchestration
         stdinChatArg = args[args.indexOf('--chat') + 1] ?? ''
         assert.equal(args[args.indexOf('--body-file') + 1], '-')
         assert.ok(args.includes('--full'))
+        assert.equal(args.includes('--retry-request'), false, 'existing-chat stdin fallback orchestration send must not pass --retry-request')
         stdinLength = (opts.stdin ?? '').length
         stdinBatchId = extractBatchId(opts.stdin ?? '')
         return {
@@ -1189,4 +1194,187 @@ test('Minor #1: pollTurnOneReply fails fast on empty done after >10 tool calls w
   assert.ok(reads >= 3 && reads <= 6, `expected fast fail around 3 polls, got ${reads}`)
   assert.ok(elapsed < 1_000, `expected fast fail, took ${elapsed}ms`)
   bridge.dispose()
+})
+
+test('Retry replay regression: initial orchestration send, agent send, and oversized stdin fallback never pass --retry-request and keep orcaMessageId fallback', async () => {
+  const storage = createMemoryStorage()
+  const sendCalls: string[][] = []
+  let turn1BatchId = ''
+  let turn2BatchId = ''
+  let turn3BatchId = ''
+
+  const runExec: ExecWithStdinRunner = async (_bin, args, opts) => {
+    const isSend =
+      (args[0] === 'orchestration' && args[1] === 'send') ||
+      (args[0] === 'agent' && args[1] === 'send')
+    if (isSend) {
+      sendCalls.push([...args])
+      if (args.includes('--retry-request')) {
+        return {
+          code: 1,
+          stdout: JSON.stringify({
+            ok: false,
+            error: {
+              code: 'retry_not_replayable',
+              message: 'Mutation request has no receipt to replay'
+            }
+          }),
+          stderr: ''
+        }
+      }
+    }
+    if (args[0] === 'orchestration' && args[1] === 'send') {
+      const chatArg = args[args.indexOf('--chat') + 1]
+      const batchId = extractBatchId(opts.stdin ?? '')
+      if (chatArg === 'new') {
+        turn1BatchId = batchId
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            ok: true,
+            result: { message: { to_handle: 'orca_session_id:chat-retry-regression' } }
+          }),
+          stderr: ''
+        }
+      }
+      turn3BatchId = batchId
+      return {
+        code: 0,
+        stdout: JSON.stringify({
+          ok: true,
+          result: { message: { to_handle: `orca_session_id:${chatArg}` } }
+        }),
+        stderr: ''
+      }
+    }
+    if (args[0] === 'bot' && args[1] === 'chats') {
+      return {
+        code: 0,
+        stdout: JSON.stringify({
+          ok: true,
+          result: { chats: [{ id: 'chat-retry-regression', closed: false }] }
+        }),
+        stderr: ''
+      }
+    }
+    if (args[0] === 'agent' && args[1] === 'send') {
+      turn2BatchId = extractBatchId(args[args.indexOf('--text') + 1] ?? '')
+      return {
+        code: 0,
+        stdout: JSON.stringify({
+          ok: true,
+          result: { status: 'accepted', receipt: { requestId: 'req-retry-regression-t2' } }
+        }),
+        stderr: ''
+      }
+    }
+    if (args[0] === 'agent' && args[1] === 'wait') {
+      return {
+        code: 0,
+        stdout: JSON.stringify({ ok: true, result: { status: 'done', turn: 'own', outcome: 'success' } }),
+        stderr: ''
+      }
+    }
+    if (args[0] === 'agent' && args[1] === 'read') {
+      const activeBatchId = turn3BatchId || turn2BatchId || turn1BatchId
+      const text = turn3BatchId ? 'turn 3 stdin ok' : turn2BatchId ? 'turn 2 ok' : 'turn 1 ok'
+      return {
+        code: 0,
+        stdout: JSON.stringify({
+          ok: true,
+          result: {
+            state: 'done',
+            limited: false,
+            entries: [
+              { kind: 'message', role: 'user', text: `batch_id="${activeBatchId}"` },
+              { kind: 'message', role: 'assistant', text }
+            ]
+          }
+        }),
+        stderr: ''
+      }
+    }
+    return { code: 1, stdout: '', stderr: 'unexpected' }
+  }
+
+  const bridge = new OrcaBotBridge({
+    storage,
+    coalesceDebounceMs: 0,
+    pollIntervalMs: 10,
+    retryDelayMs: 5,
+    runExec
+  })
+  try {
+    const r1 = await bridge.runTurn({
+      botName: 'Manager',
+      botUserId: 'U_BOT',
+      item: makeItem({ eventId: 'e-retry-regression-1', text: 'hello turn 1' }),
+      replyThreadTs: null
+    })
+    assert.equal(r1.ok, true)
+    if (r1.ok) {
+      assert.equal(r1.chatId, 'chat-retry-regression')
+      assert.ok(turn1BatchId.length > 0)
+      assert.equal(r1.orcaMessageId, turn1BatchId)
+      assert.equal(r1.output, 'turn 1 ok')
+    }
+
+    const r2 = await bridge.runTurn({
+      botName: 'Manager',
+      botUserId: 'U_BOT',
+      item: makeItem({ eventId: 'e-retry-regression-2', text: 'hello turn 2', ts: '1700000000.000200' }),
+      replyThreadTs: null
+    })
+    assert.equal(r2.ok, true)
+    if (r2.ok) {
+      assert.equal(r2.chatId, 'chat-retry-regression')
+      assert.equal(r2.orcaMessageId, 'req-retry-regression-t2')
+      assert.equal(r2.output, 'turn 2 ok')
+    }
+  } finally {
+    bridge.dispose()
+  }
+
+  const oversizedBridge = new OrcaBotBridge({
+    storage,
+    coalesceDebounceMs: 30,
+    pollIntervalMs: 10,
+    retryDelayMs: 5,
+    runExec
+  })
+  try {
+    const p1 = oversizedBridge.enqueueTurn({
+      botName: 'Manager',
+      botUserId: 'U_BOT',
+      item: makeItem({ eventId: 'e-retry-regression-3a', text: '"'.repeat(2000), ts: '1700000000.000300' }),
+      replyThreadTs: null
+    })
+    const p2 = oversizedBridge.enqueueTurn({
+      botName: 'Manager',
+      botUserId: 'U_BOT',
+      item: makeItem({ eventId: 'e-retry-regression-3b', text: '<'.repeat(2000), ts: '1700000000.000301' }),
+      replyThreadTs: null
+    })
+    const p3 = oversizedBridge.enqueueTurn({
+      botName: 'Manager',
+      botUserId: 'U_BOT',
+      item: makeItem({ eventId: 'e-retry-regression-3c', text: '&'.repeat(2000), ts: '1700000000.000302' }),
+      replyThreadTs: null
+    })
+    const results = await Promise.all([p1, p2, p3])
+    assert.ok(turn3BatchId.length > 0)
+    for (const res of results) {
+      assert.equal(res.ok, true)
+      if (res.ok) {
+        assert.equal(res.chatId, 'chat-retry-regression')
+        assert.equal(res.orcaMessageId, turn3BatchId)
+        assert.equal(res.output, 'turn 3 stdin ok')
+      }
+    }
+  } finally {
+    oversizedBridge.dispose()
+  }
+
+  assert.equal(sendCalls.length, 3)
+  assert.ok(sendCalls.every((args) => !args.includes('--retry-request')))
 })
