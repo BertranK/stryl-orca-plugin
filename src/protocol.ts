@@ -192,6 +192,8 @@ export interface PendingAuth {
   verificationUriComplete: string
   expiresAt: number
   interval: number
+  orcaBotName?: string
+  orcaBotId?: string | null
 }
 
 export type DeviceAuthState = PendingAuth | { status: 'denied' | 'expired' | 'error' | 'saving' }
@@ -321,6 +323,8 @@ export interface DeviceAuthStartInput {
   serverUrl?: string
   botId?: string
   mode?: 'add' | 'reauth'
+  orcaBotName?: string
+  orcaBotId?: string | null
 }
 
 export interface LastConnectedIdentity {

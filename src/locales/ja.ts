@@ -161,5 +161,13 @@ export default {
   noBotsHint: "Stryl に接続するか、ボットトークンを入力して追加してください。",
   botAdded: "ボットを追加しました。",
   botUpdated: "ボット設定を更新しました。",
-  unconfiguredBot: "名称未設定のボット"
+  unconfiguredBot: "名称未設定のボット",
+  onboardingOrcaBotLabel: "1. ローカル Orca ボット",
+  orcaBotAlreadyLinked: "接続済み",
+  orcaBotDuplicateTitle: "接続済みの Orca ボット",
+  orcaBotDuplicateHint: "{bot} はすでに {names} に接続されています。続行すると新しい Stryl ボットもこの Orca ボットに接続されます。",
+  onboardingPickOrcaBotHint: "先にローカルの Orca ボットを選ぶとプロフィールが自動で引き継がれ、承認直後に自動返信が紐付けられます。未選択のまま手動設定も可能です。",
+  onboardingSelectedBotHint: "{bot} の名前とアバターを Stryl に提案し、承認完了と同時に自動返信を接続します。",
+  onboardingNoOrcaBotsFallback: "ローカルの Orca ボットが見つかりません。先に Stryl へ接続し、あとで手動設定することもできます。",
+  pendingBindingBot: "承認完了時に自動接続する Orca ボット: {bot}"
 } satisfies Messages

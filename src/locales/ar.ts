@@ -161,5 +161,13 @@ export default {
   noBotsHint: "أضف بوت Stryl عبر الاتصال بـ Stryl أو باستخدام رمز البوت.",
   botAdded: "تمت إضافة البوت.",
   botUpdated: "تم تحديث إعدادات البوت.",
-  unconfiguredBot: "بوت بدون اسم"
+  unconfiguredBot: "بوت بدون اسم",
+  onboardingOrcaBotLabel: "1. بوت Orca المحلي",
+  orcaBotAlreadyLinked: "مرتبط بالفعل",
+  orcaBotDuplicateTitle: "بوت Orca متصل بالفعل",
+  orcaBotDuplicateHint: "البوت {bot} مرتبط بالفعل بـ {names}. ستؤدي المتابعة إلى ربط بوت Stryl الجديد بهذا البوت أيضاً.",
+  onboardingPickOrcaBotHint: "اختر بوت Orca محلياً أولاً لملء الملف الشخصي وربط الردود تلقائياً. اتركه غير محدد للإعداد اليدوي.",
+  onboardingSelectedBotHint: "سيتم اقتراح اسم وصورة {bot} في Stryl، وسيتم ربط الرد التلقائي فور الموافقة.",
+  onboardingNoOrcaBotsFallback: "لم يتم العثور على بوتات Orca محلية. يمكنك الاتصال بـ Stryl الآن وضبط التوجيه يدوياً لاحقاً.",
+  pendingBindingBot: "ربط تلقائي ببوت Orca المحلي: {bot}"
 } satisfies Messages

@@ -73,7 +73,8 @@ const busy = atom(false)
 const editingBotId = atom<string | null>(null)
 const confirmDeleteBotId = atom<string | null>(null)
 const showAddBot = atom(false)
-const addServerDraft = atom('https://app.stryl.dev')
+const addServerDraft = atom<string | null>(null)
+const addOrcaBotName = atom('')
 const addLabelDraft = atom('')
 const addTokenDraft = atom('')
 const feedBotFilter = atom('__all__')
@@ -102,9 +103,11 @@ function applyIncomingState(next: BotState): void {
       addBotAuthPending = false
       if (read(showAddBot)) {
         set(showAddBot, false)
-        set(addLabelDraft, '')
-        set(addTokenDraft, '')
       }
+      set(addLabelDraft, '')
+      set(addTokenDraft, '')
+      set(addOrcaBotName, '')
+      set(addServerDraft, null)
     } else if (
       next.deviceAuth.status === 'denied' ||
       next.deviceAuth.status === 'expired' ||
@@ -143,6 +146,7 @@ function avatarBorder(status: ConnectionStatus): boolean | 'neutral' | 'accent' 
 }
 
 function needsOrcaBotsList(next: BotState): boolean {
+  if ((Array.isArray(next.bots) && next.bots.length === 0) || read(showAddBot)) return true
   if (next.autoForward.mode === 'orca-bot' || next.autoForward.mode === 'webhook') return true
   return (next.bots ?? []).some(
     (bot) => bot.autoForward.mode === 'orca-bot' || bot.autoForward.mode === 'webhook'
@@ -244,26 +248,86 @@ async function saveBotLabel(bot: BotProfileState): Promise<void> {
   }
 }
 
-async function addBotWithToken(): Promise<void> {
-  const serverUrl = read(addServerDraft)
+function resolveAddServerUrl(current: BotState): string {
+  const draft = read(addServerDraft)
+  if (draft !== null) return draft
+  if ((current.bots?.length ?? 0) === 0 && parseServerUrl(current.serverUrl).ok) {
+    return current.serverUrl
+  }
+  return 'https://app.stryl.dev'
+}
+
+function findSelectedOrcaBot(name: string): OrcaBotOption | undefined {
+  const clean = name.trim()
+  if (!clean) return undefined
+  return (read(orcaBots) ?? []).find((entry) => entry.name === clean)
+}
+
+function findLinkedProfilesForOrcaBot(
+  bots: readonly BotProfileState[],
+  orcaBot: Pick<OrcaBotOption, 'id' | 'name'>
+): BotProfileState[] {
+  const targetId = typeof orcaBot.id === 'string' && orcaBot.id.trim() ? orcaBot.id.trim() : null
+  const targetNameLower = orcaBot.name.trim().toLowerCase()
+  return bots.filter((bot) => {
+    const linkedId =
+      typeof bot.autoForward.orcaBotId === 'string' && bot.autoForward.orcaBotId.trim()
+        ? bot.autoForward.orcaBotId.trim()
+        : null
+    if (targetId && linkedId && targetId === linkedId) return true
+    const linkedNameLower = (bot.autoForward.orcaBotName ?? '').trim().toLowerCase()
+    return Boolean(targetNameLower && linkedNameLower && targetNameLower === linkedNameLower)
+  })
+}
+
+async function addBotWithToken(current: BotState): Promise<void> {
+  const serverUrl = resolveAddServerUrl(current)
   const label = read(addLabelDraft)
   const token = read(addTokenDraft)
+  const selectedName = read(addOrcaBotName).trim()
+  const matched = findSelectedOrcaBot(selectedName)
   // Clear token from panel state immediately before crossing the worker boundary.
   set(addTokenDraft, '')
   const ok = await run(
-    () => plugin.request('addBot', { serverUrl, token, label }),
+    () =>
+      plugin.request('addBot', {
+        serverUrl,
+        token,
+        label,
+        ...(selectedName
+          ? {
+              autoForwardMode: 'orca-bot' as const,
+              orcaBotName: selectedName,
+              orcaBotId: matched?.id ?? null,
+              reuseThreadSession: true
+            }
+          : {})
+      }),
     t('botAdded')
   )
   if (ok) {
     set(addLabelDraft, '')
+    set(addOrcaBotName, '')
+    set(addServerDraft, null)
     set(showAddBot, false)
   }
 }
 
-async function startAddBotDeviceAuth(): Promise<void> {
-  const serverUrl = read(addServerDraft)
+async function startAddBotDeviceAuth(current: BotState): Promise<void> {
+  const serverUrl = resolveAddServerUrl(current)
+  const selectedName = read(addOrcaBotName).trim()
+  const matched = findSelectedOrcaBot(selectedName)
   await run(async () => {
-    const started = await plugin.request('startDeviceAuth', { serverUrl, mode: 'add' })
+    const started = await plugin.request('startDeviceAuth', {
+      serverUrl,
+      mode: 'add',
+      ...(selectedName
+        ? {
+            orcaBotName: selectedName,
+            ...(matched?.id ? { orcaBotId: matched.id } : {})
+          }
+        : {})
+    })
     if (started.ok) {
       addBotAuthPending = true
       if (started.verificationUriComplete) {
@@ -450,6 +514,9 @@ function Approval({ current }: { current: BotState }) {
   return (
     <Stack gap="sm">
       <Heading>{auth.userCode}</Heading>
+      {auth.orcaBotName ? (
+        <Text size="xs" tone="accent">{t('pendingBindingBot', { bot: auth.orcaBotName })}</Text>
+      ) : null}
       <Text>{t('expires')} <RelativeTime at={auth.expiresAt} /></Text>
       <Button icon="open-external" onPress={() => shell.openExternal(auth.verificationUriComplete).catch(() => undefined)}>
         {t('approve')}
@@ -492,6 +559,9 @@ export function setup(ctx: PanelContext): void {
   refreshInFlight = null
   stateSeq = 0
   addBotAuthPending = false
+  set(showAddBot, false)
+  set(addOrcaBotName, '')
+  set(addServerDraft, null)
   ctx.subscriptions.push({
     dispose() {
       refreshInFlight = null
@@ -737,6 +807,34 @@ function buildOrcaBotOptions(currentName: string): { noBotSelected: string; opti
   })
   if (currentName && !options.some((option) => option.value === currentName)) {
     options.unshift({ value: currentName, label: currentName })
+  }
+  let noBotSelected = '__none__'
+  while (options.some((option) => option.value === noBotSelected)) noBotSelected += '_'
+  options.unshift({ value: noBotSelected, label: t('selectOrcaBot') })
+  return { noBotSelected, options, loadedBots }
+}
+
+function buildOnboardingOrcaBotOptions(
+  bots: readonly BotProfileState[],
+  selectedName: string
+): { noBotSelected: string; options: { value: string; label: string }[]; loadedBots: OrcaBotOption[] | null } {
+  const loadedBots = read(orcaBots)
+  const options = (loadedBots ?? []).map((bot) => {
+    const linked = findLinkedProfilesForOrcaBot(bots, bot)
+    const meta = [
+      bot.agent,
+      bot.paused ? t('orcaBotPaused') : null,
+      linked.length > 0 ? t('orcaBotAlreadyLinked') : null
+    ]
+      .filter(Boolean)
+      .join(', ')
+    return {
+      value: bot.name,
+      label: meta ? `${bot.name} (${meta})` : bot.name
+    }
+  })
+  if (selectedName && !options.some((option) => option.value === selectedName)) {
+    options.unshift({ value: selectedName, label: selectedName })
   }
   let noBotSelected = '__none__'
   while (options.some((option) => option.value === noBotSelected)) noBotSelected += '_'
@@ -1274,6 +1372,7 @@ function BotCard({ bot, isBusy }: { bot: BotProfileState; isBusy: boolean }) {
           disabled={isBusy}
           onPress={() => {
             set(confirmDeleteBotId, null)
+            if (!isEditing) set(showAddBot, false)
             set(editingBotId, isEditing ? null : bot.id)
           }}
         >
@@ -1329,11 +1428,33 @@ function BotCard({ bot, isBusy }: { bot: BotProfileState; isBusy: boolean }) {
   )
 }
 
-function AddBotSection({ current, isBusy }: { current: BotState; isBusy: boolean }) {
-  const serverText = read(addServerDraft)
+function AddBotSection({
+  current,
+  isBusy,
+  initial
+}: {
+  current: BotState
+  isBusy: boolean
+  initial: boolean
+}) {
+  const bots = current.bots ?? []
+  const serverText = resolveAddServerUrl(current)
   const serverCheck = serverText.trim() ? parseServerUrl(serverText) : null
   const labelText = read(addLabelDraft)
   const tokenText = read(addTokenDraft)
+  const selectedOrcaBotName = read(addOrcaBotName)
+  const { noBotSelected, options: botOptions, loadedBots } = buildOnboardingOrcaBotOptions(
+    bots,
+    selectedOrcaBotName
+  )
+  const botLoading = read(orcaBotsLoading)
+  const matchedOrcaBot = findSelectedOrcaBot(selectedOrcaBotName)
+  const linkedProfiles = selectedOrcaBotName
+    ? findLinkedProfilesForOrcaBot(bots, {
+        id: matchedOrcaBot?.id ?? null,
+        name: selectedOrcaBotName
+      })
+    : []
   const auth = current.deviceAuth?.status
   const authorizing = auth === 'pending' || auth === 'saving'
 
@@ -1341,17 +1462,21 @@ function AddBotSection({ current, isBusy }: { current: BotState; isBusy: boolean
     <Box border padding="sm" radius="md" background="muted" gap="sm">
       <Row justify="between" align="center">
         <Text weight="semibold" size="sm">{t('addBotTitle')}</Text>
-        <Button
-          size="xs"
-          variant="ghost"
-          disabled={isBusy || authorizing}
-          onPress={() => {
-            addBotAuthPending = false
-            set(showAddBot, false)
-          }}
-        >
-          {t('cancel')}
-        </Button>
+        {!initial ? (
+          <Button
+            size="xs"
+            variant="ghost"
+            disabled={isBusy || authorizing}
+            onPress={() => {
+              addBotAuthPending = false
+              set(addOrcaBotName, '')
+              set(addServerDraft, null)
+              set(showAddBot, false)
+            }}
+          >
+            {t('cancel')}
+          </Button>
+        ) : null}
       </Row>
       {auth === 'denied' ? <Text tone="danger" size="xs">{t('denied')}</Text> : null}
       {auth === 'expired' ? <Text tone="warning" size="xs">{t('expired')}</Text> : null}
@@ -1360,6 +1485,42 @@ function AddBotSection({ current, isBusy }: { current: BotState; isBusy: boolean
         <Approval current={current} />
       ) : (
         <Stack gap="sm">
+          <Stack gap="xs">
+            <Select
+              label={t('onboardingOrcaBotLabel')}
+              value={selectedOrcaBotName || noBotSelected}
+              options={botOptions}
+              disabled={isBusy}
+              onChange={(next) => set(addOrcaBotName, next === noBotSelected ? '' : next)}
+            />
+            <Row>
+              <Button
+                size="sm"
+                variant="outline"
+                icon="refresh"
+                disabled={isBusy || botLoading}
+                onPress={() => loadOrcaBots(false)}
+              >
+                {t('loadOrcaBots')}
+              </Button>
+            </Row>
+            {selectedOrcaBotName && linkedProfiles.length > 0 ? (
+              <Callout tone="warning" title={t('orcaBotDuplicateTitle')}>
+                <Text size="xs">
+                  {t('orcaBotDuplicateHint', {
+                    bot: selectedOrcaBotName,
+                    names: linkedProfiles.map((profile) => profile.displayName).join(', ')
+                  })}
+                </Text>
+              </Callout>
+            ) : selectedOrcaBotName ? (
+              <Text muted size="xs">{t('onboardingSelectedBotHint', { bot: selectedOrcaBotName })}</Text>
+            ) : loadedBots !== null && loadedBots.length === 0 ? (
+              <Text muted size="xs">{t('onboardingNoOrcaBotsFallback')}</Text>
+            ) : (
+              <Text muted size="xs">{t('onboardingPickOrcaBotHint')}</Text>
+            )}
+          </Stack>
           <Input
             label={t('server')}
             value={serverText}
@@ -1369,7 +1530,7 @@ function AddBotSection({ current, isBusy }: { current: BotState; isBusy: boolean
             onChange={(value) => set(addServerDraft, value)}
           />
           {serverCheck && !serverCheck.ok ? <Text tone="danger" size="xs">{t(serverCheck.error)}</Text> : null}
-          <Button disabled={isBusy || !serverCheck?.ok} onPress={startAddBotDeviceAuth}>
+          <Button disabled={isBusy || !serverCheck?.ok} onPress={() => startAddBotDeviceAuth(current)}>
             {t('link')}
           </Button>
           <Collapsible title={t('manual')} description={t('pasteToken')}>
@@ -1389,13 +1550,13 @@ function AddBotSection({ current, isBusy }: { current: BotState; isBusy: boolean
                 placeholder={t('pasteToken')}
                 disabled={isBusy}
                 onChange={(value) => set(addTokenDraft, value)}
-                onSubmit={addBotWithToken}
+                onSubmit={() => addBotWithToken(current)}
               />
               <Row>
                 <Button
                   size="sm"
                   disabled={isBusy || !serverCheck?.ok || tokenText.trim() === ''}
-                  onPress={addBotWithToken}
+                  onPress={() => addBotWithToken(current)}
                 >
                   {t('addBotWithToken')}
                 </Button>
@@ -1439,6 +1600,7 @@ function MultiBotPanel({ current }: { current: BotState }) {
   const auth = current.deviceAuth?.status
   const authorizing = auth === 'pending' || auth === 'saving'
   const addingOpen = read(showAddBot)
+  const addDrawerOpen = bots.length === 0 || addingOpen
 
   return (
     <Stack gap="md">
@@ -1462,39 +1624,44 @@ function MultiBotPanel({ current }: { current: BotState }) {
       <Card title={t('botsTitle')}>
         <Stack gap="sm">
           <Row gap="xs" wrap>
-            <Button
-              size="sm"
-              icon="add"
-              disabled={isBusy}
-              onPress={() => {
-                set(confirmDeleteBotId, null)
-                set(showAddBot, !addingOpen)
-              }}
-            >
-              {t('addBot')}
-            </Button>
+            {bots.length > 0 ? (
+              <Button
+                size="sm"
+                icon="add"
+                disabled={isBusy}
+                onPress={() => {
+                  const nextOpen = !addingOpen
+                  set(confirmDeleteBotId, null)
+                  if (nextOpen) {
+                    set(editingBotId, null)
+                    set(addOrcaBotName, '')
+                    set(addServerDraft, null)
+                    if (read(orcaBots) === null && !read(orcaBotsLoading)) {
+                      void loadOrcaBots(true)
+                    }
+                  }
+                  set(showAddBot, nextOpen)
+                }}
+              >
+                {t('addBot')}
+              </Button>
+            ) : null}
             <Button variant="ghost" size="sm" icon="open-external" disabled={!current.serverUrl} onPress={() => openStryl()}>
               {t('open')}
             </Button>
           </Row>
-          {!addingOpen && auth === 'denied' ? <Text tone="danger" size="xs">{t('denied')}</Text> : null}
-          {!addingOpen && auth === 'expired' ? <Text tone="warning" size="xs">{t('expired')}</Text> : null}
-          {!addingOpen && auth === 'error' ? <Text tone="danger" size="xs">{t('authError')}</Text> : null}
-          {authorizing && !addingOpen ? <Approval current={current} /> : null}
-          {addingOpen ? <AddBotSection current={current} isBusy={isBusy} /> : null}
-          {bots.length === 0 ? (
-            <EmptyState
-              icon="bot"
-              title={t('noBotsYet')}
-              description={t('noBotsHint')}
-            />
-          ) : (
+          {!addDrawerOpen && auth === 'denied' ? <Text tone="danger" size="xs">{t('denied')}</Text> : null}
+          {!addDrawerOpen && auth === 'expired' ? <Text tone="warning" size="xs">{t('expired')}</Text> : null}
+          {!addDrawerOpen && auth === 'error' ? <Text tone="danger" size="xs">{t('authError')}</Text> : null}
+          {authorizing && !addDrawerOpen ? <Approval current={current} /> : null}
+          {addDrawerOpen ? <AddBotSection current={current} isBusy={isBusy} initial={bots.length === 0} /> : null}
+          {bots.length > 0 ? (
             <Stack gap="sm">
               {bots.map((bot) => (
                 <BotCard key={bot.id} bot={bot} isBusy={isBusy} />
               ))}
             </Stack>
-          )}
+          ) : null}
         </Stack>
       </Card>
       <Card title={t('feed')}>

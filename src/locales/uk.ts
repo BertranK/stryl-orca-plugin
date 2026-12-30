@@ -161,5 +161,13 @@ export default {
   noBotsHint: "Додайте бота Stryl через «Підключити Stryl» або за токеном.",
   botAdded: "Бота додано.",
   botUpdated: "Налаштування бота оновлено.",
-  unconfiguredBot: "Бот без назви"
+  unconfiguredBot: "Бот без назви",
+  onboardingOrcaBotLabel: "1. Локальний бот Orca",
+  orcaBotAlreadyLinked: "вже прив'язано",
+  orcaBotDuplicateTitle: "Бот Orca вже підключено",
+  orcaBotDuplicateHint: "{bot} вже прив'язано до {names}. Продовження також прив'яже нового бота Stryl до цього бота Orca.",
+  onboardingPickOrcaBotHint: "Спочатку виберіть локального бота Orca, щоб підставити профіль і одразу прив'язати автовідповіді. Залиште порожнім для ручного налаштування.",
+  onboardingSelectedBotHint: "Ім'я та аватар {bot} будуть запропоновані у Stryl, а автовідповідь прив'яжеться одразу після схвалення.",
+  onboardingNoOrcaBotsFallback: "Локальних ботів Orca не знайдено. Ви все одно можете підключитися до Stryl зараз і налаштувати маршрутизацію вручну пізніше.",
+  pendingBindingBot: "Автоприв'язка до локального бота Orca: {bot}"
 } satisfies Messages

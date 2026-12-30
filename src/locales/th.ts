@@ -161,5 +161,13 @@ export default {
   noBotsHint: "เพิ่มบอท Stryl ด้วยปุ่มเชื่อมต่อกับ Stryl หรือใส่โทเคนบอท",
   botAdded: "เพิ่มบอทแล้ว",
   botUpdated: "อัปเดตการตั้งค่าบอทแล้ว",
-  unconfiguredBot: "บอทไม่มีชื่อ"
+  unconfiguredBot: "บอทไม่มีชื่อ",
+  onboardingOrcaBotLabel: "1. บอท Orca ในเครื่อง",
+  orcaBotAlreadyLinked: "เชื่อมต่อแล้ว",
+  orcaBotDuplicateTitle: "บอท Orca นี้เชื่อมต่ออยู่แล้ว",
+  orcaBotDuplicateHint: "{bot} เชื่อมต่อกับ {names} อยู่แล้ว หากดำเนินการต่อ บอท Stryl ใหม่จะถูกผูกกับบอท Orca นี้ด้วย",
+  onboardingPickOrcaBotHint: "เลือกบอท Orca ในเครื่องก่อนเพื่อกรอกโปรไฟล์ล่วงหน้าและผูกการตอบกลับอัตโนมัติ เว้นว่างไว้เพื่อตั้งค่าด้วยตนเอง",
+  onboardingSelectedBotHint: "ระบบจะแนะนำชื่อและรูปโปรไฟล์ของ {bot} ใน Stryl และผูกการตอบกลับอัตโนมัติทันทีเมื่ออนุมัติ",
+  onboardingNoOrcaBotsFallback: "ไม่พบบอท Orca ในเครื่อง คุณยังสามารถเชื่อมต่อ Stryl ได้ตอนนี้และตั้งค่าการส่งต่อด้วยตนเองภายหลัง",
+  pendingBindingBot: "ผูกอัตโนมัติกับบอท Orca ในเครื่อง: {bot}"
 } satisfies Messages

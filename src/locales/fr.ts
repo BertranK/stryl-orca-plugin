@@ -161,5 +161,13 @@ export default {
   noBotsHint: "Ajoutez un bot Stryl avec Se connecter à Stryl ou via un jeton.",
   botAdded: "Bot ajouté.",
   botUpdated: "Paramètres du bot mis à jour.",
-  unconfiguredBot: "Bot sans nom"
+  unconfiguredBot: "Bot sans nom",
+  onboardingOrcaBotLabel: "1. Bot Orca local",
+  orcaBotAlreadyLinked: "déjà lié",
+  orcaBotDuplicateTitle: "Bot Orca déjà connecté",
+  orcaBotDuplicateHint: "{bot} est déjà lié à {names}. Continuer associera aussi le nouveau bot Stryl à ce bot Orca.",
+  onboardingPickOrcaBotHint: "Sélectionnez d'abord un bot Orca local pour préremplir son profil et lier automatiquement les réponses. Laissez vide pour une configuration manuelle.",
+  onboardingSelectedBotHint: "Le nom et l'avatar de {bot} seront proposés dans Stryl, et la réponse automatique sera liée dès l'approbation.",
+  onboardingNoOrcaBotsFallback: "Aucun bot Orca local trouvé. Vous pouvez quand même connecter Stryl maintenant et configurer le routage manuellement plus tard.",
+  pendingBindingBot: "Liaison automatique au bot Orca local : {bot}"
 } satisfies Messages

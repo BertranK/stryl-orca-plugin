@@ -33,6 +33,7 @@ declare module 'node:fs/promises' {
   export interface StatsLike {
     readonly size: number
     isFile(): boolean
+    isDirectory?(): boolean
     isSymbolicLink(): boolean
   }
   export function lstat(path: string): Promise<StatsLike>
@@ -157,8 +158,10 @@ declare module 'node:http' {
 
 declare module 'node:os' {
   export function tmpdir(): string
+  export function homedir(): string
   const osDefault: {
     tmpdir: typeof tmpdir
+    homedir: typeof homedir
   }
   export default osDefault
 }

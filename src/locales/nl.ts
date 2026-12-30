@@ -161,5 +161,13 @@ export default {
   noBotsHint: "Voeg een Stryl-bot toe via Verbinden met Stryl of met een bottoken.",
   botAdded: "Bot toegevoegd.",
   botUpdated: "Botinstellingen bijgewerkt.",
-  unconfiguredBot: "Naamloze bot"
+  unconfiguredBot: "Naamloze bot",
+  onboardingOrcaBotLabel: "1. Lokale Orca-bot",
+  orcaBotAlreadyLinked: "al gekoppeld",
+  orcaBotDuplicateTitle: "Orca-bot al verbonden",
+  orcaBotDuplicateHint: "{bot} is al gekoppeld aan {names}. Als je doorgaat, wordt de nieuwe Stryl-bot ook aan deze Orca-bot gekoppeld.",
+  onboardingPickOrcaBotHint: "Selecteer eerst een lokale Orca-bot om het profiel in te vullen en antwoorden automatisch te koppelen. Laat leeg voor handmatige instelling.",
+  onboardingSelectedBotHint: "Naam en avatar van {bot} worden in Stryl voorgesteld en automatisch antwoorden wordt direct na goedkeuring gekoppeld.",
+  onboardingNoOrcaBotsFallback: "Geen lokale Orca-bots gevonden. Je kunt nu toch verbinden met Stryl en de routering later handmatig instellen.",
+  pendingBindingBot: "Automatisch koppelen aan lokale Orca-bot: {bot}"
 } satisfies Messages

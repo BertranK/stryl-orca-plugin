@@ -161,5 +161,13 @@ export default {
   noBotsHint: "Tambahkan bot Stryl lewat Hubungkan dengan Stryl atau token bot.",
   botAdded: "Bot ditambahkan.",
   botUpdated: "Pengaturan bot diperbarui.",
-  unconfiguredBot: "Bot tanpa nama"
+  unconfiguredBot: "Bot tanpa nama",
+  onboardingOrcaBotLabel: "1. Bot Orca lokal",
+  orcaBotAlreadyLinked: "sudah terhubung",
+  orcaBotDuplicateTitle: "Bot Orca sudah terhubung",
+  orcaBotDuplicateHint: "{bot} sudah terhubung ke {names}. Melanjutkan juga akan mengikat bot Stryl baru ke bot Orca ini.",
+  onboardingPickOrcaBotHint: "Pilih bot Orca lokal terlebih dahulu untuk mengisi profil dan menautkan balasan secara otomatis. Biarkan kosong untuk pengaturan manual.",
+  onboardingSelectedBotHint: "Nama dan avatar {bot} akan disarankan di Stryl, dan balasan otomatis akan langsung terhubung setelah disetujui.",
+  onboardingNoOrcaBotsFallback: "Tidak ada bot Orca lokal yang ditemukan. Anda tetap dapat terhubung ke Stryl sekarang dan mengatur rute secara manual nanti.",
+  pendingBindingBot: "Menautkan otomatis ke bot Orca lokal: {bot}"
 } satisfies Messages

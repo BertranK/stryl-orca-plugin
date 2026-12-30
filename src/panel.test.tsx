@@ -141,7 +141,7 @@ test('an equivalent server URL edit (trailing slash) still reuses the saved toke
 
 test('Connect with Stryl opens the approval page in the same press, can reopen and stops on Cancel', async () => {
   let state = baseState({ hasToken: false })
-  const uri = 'https://your-stryl-server.example.com/bot-connect'
+  const uri = 'https://app.stryl.dev/bot-connect'
   const link = uri + '?code=ABCD-EFGH'
   const host = mockHost({
     results: { 'shell.openExternal': { opened: false, reason: 'cancelled' } },
@@ -165,9 +165,9 @@ test('Connect with Stryl opens the approval page in the same press, can reopen a
     }
   })
   const view = await mount(panel, { host })
-  await view.type({ label: 'Server URL' }, 'https://your-stryl-server.example.com', { replace: true })
+  await view.type({ label: 'Server URL' }, 'https://app.stryl.dev', { replace: true })
   await view.press({ text: 'Connect with Stryl' })
-  assert.equal(state.serverUrl, 'https://your-stryl-server.example.com')
+  assert.equal(state.serverUrl, 'https://app.stryl.dev')
   assert.ok(view.find({ text: 'ABCD-EFGH' }))
   assert.ok(view.find({ type: 'RelativeTime' }))
   assert.deepEqual(host.callsOf('shell.openExternal'), [{ url: link }])
@@ -944,7 +944,7 @@ test('multi-bot panel renders avatars, status/overlap badges, toggle, settings, 
         enabled: true,
         status: 'connected',
         detail: null,
-        serverUrl: 'https://your-stryl-server.example.com',
+        serverUrl: 'https://app.stryl.dev',
         hasToken: true,
         botUserId: 'U0ALPHA0001',
         workspaceId: 'W0ALPHA',
@@ -967,7 +967,7 @@ test('multi-bot panel renders avatars, status/overlap badges, toggle, settings, 
         enabled: false,
         status: 'paused',
         detail: null,
-        serverUrl: 'https://your-stryl-server.example.com',
+        serverUrl: 'https://app.stryl.dev',
         hasToken: true,
         botUserId: 'U0BETA00002',
         workspaceId: 'W0BETA',
@@ -1128,7 +1128,7 @@ test('multi-bot panel displays denied, expired, and error feedback during reauth
     enabled: true,
     status: 'connected' as const,
     detail: null,
-    serverUrl: 'https://your-stryl-server.example.com',
+    serverUrl: 'https://app.stryl.dev',
     hasToken: true,
     botUserId: 'U0ALPHA0001',
     workspaceId: 'W0ALPHA',
@@ -1151,13 +1151,13 @@ test('multi-bot panel displays denied, expired, and error feedback during reauth
           deviceAuth: {
             status: 'pending',
             userCode: 'ABCD-EFGH',
-            verificationUri: 'https://your-stryl-server.example.com/bot-connect',
-            verificationUriComplete: 'https://your-stryl-server.example.com/bot-connect?code=ABCD-EFGH',
+            verificationUri: 'https://app.stryl.dev/bot-connect',
+            verificationUriComplete: 'https://app.stryl.dev/bot-connect?code=ABCD-EFGH',
             interval: 3,
             expiresAt: Date.now() + 60_000
           }
         }
-        return { ok: true, verificationUriComplete: 'https://your-stryl-server.example.com/bot-connect?code=ABCD-EFGH' }
+        return { ok: true, verificationUriComplete: 'https://app.stryl.dev/bot-connect?code=ABCD-EFGH' }
       }
     }
   })
@@ -1167,7 +1167,7 @@ test('multi-bot panel displays denied, expired, and error feedback during reauth
   await view.toggle({ type: 'Collapsible', text: /Manual setup/ })
   await view.press({ text: 'Connect with Stryl' })
   assert.deepEqual(reauthCalls, [{
-    serverUrl: 'https://your-stryl-server.example.com',
+    serverUrl: 'https://app.stryl.dev',
     botId: alpha.id,
     mode: 'reauth'
   }])
@@ -1186,7 +1186,7 @@ test('multi-bot panel displays denied, expired, and error feedback during reauth
   await view.unmount()
 })
 
-test('multi-bot panel closes Add bot drawer after device-auth adds 2nd bot (샘플봇, orcaBotName empty) and renders settings safely', async () => {
+test('multi-bot panel closes Add bot drawer after device-auth adds 2nd bot (캐드봇, orcaBotName empty) and renders settings safely', async () => {
   const alpha = {
     id: 'bot_alpha1234567890',
     label: 'Alpha Bot',
@@ -1197,26 +1197,26 @@ test('multi-bot panel closes Add bot drawer after device-auth adds 2nd bot (샘�
     enabled: true,
     status: 'connected' as const,
     detail: null,
-    serverUrl: 'https://your-stryl-server.example.com',
+    serverUrl: 'https://app.stryl.dev',
     hasToken: true,
     botUserId: 'U0ALPHA0001',
     workspaceId: 'W0ALPHA',
     autoForward: bridge({ mode: 'orca-bot', orcaBotName: 'Stryl Manager', reuseThreadSession: true })
   }
   const cadBot = {
-    id: 'bot_sample234567890',
+    id: 'bot_7d9ef83b362f4ac3',
     label: '',
-    displayName: '샘플봇',
-    botDisplayName: '샘플봇',
-    workspaceName: 'Sample WS',
+    displayName: '캐드봇',
+    botDisplayName: '캐드봇',
+    workspaceName: 'CAD WS',
     avatarUrl: null,
     enabled: true,
     status: 'connected' as const,
     detail: null,
-    serverUrl: 'https://your-stryl-server.example.com',
+    serverUrl: 'https://app.stryl.dev',
     hasToken: true,
-    botUserId: 'U0SAMPLE002',
-    workspaceId: 'W0SAMPLE',
+    botUserId: 'U0CADBOT002',
+    workspaceId: 'W0CAD',
     autoForward: bridge({ mode: 'orca-bot', orcaBotName: '', reuseThreadSession: true })
   }
   let state = baseState({
@@ -1242,13 +1242,13 @@ test('multi-bot panel closes Add bot drawer after device-auth adds 2nd bot (샘�
           deviceAuth: {
             status: 'pending',
             userCode: 'JKMN-PQRS',
-            verificationUri: 'https://your-stryl-server.example.com/bot-connect',
-            verificationUriComplete: 'https://your-stryl-server.example.com/bot-connect?code=JKMN-PQRS',
+            verificationUri: 'https://app.stryl.dev/bot-connect',
+            verificationUriComplete: 'https://app.stryl.dev/bot-connect?code=JKMN-PQRS',
             interval: 3,
             expiresAt: Date.now() + 60_000
           }
         }
-        return { ok: true, verificationUriComplete: 'https://your-stryl-server.example.com/bot-connect?code=JKMN-PQRS' }
+        return { ok: true, verificationUriComplete: 'https://app.stryl.dev/bot-connect?code=JKMN-PQRS' }
       }
     }
   })
@@ -1272,8 +1272,8 @@ test('multi-bot panel closes Add bot drawer after device-auth adds 2nd bot (샘�
 
   // Add bot drawer closes automatically on completion and new bot renders with Korean initials.
   assert.equal(view.find({ text: 'Add a Stryl bot' }), null)
-  assert.ok(view.find({ text: '샘플봇' }))
-  assert.ok(view.find({ text: '샘플' }))
+  assert.ok(view.find({ text: '캐드봇' }))
+  assert.ok(view.find({ text: '캐드' }))
 
   // Opening Settings on the 2nd bot with orcaBotName="" renders Select safely with needOrcaBot hint.
   const settingsButtons = view.findAll({ type: 'Button', text: 'Settings' })
@@ -1311,7 +1311,7 @@ test('stale getState response does not overwrite newer stateChanged and unmount 
         enabled: true,
         status: 'connected',
         detail: null,
-        serverUrl: 'https://your-stryl-server.example.com',
+        serverUrl: 'https://app.stryl.dev',
         hasToken: true,
         botUserId: 'U0INIT',
         workspaceId: 'W0INIT',
@@ -1407,4 +1407,182 @@ test('stale getState response does not overwrite newer stateChanged and unmount 
   await Promise.all([postOrcaBotPromise, unmountPromise])
   assert.deepEqual(view.errors, [])
   assert.deepEqual(view.refusals, [])
+})
+
+test('bot-first initial onboarding picks local Orca bot, sends hint on Connect with Stryl, shows pending auto-bind, and supports manual fallback', async () => {
+  const startCalls: unknown[] = []
+  let listCalls = 0
+  let state = baseState({
+    language: 'en',
+    status: 'not_configured',
+    serverUrl: 'https://custom.stryl.example',
+    hasToken: false,
+    bots: [],
+    activeBotId: null
+  })
+  const host = mockHost({
+    requests: {
+      getState: () => state,
+      listOrcaBots: () => {
+        listCalls += 1
+        return {
+          ok: true,
+          bots: [
+            { id: 'ob-cad', name: '테스트봇', agent: 'codex', paused: false, specialty: 'CAD' },
+            { id: 'ob-mgr', name: '예제 매니저', agent: 'claude', paused: false, specialty: 'Manager' }
+          ]
+        }
+      },
+      startDeviceAuth: (input) => {
+        startCalls.push(input)
+        state = {
+          ...state,
+          deviceAuth: {
+            status: 'pending',
+            userCode: 'ABCD-EFGH',
+            verificationUri: 'https://custom.stryl.example/bot-connect',
+            verificationUriComplete: 'https://custom.stryl.example/bot-connect?code=ABCD-EFGH',
+            interval: 3,
+            expiresAt: Date.now() + 60_000,
+            orcaBotName: input?.orcaBotName,
+            orcaBotId: input?.orcaBotId ?? null
+          }
+        }
+        return { ok: true, verificationUriComplete: 'https://custom.stryl.example/bot-connect?code=ABCD-EFGH' }
+      }
+    }
+  })
+
+  const view = await mount(panel, { host })
+  assert.ok(listCalls >= 1)
+  assert.ok(view.find({ label: '1. Local Orca bot' }))
+  assert.equal(view.valueOf({ label: 'Server URL' }), 'https://custom.stryl.example')
+
+  await view.press({ text: 'Refresh bots' })
+  assert.ok(listCalls >= 2)
+  await view.select({ label: '1. Local Orca bot' }, '테스트봇')
+  assert.ok(view.find({ text: /테스트봇's name and avatar will be suggested/ }))
+
+  await view.press({ text: 'Connect with Stryl' })
+  assert.deepEqual(startCalls, [
+    {
+      serverUrl: 'https://custom.stryl.example',
+      mode: 'add',
+      orcaBotName: '테스트봇',
+      orcaBotId: 'ob-cad'
+    }
+  ])
+  assert.ok(view.find({ text: 'Auto-binding to local Orca bot: 테스트봇' }))
+
+  state = baseState({
+    language: 'en',
+    status: 'connected',
+    serverUrl: 'https://custom.stryl.example',
+    deviceAuth: null,
+    activeBotId: 'bot_cad_new',
+    bots: [
+      {
+        id: 'bot_cad_new',
+        label: '',
+        displayName: '테스트봇',
+        botDisplayName: '테스트봇',
+        workspaceName: 'CAD WS',
+        avatarUrl: null,
+        enabled: true,
+        status: 'connected',
+        detail: null,
+        serverUrl: 'https://custom.stryl.example',
+        hasToken: true,
+        botUserId: 'U0CAD',
+        workspaceId: 'W0CAD',
+        autoForward: bridge({ mode: 'orca-bot', orcaBotName: '테스트봇', orcaBotId: 'ob-cad', reuseThreadSession: true })
+      }
+    ]
+  })
+  await view.post('stateChanged', state)
+  assert.equal(view.find({ label: '1. Local Orca bot' }), null)
+  assert.ok(view.find({ text: 'orca-bot' }) || view.find({ text: /Orca bot · 테스트봇/ }))
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+test('add-bot drawer marks already-linked Orca bots, warns on duplicate selection, auto-binds manual token, and handles 0 bots fallback', async () => {
+  const addCalls: unknown[] = []
+  let botsList = [
+    { id: 'ob-mgr', name: 'Sample Manager', agent: 'claude', paused: false, specialty: null },
+    { id: 'ob-sample', name: '샘플봇', agent: 'opencode', paused: false, specialty: null }
+  ]
+  const state = baseState({
+    language: 'en',
+    status: 'connected',
+    activeBotId: 'bot_alpha1234567890',
+    bots: [
+      {
+        id: 'bot_alpha1234567890',
+        label: 'Alpha Bot',
+        displayName: 'Alpha Bot',
+        botDisplayName: 'Alpha Bot',
+        workspaceName: 'WS Alpha',
+        avatarUrl: null,
+        enabled: true,
+        status: 'connected',
+        detail: null,
+        serverUrl: 'https://app.stryl.dev',
+        hasToken: true,
+        botUserId: 'U0ALPHA0001',
+        workspaceId: 'W0ALPHA',
+        autoForward: bridge({ mode: 'orca-bot', orcaBotName: 'Sample Manager', orcaBotId: 'ob-mgr', reuseThreadSession: true })
+      }
+    ]
+  })
+  const host = mockHost({
+    requests: {
+      getState: () => state,
+      listOrcaBots: () => ({ ok: true, bots: botsList }),
+      addBot: (input) => {
+        addCalls.push(input)
+        return { ok: true, botId: 'bot_xi_1', upserted: false }
+      }
+    }
+  })
+
+  const view = await mount(panel, { host })
+  await view.press({ text: 'Add bot' })
+  const select = view.find({ label: '1. Local Orca bot' })
+  const options = select?.props.options as { value: string; label: string }[]
+  assert.ok(options.some((o) => o.value === 'Sample Manager' && o.label.includes('already linked')))
+  assert.ok(options.some((o) => o.value === '샘플봇' && !o.label.includes('already linked')))
+
+  // Selecting an already-linked Orca bot shows duplicate warning Callout.
+  await view.select({ label: '1. Local Orca bot' }, 'Sample Manager')
+  assert.ok(view.find({ text: /Orca bot already connected/ }))
+  assert.ok(view.find({ text: /Sample Manager is already linked to Alpha Bot/ }))
+
+  // Selecting an unlinked Orca bot clears warning and manual token add auto-binds it.
+  await view.select({ label: '1. Local Orca bot' }, '샘플봇')
+  assert.equal(view.find({ text: /Orca bot already connected/ }), null)
+  await view.toggle({ type: 'Collapsible', text: /Manual setup/ })
+  await view.type({ label: 'Bot token' }, TOKEN)
+  await view.press({ text: 'Add bot with token' })
+  assert.ok(!JSON.stringify(view.tree()).includes(TOKEN))
+  assert.deepEqual(addCalls, [
+    {
+      serverUrl: 'https://app.stryl.dev',
+      token: TOKEN,
+      label: '',
+      autoForwardMode: 'orca-bot',
+      orcaBotName: '샘플봇',
+      orcaBotId: 'ob-sample',
+      reuseThreadSession: true
+    }
+  ])
+
+  // When 0 local Orca bots exist, show safe fallback guidance and keep Connect enabled.
+  botsList = []
+  await view.press({ text: 'Add bot' })
+  await view.press({ text: 'Refresh bots' })
+  assert.ok(view.find({ text: /No local Orca bots found\. You can still connect to Stryl now/ }))
+  assert.ok(view.find({ type: 'Button', text: 'Connect with Stryl' }))
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
 })

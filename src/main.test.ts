@@ -126,6 +126,7 @@ function install(extra: Partial<Dependencies> = {}): Harness {
     },
     now: () => h.clock.now,
     random: () => 0.5,
+    localBotsDir: null,
     ...extra
   })
   return h

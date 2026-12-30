@@ -161,5 +161,13 @@ export default {
   noBotsHint: "Stryl ile bağlan seçeneğini veya bir bot belirtecini kullanarak bot ekleyin.",
   botAdded: "Bot eklendi.",
   botUpdated: "Bot ayarları güncellendi.",
-  unconfiguredBot: "Adsız bot"
+  unconfiguredBot: "Adsız bot",
+  onboardingOrcaBotLabel: "1. Yerel Orca botu",
+  orcaBotAlreadyLinked: "zaten bağlı",
+  orcaBotDuplicateTitle: "Orca botu zaten bağlı",
+  orcaBotDuplicateHint: "{bot} zaten {names} ile bağlı. Devam ederseniz yeni Stryl botu da bu Orca botuna bağlanacak.",
+  onboardingPickOrcaBotHint: "Profili önceden doldurmak ve yanıtları otomatik bağlamak için önce yerel bir Orca botu seçin. Manuel kurulum için boş bırakın.",
+  onboardingSelectedBotHint: "Stryl'de {bot} adı ve avatarı önerilecek ve onaylandığında otomatik yanıt hemen bağlanacaktır.",
+  onboardingNoOrcaBotsFallback: "Yerel Orca botu bulunamadı. Yine de şimdi Stryl'e bağlanıp yönlendirmeyi daha sonra manuel olarak ayarlayabilirsiniz.",
+  pendingBindingBot: "Yerel Orca botuna otomatik bağlanacak: {bot}"
 } satisfies Messages

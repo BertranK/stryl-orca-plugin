@@ -161,5 +161,13 @@ export default {
   noBotsHint: "Stryl से कनेक्ट करके या बॉट टोकन जोड़कर नया बॉट जोड़ें।",
   botAdded: "बॉट जोड़ा गया।",
   botUpdated: "बॉट सेटिंग्स अपडेट हो गईं।",
-  unconfiguredBot: "बिना नाम का बॉट"
+  unconfiguredBot: "बिना नाम का बॉट",
+  onboardingOrcaBotLabel: "1. लोकल Orca बॉट",
+  orcaBotAlreadyLinked: "पहले से लिंक",
+  orcaBotDuplicateTitle: "Orca बॉट पहले से कनेक्ट है",
+  orcaBotDuplicateHint: "{bot} पहले से {names} से लिंक है। जारी रखने पर नया Stryl बॉट भी इसी Orca बॉट से बंध जाएगा।",
+  onboardingPickOrcaBotHint: "प्रोफ़ाइल पहले से भरने और जवाब ऑटो-बाइंड करने के लिए पहले लोकल Orca बॉट चुनें। मैनुअल सेटअप के लिए खाली छोड़ दें।",
+  onboardingSelectedBotHint: "Stryl में {bot} का नाम और अवतार सुझाया जाएगा, और मंज़ूरी मिलते ही ऑटो-रिप्लाई तुरंत जुड़ जाएगा।",
+  onboardingNoOrcaBotsFallback: "कोई लोकल Orca बॉट नहीं मिला। आप अभी Stryl से कनेक्ट कर सकते हैं और बाद में रूटिंग मैनुअल रूप से सेट कर सकते हैं।",
+  pendingBindingBot: "मंज़ूरी पर लोकल Orca बॉट से ऑटो-बाइंड होगा: {bot}"
 } satisfies Messages

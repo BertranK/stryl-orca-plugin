@@ -1,6 +1,7 @@
 // Reads local Orca `<workspace>/bot.json` metadata (bot name, default agent, and avatar)
 // safely on the trusted-worker host without ever bundling third-party mascot assets.
 import { lstat, readdir, readFile, type StatsLike } from 'node:fs/promises'
+import { homedir } from 'node:os'
 import * as path from 'node:path'
 import { FALLBACK_AGENT_KIND, isAgentKind, type AgentKind } from './config'
 import {
@@ -33,6 +34,7 @@ export {
 
 export const DEFAULT_ORCA_BOT_NAME = 'Orca Bot'
 export const BOT_JSON_MAX_BYTES = 64 * 1024
+const MAX_LOCAL_BOT_SCAN_ENTRIES = 200
 
 const MASCOT_ID_PATTERN = /^[A-Z][0-9]$/
 
@@ -243,6 +245,9 @@ async function readContextSafe(host: BotMetaHostLike): Promise<WorkspaceContextL
 export interface ResolveLocalOrcaBotMetaOptions {
   host: BotMetaHostLike
   preferredWorkspaceId?: string | null
+  preferredOrcaBotName?: string | null
+  preferredOrcaBotId?: string | null
+  localBotsDir?: string | null
   pluginHostScriptPath?: string
   fsOps?: BotMetaFsOps
   /** Tests swap the network and DNS used for an external `https://` avatar. */
@@ -250,15 +255,148 @@ export interface ResolveLocalOrcaBotMetaOptions {
   lookupHost?: AvatarHostLookup
 }
 
+function defaultLocalBotsDir(): string | null {
+  try {
+    const home = homedir()
+    return isNonEmptyString(home) ? path.join(home, '.orca', 'bots') : null
+  } catch {
+    return null
+  }
+}
+
+function isRealDirectory(stats: StatsLike): boolean {
+  if (stats.isSymbolicLink()) return false
+  return typeof stats.isDirectory === 'function' ? stats.isDirectory() : !stats.isFile()
+}
+
+function normalizeDirKey(targetPath: string): string {
+  return path.resolve(targetPath).replace(/[\\/]+$/, '').toLowerCase()
+}
+
+async function resolveSelectedOrcaBotMeta(
+  options: ResolveLocalOrcaBotMetaOptions,
+  fsOps: BotMetaFsOps
+): Promise<LocalOrcaBotMeta> {
+  const targetId = isNonEmptyString(options.preferredOrcaBotId)
+    ? options.preferredOrcaBotId.trim()
+    : null
+  const targetName = isNonEmptyString(options.preferredOrcaBotName)
+    ? options.preferredOrcaBotName.trim()
+    : null
+  const targetNameLower = targetName ? sanitizeBotName(targetName).toLowerCase() : null
+  const seenDirs = new Set<string>()
+  let idWinner: { dir: string; parsed: Record<string, unknown> } | null = null
+  let nameCandidate: { dir: string; parsed: Record<string, unknown> } | null = null
+
+  const workspaces = await listWorkspacesSafe(options.host)
+  for (const ws of workspaces.slice(0, MAX_LOCAL_BOT_SCAN_ENTRIES)) {
+    if (!isLocalHostId(ws.hostId) || !isNonEmptyString(ws.path)) continue
+    const dirKey = normalizeDirKey(ws.path)
+    if (seenDirs.has(dirKey)) continue
+    seenDirs.add(dirKey)
+    const parsed = await readLocalBotJson(ws.path, fsOps)
+    if (!parsed) continue
+    const parsedId = typeof parsed.id === 'string' && parsed.id.trim() ? parsed.id.trim() : null
+    if (targetId !== null && (ws.id === targetId || parsedId === targetId)) {
+      idWinner = { dir: ws.path, parsed }
+      break
+    }
+    if (
+      !nameCandidate &&
+      targetNameLower !== null &&
+      sanitizeBotName(parsed.name).toLowerCase() === targetNameLower
+    ) {
+      nameCandidate = { dir: ws.path, parsed }
+    }
+  }
+
+  if (!idWinner && (targetId !== null || !nameCandidate)) {
+    const botsRoot =
+      options.localBotsDir !== undefined ? options.localBotsDir : defaultLocalBotsDir()
+    if (isNonEmptyString(botsRoot)) {
+      try {
+        const rootStats = await fsOps.lstat(botsRoot)
+        if (isRealDirectory(rootStats)) {
+          const entries = (await fsOps.readdir(botsRoot)).sort().slice(0, MAX_LOCAL_BOT_SCAN_ENTRIES)
+          for (const entry of entries) {
+            if (!entry || entry === '.' || entry === '..' || entry.includes('/') || entry.includes('\\')) {
+              continue
+            }
+            const childDir = path.join(botsRoot, entry)
+            const dirKey = normalizeDirKey(childDir)
+            if (seenDirs.has(dirKey)) continue
+            seenDirs.add(dirKey)
+            let childStats: StatsLike
+            try {
+              childStats = await fsOps.lstat(childDir)
+            } catch {
+              continue
+            }
+            if (!isRealDirectory(childStats)) continue
+            const parsed = await readLocalBotJson(childDir, fsOps)
+            if (!parsed) continue
+            const parsedId = typeof parsed.id === 'string' && parsed.id.trim() ? parsed.id.trim() : null
+            if (targetId !== null && parsedId === targetId) {
+              idWinner = { dir: childDir, parsed }
+              break
+            }
+            if (
+              !nameCandidate &&
+              targetNameLower !== null &&
+              sanitizeBotName(parsed.name).toLowerCase() === targetNameLower
+            ) {
+              nameCandidate = { dir: childDir, parsed }
+            }
+          }
+        }
+      } catch {
+        // Ignore missing or unreadable local bots directory.
+      }
+    }
+  }
+
+  const winner = idWinner ?? nameCandidate
+  if (!winner) {
+    return {
+      name: sanitizeBotName(targetName),
+      agent: null,
+      avatarDataUrl: null,
+      source: 'fallback'
+    }
+  }
+
+  const avatarDataUrl = await resolveAvatarDataUrl(
+    winner.parsed.avatar,
+    winner.parsed.avatarColor,
+    winner.parsed.avatarOutfit,
+    winner.dir,
+    options.pluginHostScriptPath,
+    fsOps,
+    options.avatarTransport,
+    options.lookupHost
+  )
+
+  return {
+    name: sanitizeBotName(targetName ?? winner.parsed.name),
+    agent: isAgentKind(winner.parsed.agent) ? winner.parsed.agent : null,
+    avatarDataUrl,
+    source: 'bot.json'
+  }
+}
+
 /**
- * Resolves bot display name, default agent kind, and raster avatar data URL from the local
- * workspace's `bot.json` file. Never reads across non-local (`ssh:`, `runtime:`, etc.) paths
- * or symlinks, and always returns safe fallbacks when unavailable.
+ * Resolves bot display name, default agent kind, and raster avatar data URL from the selected
+ * local Orca bot or the local workspace's `bot.json` file. Never reads across non-local
+ * (`ssh:`, `runtime:`, etc.) paths or symlinks, and always returns safe fallbacks when unavailable.
  */
 export async function resolveLocalOrcaBotMeta(
   options: ResolveLocalOrcaBotMetaOptions
 ): Promise<LocalOrcaBotMeta> {
   const fsOps = options.fsOps ?? defaultFsOps
+  if (isNonEmptyString(options.preferredOrcaBotName) || isNonEmptyString(options.preferredOrcaBotId)) {
+    return resolveSelectedOrcaBotMeta(options, fsOps)
+  }
+
   const fallback: LocalOrcaBotMeta = {
     name: DEFAULT_ORCA_BOT_NAME,
     agent: null,

@@ -766,3 +766,107 @@ test('resolveLocalOrcaBotMeta safely ignores unknown, traversal, malformed, and 
     }
   })
 })
+
+test('resolveLocalOrcaBotMeta resolves selected Orca bot by id/name across workspace.list and localBotsDir without falling back to focused bot', async () => {
+  await withTempDir(async (root) => {
+    const focusedDir = path.join(root, 'focused')
+    const botsRoot = path.join(root, 'bots')
+    const nameMatchDir = path.join(botsRoot, 'bot-name')
+    const idMatchDir = path.join(botsRoot, 'bot-id')
+    const wsMatchDir = path.join(root, 'ws-bot')
+    await mkdir(focusedDir, { recursive: true })
+    await mkdir(nameMatchDir, { recursive: true })
+    await mkdir(idMatchDir, { recursive: true })
+    await mkdir(wsMatchDir, { recursive: true })
+
+    const wsPng = Buffer.concat([PNG_BYTES, Buffer.from([1])])
+    const namePng = Buffer.concat([PNG_BYTES, Buffer.from([2])])
+    const idPng = Buffer.concat([PNG_BYTES, Buffer.from([3])])
+
+    await writeFile(path.join(focusedDir, 'bot.json'), JSON.stringify({ name: 'Unrelated Focused', avatar: 'upload:1' }), 'utf8')
+    await writeFile(path.join(focusedDir, 'avatar.png'), PNG_BYTES)
+
+    await writeFile(path.join(nameMatchDir, 'bot.json'), JSON.stringify({ id: 'other-id', name: '테스트봇', agent: 'claude', avatar: 'upload:1' }), 'utf8')
+    await writeFile(path.join(nameMatchDir, 'avatar.png'), namePng)
+
+    await writeFile(path.join(idMatchDir, 'bot.json'), JSON.stringify({ id: 'target-id', name: '테스트봇', agent: 'codex', avatar: 'upload:1' }), 'utf8')
+    await writeFile(path.join(idMatchDir, 'avatar.png'), idPng)
+
+    await writeFile(path.join(wsMatchDir, 'bot.json'), JSON.stringify({ id: 'ws-bot-id', name: '샘플봇', agent: 'opencode', avatar: 'upload:1' }), 'utf8')
+    await writeFile(path.join(wsMatchDir, 'avatar.png'), wsPng)
+
+    const host = makeHost(
+      [
+        { id: 'ws-focused', path: focusedDir, hostId: 'local' },
+        { id: 'ws-sijin', path: wsMatchDir, hostId: 'local' }
+      ],
+      { workspaceId: 'ws-focused' }
+    )
+
+    // Exact ID wins over earlier name match in localBotsDir.
+    const byId = await resolveLocalOrcaBotMeta({
+      host,
+      preferredOrcaBotName: '테스트봇',
+      preferredOrcaBotId: 'target-id',
+      localBotsDir: botsRoot
+    })
+    assert.deepEqual(byId, {
+      name: '테스트봇',
+      agent: 'codex',
+      avatarDataUrl: `data:image/png;base64,${idPng.toString('base64')}`,
+      source: 'bot.json'
+    })
+
+    // workspace.list match resolves without touching localBotsDir.
+    const byWs = await resolveLocalOrcaBotMeta({
+      host,
+      preferredOrcaBotName: '샘플봇',
+      localBotsDir: null
+    })
+    assert.deepEqual(byWs, {
+      name: '샘플봇',
+      agent: 'opencode',
+      avatarDataUrl: `data:image/png;base64,${wsPng.toString('base64')}`,
+      source: 'bot.json'
+    })
+
+    // Unknown selected bot returns fallback with selected name and NEVER leaks unrelated focused bot avatar.
+    const missing = await resolveLocalOrcaBotMeta({
+      host,
+      preferredOrcaBotName: 'Missing Bot',
+      preferredOrcaBotId: 'no-such-id',
+      localBotsDir: botsRoot
+    })
+    assert.deepEqual(missing, {
+      name: 'Missing Bot',
+      agent: null,
+      avatarDataUrl: null,
+      source: 'fallback'
+    })
+
+    // Symlinked localBotsDir or child dir is ignored safely.
+    const symlinkFs: BotMetaFsOps = {
+      async lstat(p) {
+        if (p === botsRoot) {
+          return { size: 0, isFile: () => false, isDirectory: () => false, isSymbolicLink: () => true }
+        }
+        return { size: 0, isFile: () => false, isDirectory: () => true, isSymbolicLink: () => false }
+      },
+      async readFile() {
+        throw new Error('must not read under symlinked bots root')
+      },
+      async readdir() {
+        throw new Error('must not enumerate symlinked bots root')
+      }
+    }
+    const sym = await resolveLocalOrcaBotMeta({
+      host,
+      preferredOrcaBotName: '테스트봇',
+      localBotsDir: botsRoot,
+      fsOps: symlinkFs
+    })
+    assert.equal(sym.source, 'fallback')
+    assert.equal(sym.name, '테스트봇')
+    assert.equal(sym.avatarDataUrl, null)
+  })
+})

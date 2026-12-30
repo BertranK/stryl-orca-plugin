@@ -159,7 +159,15 @@ const en = {
   noBotsHint: "Add a Stryl bot with Connect with Stryl or a bot token.",
   botAdded: "Bot added.",
   botUpdated: "Bot settings updated.",
-  unconfiguredBot: "Unnamed bot"
+  unconfiguredBot: "Unnamed bot",
+  onboardingOrcaBotLabel: "1. Local Orca bot",
+  orcaBotAlreadyLinked: "already linked",
+  orcaBotDuplicateTitle: "Orca bot already connected",
+  orcaBotDuplicateHint: "{bot} is already linked to {names}. Continuing will also bind the new Stryl bot to this Orca bot.",
+  onboardingPickOrcaBotHint: "Select a local Orca bot first to pre-fill its profile and auto-bind replies. Leave unselected for manual setup.",
+  onboardingSelectedBotHint: "{bot}'s name and avatar will be suggested in Stryl, and auto-reply will bind immediately on approval.",
+  onboardingNoOrcaBotsFallback: "No local Orca bots found. You can still connect to Stryl now and configure routing manually later.",
+  pendingBindingBot: "Auto-binding to local Orca bot: {bot}"
 }
 
 export type Messages = typeof en

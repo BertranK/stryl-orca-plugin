@@ -161,5 +161,13 @@ export default {
   noBotsHint: "通过“连接 Stryl”或粘贴机器人令牌来添加机器人。",
   botAdded: "已添加机器人。",
   botUpdated: "已更新机器人设置。",
-  unconfiguredBot: "未命名机器人"
+  unconfiguredBot: "未命名机器人",
+  onboardingOrcaBotLabel: "1. 本地 Orca 机器人",
+  orcaBotAlreadyLinked: "已绑定",
+  orcaBotDuplicateTitle: "该 Orca 机器人已连接",
+  orcaBotDuplicateHint: "{bot} 已绑定到 {names}。继续操作会将新的 Stryl 机器人也绑定到此 Orca 机器人。",
+  onboardingPickOrcaBotHint: "先选择本地 Orca 机器人可自动填充资料并在授权后立即绑定自动回复。留空可进行手动设置。",
+  onboardingSelectedBotHint: "将在 Stryl 授权页面推荐 {bot} 的名称和头像，并在批准后立即绑定自动回复。",
+  onboardingNoOrcaBotsFallback: "未找到本地 Orca 机器人。你仍可先连接到 Stryl，稍后再手动配置路由。",
+  pendingBindingBot: "批准后将自动绑定本地 Orca 机器人：{bot}"
 } satisfies Messages

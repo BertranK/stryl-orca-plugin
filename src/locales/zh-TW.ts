@@ -161,5 +161,13 @@ export default {
   noBotsHint: "透過「連接 Stryl」或輸入機器人權杖來新增機器人。",
   botAdded: "已新增機器人。",
   botUpdated: "已更新機器人設定。",
-  unconfiguredBot: "未命名機器人"
+  unconfiguredBot: "未命名機器人",
+  onboardingOrcaBotLabel: "1. 本機 Orca 機器人",
+  orcaBotAlreadyLinked: "已連結",
+  orcaBotDuplicateTitle: "此 Orca 機器人已連線",
+  orcaBotDuplicateHint: "{bot} 已連結至 {names}。繼續操作會將新的 Stryl 機器人也綁定至此 Orca 機器人。",
+  onboardingPickOrcaBotHint: "先選擇本機 Orca 機器人即可自動帶入資料並在核准後立即綁定自動回覆。留空可進行手動設定。",
+  onboardingSelectedBotHint: "將在 Stryl 核准頁面帶入 {bot} 的名稱與頭像，並在核准後立即綁定自動回覆。",
+  onboardingNoOrcaBotsFallback: "找不到本機 Orca 機器人。你仍可先連線至 Stryl，稍後再手動設定轉送。",
+  pendingBindingBot: "核准後將自動綁定本機 Orca 機器人：{bot}"
 } satisfies Messages

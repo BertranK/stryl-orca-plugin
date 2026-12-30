@@ -161,5 +161,13 @@ export default {
   noBotsHint: "Stryl로 연결하거나 봇 토큰을 입력해 새 봇을 추가하세요.",
   botAdded: "봇을 추가했어요.",
   botUpdated: "봇 설정을 저장했어요.",
-  unconfiguredBot: "이름 없는 봇"
+  unconfiguredBot: "이름 없는 봇",
+  onboardingOrcaBotLabel: "1. 로컬 Orca 봇",
+  orcaBotAlreadyLinked: "연결됨",
+  orcaBotDuplicateTitle: "이미 연결된 Orca 봇",
+  orcaBotDuplicateHint: "{bot} 봇은 이미 {names}에 연결되어 있어요. 계속 진행하면 새 Stryl 봇도 이 Orca 봇에 함께 연결돼요.",
+  onboardingPickOrcaBotHint: "먼저 로컬 Orca 봇을 선택하면 이름과 프로필이 자동 전달되고 승인 즉시 자동 답장이 연결돼요. 비워 두면 수동으로 연결할 수 있어요.",
+  onboardingSelectedBotHint: "Stryl 승인 화면에 {bot}의 이름과 아바타를 전달하고, 승인 완료 즉시 자동 답장을 연결해요.",
+  onboardingNoOrcaBotsFallback: "로컬 Orca 봇을 찾지 못했어요. 지금 먼저 Stryl에 연결한 뒤 나중에 자동 전달을 수동으로 설정할 수 있어요.",
+  pendingBindingBot: "승인 완료 시 자동 연결될 Orca 봇: {bot}"
 } satisfies Messages

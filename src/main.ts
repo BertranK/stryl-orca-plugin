@@ -148,6 +148,8 @@ export interface Dependencies {
   orcaBotMaxConcurrentTurns?: number
   typingKeepaliveMs?: number
   webhookProvisionExec?: ExecWithStdinRunner
+  localBotsDir?: string | null
+  pluginHostScriptPath?: string
 }
 
 function defaultDependencies(): Dependencies {
@@ -176,7 +178,7 @@ export function setDependencies(next: Partial<Dependencies> | null): void {
   overrides = next
 }
 
-export const CLIENT_VERSION = '0.6.2'
+export const CLIENT_VERSION = '0.6.3'
 export const DEFAULT_HEARTBEAT_MS = 25_000
 export const BACKOFF_BASE_MS = 1_000
 export const BACKOFF_MAX_MS = 60_000
@@ -634,6 +636,8 @@ interface DeviceSession {
   targetBotId: string | null
   mode: 'add' | 'reauth' | 'default'
   serverUrl: string
+  orcaBotName: string | null
+  orcaBotId: string | null
   timer?: unknown
   abort?: () => void
 }
@@ -645,7 +649,12 @@ function seconds(value: unknown): number {
   return value
 }
 
-function pendingAuth(body: Record<string, unknown>, base: string, now: number): PendingAuth {
+function pendingAuth(
+  body: Record<string, unknown>,
+  base: string,
+  now: number,
+  binding?: { orcaBotName?: string | null; orcaBotId?: string | null }
+): PendingAuth {
   const code = body.user_code
   const uri = new URL(base).origin + '/bot-connect'
   // Match the canonical Stage 1 URLs exactly. Only the public code may enter the browser.
@@ -657,11 +666,20 @@ function pendingAuth(body: Record<string, unknown>, base: string, now: number): 
     body.expires_in === undefined || body.expires_in === null
       ? DEFAULT_DEVICE_AUTH_EXPIRES_IN_SECONDS
       : seconds(body.expires_in)
+  const boundName =
+    binding?.orcaBotName && isValidOrcaBotName(binding.orcaBotName)
+      ? binding.orcaBotName.trim()
+      : null
+  const boundId =
+    boundName && typeof binding?.orcaBotId === 'string' && isSafeId(binding.orcaBotId.trim())
+      ? binding.orcaBotId.trim()
+      : null
   return {
     status: 'pending', userCode: code, verificationUri: uri,
     verificationUriComplete: body.verification_uri_complete,
     expiresAt: now + expiresIn * 1000,
-    interval: Math.max(3, seconds(body.interval))
+    interval: Math.max(3, seconds(body.interval)),
+    ...(boundName ? { orcaBotName: boundName, ...(boundId ? { orcaBotId: boundId } : {}) } : {})
   }
 }
 
@@ -2463,7 +2481,17 @@ class StrylMultiBotManager {
             workspaceName: instance.workspaceName ?? duplicate.lastConnectedIdentity?.workspaceName ?? null,
             avatarUrl: instance.avatarUrl ?? duplicate.lastConnectedIdentity?.avatarUrl ?? null
           }
+          const transferRetiringBinding =
+            !retiringProfile.legacyMirror &&
+            retiringProfile.autoForwardMode === 'orca-bot' &&
+            isValidOrcaBotName(retiringProfile.orcaBotName)
           duplicate.lastConnectedIdentity = nextIdentity
+          if (transferRetiringBinding) {
+            duplicate.autoForwardMode = 'orca-bot'
+            duplicate.orcaBotName = retiringProfile.orcaBotName.trim()
+            duplicate.orcaBotId = retiringProfile.orcaBotId
+            duplicate.reuseThreadSession = retiringProfile.reuseThreadSession
+          }
           if (inheritedLegacyMirror) {
             duplicate.legacyMirror = true
             retiringProfile.legacyMirror = false
@@ -2478,6 +2506,10 @@ class StrylMultiBotManager {
           targetInstance.workspaceName = nextIdentity.workspaceName ?? null
           targetInstance.avatarUrl = nextIdentity.avatarUrl ?? null
           targetInstance.clearCleanupCache()
+          if (transferRetiringBinding) {
+            targetInstance.invalidateOverlapCache()
+            targetInstance.scheduleOverlapRefresh({ force: true })
+          }
 
           if (shouldMirrorLegacy) {
             if (effectiveWebhook) {
@@ -2501,6 +2533,9 @@ class StrylMultiBotManager {
               for (const [k, v] of settingsPairs) {
                 await this.orca.settings.set(k, v).catch(() => undefined)
               }
+            } else if (transferRetiringBinding) {
+              await this.orca.settings.set('autoForwardMode', duplicate.autoForwardMode).catch(() => undefined)
+              await this.orca.settings.set('orcaBotName', duplicate.orcaBotName).catch(() => undefined)
             }
           }
 
@@ -2763,26 +2798,35 @@ class StrylMultiBotManager {
     return resolveWorkspaceDefaultAgent({ host: this.orca.host, workspaceId, context })
   }
 
+  async panelState(hostLocale?: string): Promise<BotState> {
+    return boundPanelStatePayload(await this.state(hostLocale))
+  }
+
   publish(): Promise<void> {
     if (this.stopped) return Promise.resolve()
     this.publishDirty = true
     return new Promise<void>((resolve) => {
       this.publishWaiters.push(resolve)
       if (!this.publishPromise) {
-        this.publishPromise = Promise.resolve()
-          .then(() => this.flushPublishLoop())
-          .finally(() => {
-            this.publishPromise = null
-            if (this.publishDirty && !this.stopped) {
-              this.publishPromise = Promise.resolve()
-                .then(() => this.flushPublishLoop())
-                .finally(() => {
-                  this.publishPromise = null
-                })
-            }
-          })
+        this.schedulePublishFlush()
       }
     })
+  }
+
+  private schedulePublishFlush(): void {
+    const run = Promise.resolve()
+      .then(() => this.flushPublishLoop())
+      .finally(() => {
+        if (this.publishPromise !== run) return
+        this.publishPromise = null
+        if (this.publishDirty && !this.stopped) {
+          this.schedulePublishFlush()
+        } else if (this.publishWaiters.length > 0) {
+          const leftover = this.publishWaiters.splice(0, this.publishWaiters.length)
+          for (const resolve of leftover) resolve()
+        }
+      })
+    this.publishPromise = run
   }
 
   private waitPublishThrottle(ms: number): Promise<void> {
@@ -2813,7 +2857,7 @@ class StrylMultiBotManager {
             return
           }
         }
-        const nextState = boundPanelStatePayload(await this.state())
+        const nextState = await this.panelState()
         if (this.stopped) {
           for (const resolve of waiters) resolve()
           return
@@ -2896,6 +2940,23 @@ class StrylMultiBotManager {
   async startDeviceAuth(input?: DeviceAuthStartInput): Promise<DeviceAuthStartResult> {
     await this.ensureInitialized()
     if (this.deviceAuth?.status === 'saving') return { ok: false, error: this.t('saving') }
+    const rawOrcaBotName =
+      typeof input?.orcaBotName === 'string' ? input.orcaBotName.trim() : ''
+    if (input?.orcaBotName !== undefined && rawOrcaBotName !== '' && !isValidOrcaBotName(rawOrcaBotName)) {
+      return { ok: false, error: `${this.t('orcaBotLabel')}: ${this.t('invalid')}` }
+    }
+    const rawOrcaBotId =
+      typeof input?.orcaBotId === 'string' ? input.orcaBotId.trim() : ''
+    if (
+      input?.orcaBotId !== undefined &&
+      input.orcaBotId !== null &&
+      rawOrcaBotId !== '' &&
+      !isSafeId(rawOrcaBotId)
+    ) {
+      return { ok: false, error: this.t('invalid') }
+    }
+    const selectedOrcaBotName = rawOrcaBotName || null
+    const selectedOrcaBotId = selectedOrcaBotName && rawOrcaBotId ? rawOrcaBotId : null
     this.endAuth()
     const targetBotId = typeof input?.botId === 'string' && input.botId.trim() ? input.botId.trim() : null
     const targetProfile = targetBotId ? this.profiles.find((p) => p.id === targetBotId) ?? null : null
@@ -2913,7 +2974,9 @@ class StrylMultiBotManager {
       code: '',
       targetBotId,
       mode,
-      serverUrl: base.ok ? base.baseUrl : rawServerUrl
+      serverUrl: base.ok ? base.baseUrl : rawServerUrl,
+      orcaBotName: selectedOrcaBotName,
+      orcaBotId: selectedOrcaBotId
     }
     this.deviceSession = session
     try {
@@ -2924,9 +2987,21 @@ class StrylMultiBotManager {
         void this.publish()
         return { ok: false, error: this.t('keyStore') }
       }
+      const metaBotName =
+        selectedOrcaBotName ??
+        (mode === 'reauth' && targetProfile?.orcaBotName ? targetProfile.orcaBotName : null)
+      const metaBotId = selectedOrcaBotName
+        ? selectedOrcaBotId
+        : mode === 'reauth' && targetProfile?.orcaBotName
+          ? targetProfile.orcaBotId
+          : null
       const meta = await resolveLocalOrcaBotMeta({
         host: this.orca.host,
-        preferredWorkspaceId: targetProfile?.agentWorkspaceId || settings.agentWorkspaceId || null
+        preferredWorkspaceId: targetProfile?.agentWorkspaceId || settings.agentWorkspaceId || null,
+        preferredOrcaBotName: metaBotName,
+        preferredOrcaBotId: metaBotId,
+        localBotsDir: this.deps.localBotsDir,
+        pluginHostScriptPath: this.deps.pluginHostScriptPath
       })
       if (session !== this.deviceSession) throw new Error()
       const startBody: Record<string, string> = {
@@ -2943,7 +3018,10 @@ class StrylMultiBotManager {
         throw new Error()
       }
       session.code = body.device_code
-      const pending = pendingAuth(body, base.baseUrl, this.deps.now())
+      const pending = pendingAuth(body, base.baseUrl, this.deps.now(), {
+        orcaBotName: session.orcaBotName,
+        orcaBotId: session.orcaBotId
+      })
       this.schedulePoll(session, base.baseUrl, pending)
       return { ok: true, verificationUriComplete: pending.verificationUriComplete }
     } catch {
@@ -3072,6 +3150,7 @@ class StrylMultiBotManager {
       return
     }
 
+    const hasSelectedOrcaBot = Boolean(session.orcaBotName && isValidOrcaBotName(session.orcaBotName))
     const isFirstLegacyMirror = !existing && this.profiles.length === 0 && session.mode !== 'add'
     const now = this.deps.now()
     const profile: PersistedBotProfile = existing ?? {
@@ -3079,9 +3158,17 @@ class StrylMultiBotManager {
       label: '',
       enabled: true,
       serverUrl: server.baseUrl,
-      autoForwardMode: this.profiles.length === 0 ? settings.autoForwardMode : 'orca-bot',
-      orcaBotName: this.profiles.length === 0 ? settings.orcaBotName : '',
-      orcaBotId: null,
+      autoForwardMode: hasSelectedOrcaBot
+        ? 'orca-bot'
+        : this.profiles.length === 0
+          ? settings.autoForwardMode
+          : 'orca-bot',
+      orcaBotName: hasSelectedOrcaBot
+        ? session.orcaBotName!
+        : this.profiles.length === 0
+          ? settings.orcaBotName
+          : '',
+      orcaBotId: hasSelectedOrcaBot ? (session.orcaBotId ?? null) : null,
       reuseThreadSession: true,
       agentWorkspaceId: this.profiles.length === 0 ? settings.agentWorkspaceId : '',
       agentKind: this.profiles.length === 0 ? settings.agentKind : AUTO_AGENT,
@@ -3096,10 +3183,18 @@ class StrylMultiBotManager {
     if (existing && instance) {
       instance.stopSocket()
       instance.clearCleanupCache()
+      if (hasSelectedOrcaBot) {
+        instance.invalidateOverlapCache()
+      }
     }
     if (profile.legacyMirror) {
       await this.orca.settings.set('serverUrl', server.baseUrl)
       if (session !== this.deviceSession) return
+      if (hasSelectedOrcaBot) {
+        await this.orca.settings.set('autoForwardMode', 'orca-bot')
+        await this.orca.settings.set('orcaBotName', session.orcaBotName!)
+        if (session !== this.deviceSession) return
+      }
     }
     await this.orca.secrets.set(botTokenSecretKey(profile.id), token)
     if (profile.legacyMirror) {
@@ -3107,6 +3202,12 @@ class StrylMultiBotManager {
     }
     if (session !== this.deviceSession) return
 
+    if (hasSelectedOrcaBot) {
+      profile.autoForwardMode = 'orca-bot'
+      profile.orcaBotName = session.orcaBotName!
+      profile.orcaBotId = session.orcaBotId ?? null
+      profile.reuseThreadSession = true
+    }
     profile.serverUrl = server.baseUrl
     profile.enabled = true
     profile.updatedAt = now
@@ -3149,7 +3250,7 @@ class StrylMultiBotManager {
       instance.workspaceName = workspace
       instance.avatarUrl = avatarUrl
       instance.clearCleanupCache()
-      instance.scheduleOverlapRefresh()
+      instance.scheduleOverlapRefresh({ force: hasSelectedOrcaBot })
     }
     await this.persistProfiles()
     this.endAuth()
@@ -3180,9 +3281,10 @@ class StrylMultiBotManager {
     if (orcaBotName && !isValidOrcaBotName(orcaBotName)) {
       return { ok: false, error: `${this.t('orcaBotLabel')}: ${this.t('invalid')}` }
     }
-    const orcaBotId = typeof input?.orcaBotId === 'string' && isSafeId(input.orcaBotId.trim())
-      ? input.orcaBotId.trim()
-      : null
+    const orcaBotId =
+      orcaBotName && typeof input?.orcaBotId === 'string' && isSafeId(input.orcaBotId.trim())
+        ? input.orcaBotId.trim()
+        : null
     const protection = await this.orca.host
       .call('secrets.protection')
       .catch(() => ({ status: 'os-keyring' as const }))
@@ -3996,7 +4098,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   const manager = new StrylMultiBotManager(orca)
   current = manager
 
-  orca.panels.handle('getState', (input) => manager.state(input?.hostLocale))
+  orca.panels.handle('getState', (input) => manager.panelState(input?.hostLocale))
   orca.panels.handle('saveLanguage', (input) => manager.saveLanguage(input?.language))
   orca.panels.handle('startDeviceAuth', (input) => manager.startDeviceAuth(input))
   orca.panels.handle('cancelDeviceAuth', () => manager.cancelDeviceAuth())

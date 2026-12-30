@@ -1,4 +1,7 @@
 // Multi-bot connection management, migration, isolation, upsert, cleanup, and overlap tests.
+import { mkdtemp, rm, writeFile, mkdir } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import * as path from 'node:path'
 import { afterEach, assert, mockHost, mountWorker, test } from 'orca/testing'
 import {
   BOT_PROFILES_STORAGE_KEY,
@@ -126,6 +129,7 @@ function install(extra: Partial<Dependencies> = {}): Harness {
     orcaBotCoalesceDebounceMs: 0,
     orcaBotPollSliceMs: 5,
     orcaBotRetryDelayMs: 5,
+    localBotsDir: null,
     ...extra
   })
   return h
@@ -1494,7 +1498,7 @@ test('13) unchanged device-auth polls emit zero extra publishes and publish burs
   assert.equal(latestPost.bots?.find((b) => b.id === b2.botId)?.label, 'Two-A')
 })
 
-test('14) device-auth adding 2nd bot (샘플봇, orcaBotName empty) succeeds cleanly and slims oversized mindmap.trigger feed payloads', async () => {
+test('14) device-auth adding 2nd bot (캐드봇, orcaBotName empty) succeeds cleanly and slims oversized mindmap.trigger feed payloads', async () => {
   const h = install()
   const deviceCode = 'c'.repeat(43)
   h.fetchHandler = async (url) => {
@@ -1522,8 +1526,8 @@ test('14) device-auth adding 2nd bot (샘플봇, orcaBotName empty) succeeds cle
           status: 'approved',
           bot_token: TOKEN_B,
           server_url: SERVER_A,
-          bot: { id: 'U_SAMPLEBOT', username: 'samplebot', display_name: '샘플봇' },
-          workspace: { id: 'W_SAMPLE', name: 'Sample WS' }
+          bot: { id: 'U_CADBOT', username: 'cadbot', display_name: '캐드봇' },
+          workspace: { id: 'W_CAD', name: 'CAD WS' }
         })
       }
     }
@@ -1550,7 +1554,7 @@ test('14) device-auth adding 2nd bot (샘플봇, orcaBotName empty) succeeds cle
   sockA.receive(readyFrame('U_A', 'W1', 'Alpha', 'WS Alpha'))
   await flush()
 
-  // Approve 2nd bot '샘플봇' with unassigned orcaBotName: "".
+  // Approve 2nd bot '캐드봇' with unassigned orcaBotName: "".
   assert.equal((await worker.request('startDeviceAuth', { serverUrl: SERVER_A, mode: 'add' })).ok, true)
   const pollTimer = h.timeouts.filter((t) => !t.cleared && t.ms === 3000).pop()
   assert.ok(pollTimer)
@@ -1559,7 +1563,7 @@ test('14) device-auth adding 2nd bot (샘플봇, orcaBotName empty) succeeds cle
 
   const sockCad = latestSocketFor(h, TOKEN_B)
   sockCad.open()
-  sockCad.receive(readyFrame('U_SAMPLEBOT', 'W_SAMPLE', '샘플봇', 'Sample WS'))
+  sockCad.receive(readyFrame('U_CADBOT', 'W_CAD', '캐드봇', 'CAD WS'))
   await flush(16)
 
   // Oversized mindmap.trigger event with 200 x 1000-char recent_messages.
@@ -1588,7 +1592,7 @@ test('14) device-auth adding 2nd bot (샘플봇, orcaBotName empty) succeeds cle
 
   const state = await worker.request('getState')
   assert.equal(state.bots?.length, 2)
-  const cad = state.bots?.find((b) => b.botDisplayName === '샘플봇')
+  const cad = state.bots?.find((b) => b.botDisplayName === '캐드봇')
   assert.ok(cad)
   assert.equal(cad?.status, 'connected')
   assert.equal(cad?.autoForward.orcaBotName, '')
@@ -1598,4 +1602,268 @@ test('14) device-auth adding 2nd bot (샘플봇, orcaBotName empty) succeeds cle
   assert.deepEqual(mmFeed?.mindmap?.recentMessages, [])
   const payloadBytes = Buffer.byteLength(JSON.stringify(state), 'utf8')
   assert.ok(payloadBytes < 200 * 1024, `expected slimmed payload < 200 KiB, got ${payloadBytes}`)
+})
+
+test('15) bot-first device-auth sends selected bot name/avatar, keeps pending binding, and auto-binds new & upserted bots immediately', async () => {
+  const botsRoot = await mkdtemp(path.join(tmpdir(), 'stryl-bot-first-'))
+  try {
+    const cadDir = path.join(botsRoot, 'bot-cad')
+    await mkdir(cadDir, { recursive: true })
+    const png = Buffer.from([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+      0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52
+    ])
+    await writeFile(
+      path.join(cadDir, 'bot.json'),
+      JSON.stringify({ id: 'ob-cad-1', name: '테스트봇', agent: 'codex', avatar: 'upload:1' }),
+      'utf8'
+    )
+    await writeFile(path.join(cadDir, 'avatar.png'), png)
+
+    const h = install({ localBotsDir: botsRoot })
+    let stage = 0
+    h.fetchHandler = async (url) => {
+      if (url.endsWith('/v1/bots/device-auth/start')) {
+        stage += 1
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            device_code: (stage === 1 ? 'a' : 'b').repeat(43),
+            user_code: stage === 1 ? 'ABCD-EFGH' : 'JKMN-PQRS',
+            interval: 3,
+            expires_in: 3600,
+            verification_uri: `${SERVER_A}/bot-connect`,
+            verification_uri_complete: `${SERVER_A}/bot-connect?code=${stage === 1 ? 'ABCD-EFGH' : 'JKMN-PQRS'}`
+          })
+        }
+      }
+      if (url.endsWith('/v1/bots/device-auth/poll')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () =>
+            stage === 1
+              ? {
+                  ok: true,
+                  status: 'approved',
+                  bot_token: TOKEN_B,
+                  server_url: SERVER_A,
+                  bot: { id: 'U_CAD_NEW', username: 'cadbot', display_name: 'Stryl CAD' },
+                  workspace: { id: 'W1', name: 'WS 1' }
+                }
+              : {
+                  ok: true,
+                  status: 'approved',
+                  bot_token: TOKEN_C,
+                  server_url: SERVER_A,
+                  bot: { id: 'U_ALPHA', username: 'alpha', display_name: 'Alpha Bot' },
+                  workspace: { id: 'W1', name: 'WS 1' }
+                }
+        }
+      }
+      return { ok: true, status: 200, json: async () => ({ ok: true }) }
+    }
+
+    const host = mockHost({
+      capabilities: CAPS,
+      settings: {
+        serverUrl: SERVER_A,
+        autoConnect: true,
+        notifyMentions: false,
+        autoForwardMode: 'off',
+        orcaBotName: ''
+      } as never,
+      secrets: { [TOKEN_SECRET_KEY]: TOKEN_A }
+    })
+    host.respond('secrets.protection', { status: 'os-keyring' })
+    const worker = await mountWorker(main, { host })
+    await flush()
+
+    const sockA = latestSocketFor(h, TOKEN_A)
+    sockA.open()
+    sockA.receive(readyFrame('U_ALPHA', 'W1', 'Alpha Bot', 'WS 1'))
+    await flush()
+
+    // Invalid orcaBotName / orcaBotId are rejected before touching device auth.
+    assert.equal((await worker.request('startDeviceAuth', { serverUrl: SERVER_A, mode: 'add', orcaBotName: '-bad' })).ok, false)
+    assert.equal((await worker.request('startDeviceAuth', { serverUrl: SERVER_A, mode: 'add', orcaBotName: '테스트봇', orcaBotId: 'bad id' })).ok, false)
+
+    // 1) New bot addition with pre-selected local Orca bot overrides global autoForwardMode='off'.
+    const startedNew = await worker.request('startDeviceAuth', {
+      serverUrl: SERVER_A,
+      mode: 'add',
+      orcaBotName: '테스트봇',
+      orcaBotId: 'ob-cad-1'
+    })
+    assert.equal(startedNew.ok, true)
+    const startReqBody = JSON.parse(h.fetches[0].init.body!)
+    assert.deepEqual(Object.keys(startReqBody).sort(), [
+      'client_name',
+      'client_version',
+      'suggested_avatar_url',
+      'suggested_bot_name'
+    ])
+    assert.equal(startReqBody.suggested_bot_name, '테스트봇')
+    assert.equal(startReqBody.suggested_avatar_url, `data:image/png;base64,${png.toString('base64')}`)
+
+    const pendingState = await worker.request('getState')
+    assert.equal(pendingState.deviceAuth?.status, 'pending')
+    if (pendingState.deviceAuth?.status === 'pending') {
+      assert.equal(pendingState.deviceAuth.orcaBotName, '테스트봇')
+      assert.equal(pendingState.deviceAuth.orcaBotId, 'ob-cad-1')
+    }
+
+    const poll1 = h.timeouts.filter((t) => !t.cleared && t.ms === 3000).pop()
+    assert.ok(poll1)
+    poll1!.fn()
+    await flush(16)
+
+    const afterNew = await worker.request('getState')
+    const newProfile = afterNew.bots?.find((b) => b.botDisplayName === 'Stryl CAD')
+    assert.ok(newProfile)
+    assert.equal(newProfile!.autoForward.mode, 'orca-bot')
+    assert.equal(newProfile!.autoForward.orcaBotName, '테스트봇')
+    assert.equal(newProfile!.autoForward.orcaBotId, 'ob-cad-1')
+    assert.equal(newProfile!.autoForward.reuseThreadSession, true)
+
+    // 2) Re-auth/upsert existing legacyMirror profile with pre-selected local Orca bot binds & mirrors settings.
+    const alphaProfile = afterNew.bots?.find((b) => b.botDisplayName === 'Alpha Bot')
+    assert.ok(alphaProfile)
+    assert.equal(alphaProfile!.autoForward.mode, 'off')
+    const startedUpsert = await worker.request('startDeviceAuth', {
+      serverUrl: SERVER_A,
+      botId: alphaProfile!.id,
+      mode: 'reauth',
+      orcaBotName: '테스트봇',
+      orcaBotId: 'ob-cad-1'
+    })
+    assert.equal(startedUpsert.ok, true)
+    const poll2 = h.timeouts.filter((t) => !t.cleared && t.ms === 3000).pop()
+    assert.ok(poll2)
+    poll2!.fn()
+    await flush(16)
+
+    const afterUpsert = await worker.request('getState')
+    assert.equal(afterUpsert.bots?.length, 2)
+    const updatedAlpha = afterUpsert.bots?.find((b) => b.id === alphaProfile!.id)
+    assert.equal(updatedAlpha?.autoForward.mode, 'orca-bot')
+    assert.equal(updatedAlpha?.autoForward.orcaBotName, '테스트봇')
+    assert.equal(updatedAlpha?.autoForward.orcaBotId, 'ob-cad-1')
+    assert.equal(updatedAlpha?.autoForward.reuseThreadSession, true)
+    assert.equal(host.data().settings.autoForwardMode, 'orca-bot')
+    assert.equal(host.data().settings.orcaBotName, '테스트봇')
+  } finally {
+    await rm(botsRoot, { recursive: true, force: true })
+  }
+})
+
+test('16) manual token addBot auto-binds selected Orca bot and preserves binding on bot.ready dedup', async () => {
+  const h = install()
+  const host = mockHost({
+    capabilities: CAPS,
+    settings: { autoConnect: true, notifyMentions: false } as never
+  })
+  const worker = await mountWorker(main, { host })
+  await flush()
+
+  // Existing unassigned bot profile (orcaBotName: '').
+  const first = await worker.request('addBot', {
+    serverUrl: SERVER_A,
+    token: TOKEN_A,
+    label: 'Unassigned',
+    autoForwardMode: 'orca-bot',
+    orcaBotName: '',
+    orcaBotId: 'orphan-id-ignored'
+  })
+  assert.equal(first.ok, true)
+  const firstBefore = (await worker.request('getState')).bots?.[0]
+  assert.equal(firstBefore?.autoForward.orcaBotName, '')
+  assert.equal(firstBefore?.autoForward.orcaBotId, null)
+
+  const sockA = latestSocketFor(h, TOKEN_A)
+  sockA.open()
+  sockA.receive(readyFrame('U_SAME', 'W1', 'Same Bot', 'WS 1'))
+  await flush(12)
+
+  // Manual token add with pre-selected Orca bot binds immediately.
+  const second = await worker.request('addBot', {
+    serverUrl: SERVER_A,
+    token: TOKEN_B,
+    label: 'Manual CAD',
+    orcaBotName: '테스트봇',
+    orcaBotId: 'ob-cad-2'
+  })
+  assert.equal(second.ok, true)
+  const stateMid = await worker.request('getState')
+  const secondProfile = stateMid.bots?.find((b) => b.id === second.botId)
+  assert.equal(secondProfile?.autoForward.mode, 'orca-bot')
+  assert.equal(secondProfile?.autoForward.orcaBotName, '테스트봇')
+  assert.equal(secondProfile?.autoForward.orcaBotId, 'ob-cad-2')
+  assert.equal(secondProfile?.autoForward.reuseThreadSession, true)
+
+  // When bot.ready deduplicates onto the existing unassigned profile, the pre-selected binding is preserved.
+  const sockB = latestSocketFor(h, TOKEN_B)
+  sockB.open()
+  sockB.receive(readyFrame('U_SAME', 'W1', 'Same Bot v2', 'WS 1'))
+  await flush(16)
+
+  const stateAfter = await worker.request('getState')
+  assert.equal(stateAfter.bots?.length, 1)
+  const survivor = stateAfter.bots![0]
+  assert.equal(survivor.id, first.botId)
+  assert.equal(survivor.autoForward.mode, 'orca-bot')
+  assert.equal(survivor.autoForward.orcaBotName, '테스트봇')
+  assert.equal(survivor.autoForward.orcaBotId, 'ob-cad-2')
+  assert.equal(survivor.autoForward.reuseThreadSession, true)
+})
+
+test('17) getState enforces the 200 KiB payload cap and schedulePublishFlush drains microtask re-dirties cleanly', async () => {
+  install()
+  const hugeFeed = Array.from({ length: 50 }, (_, i) => ({
+    eventId: `huge-cjk-${i}`,
+    event: 'mention' as const,
+    workspaceId: 'W1',
+    channelId: 'C1',
+    messageId: `M${i}`,
+    ts: `1700000000.${String(i).padStart(6, '0')}`,
+    threadTs: null,
+    senderId: 'U1',
+    senderName: 'Ada',
+    text: '가'.repeat(3500),
+    createdAt: '2026-12-30T00:00:00Z',
+    receivedAt: 1_700_000_000_000 + i
+  }))
+  const host = mockHost({
+    capabilities: CAPS,
+    settings: { serverUrl: SERVER_A, autoConnect: false, notifyMentions: false } as never,
+    storage: { [FEED_STORAGE_KEY]: hugeFeed }
+  })
+  const worker = await mountWorker(main, { host })
+  await flush()
+
+  const state = await worker.request('getState')
+  const bytes = Buffer.byteLength(JSON.stringify(state), 'utf8')
+  assert.ok(bytes <= 200 * 1024, `expected getState payload <= 200 KiB, got ${bytes}`)
+  assert.equal(state.feed.length, 50)
+  assert.ok(state.feed.every((item) => item.text.length <= 500))
+
+  // Rapid sequential mutations chained in microtasks must all settle with the latest state published.
+  const b1 = await worker.request('addBot', { serverUrl: SERVER_A, token: TOKEN_A, label: 'Start', autoForwardMode: 'off' })
+  assert.equal(b1.ok, true)
+  const updates: Promise<unknown>[] = []
+  for (let i = 1; i <= 5; i += 1) {
+    updates.push(
+      Promise.resolve().then(() =>
+        worker.request('updateBot', { botId: b1.botId!, label: `Step-${i}` })
+      )
+    )
+  }
+  await Promise.all(updates)
+  await flush(16)
+  const latestPost = worker.posts[worker.posts.length - 1]?.payload as {
+    bots?: { id: string; label: string }[]
+  }
+  assert.equal(latestPost.bots?.find((b) => b.id === b1.botId)?.label, 'Step-5')
 })

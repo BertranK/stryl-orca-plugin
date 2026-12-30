@@ -161,5 +161,13 @@ export default {
   noBotsHint: "Thêm bot Stryl bằng Kết nối với Stryl hoặc token bot.",
   botAdded: "Đã thêm bot.",
   botUpdated: "Đã cập nhật cài đặt bot.",
-  unconfiguredBot: "Bot chưa đặt tên"
+  unconfiguredBot: "Bot chưa đặt tên",
+  onboardingOrcaBotLabel: "1. Bot Orca cục bộ",
+  orcaBotAlreadyLinked: "đã liên kết",
+  orcaBotDuplicateTitle: "Bot Orca đã được kết nối",
+  orcaBotDuplicateHint: "{bot} đã được liên kết với {names}. Tiếp tục sẽ gắn thêm bot Stryl mới vào bot Orca này.",
+  onboardingPickOrcaBotHint: "Chọn trước một bot Orca cục bộ để điền sẵn hồ sơ và tự động gắn phản hồi. Bỏ chọn để thiết lập thủ công.",
+  onboardingSelectedBotHint: "Tên và ảnh đại diện của {bot} sẽ được gợi ý trong Stryl, và tự động trả lời sẽ gắn ngay khi phê duyệt.",
+  onboardingNoOrcaBotsFallback: "Không tìm thấy bot Orca cục bộ. Bạn vẫn có thể kết nối Stryl ngay bây giờ và cấu hình định tuyến thủ công sau.",
+  pendingBindingBot: "Tự động gắn với bot Orca cục bộ: {bot}"
 } satisfies Messages
