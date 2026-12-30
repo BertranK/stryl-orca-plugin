@@ -1336,3 +1336,266 @@ test('11) runDeletedBotCleanup immediately invalidates overlap cache so duplicat
   assert.deepEqual(after.bots?.find((b) => b.id === addA.botId)?.autoForward.overlappingWebhooks, [])
   assert.ok(webhooksListCalls > listCallsBefore, 'overlap cache must be invalidated immediately')
 })
+
+test('12) getState returns immediately with 5 bots while webhooks list CLI is blocked, then publishes overlaps asynchronously', async () => {
+  let webhooksListCalls = 0
+  let releaseCli!: () => void
+  const cliGate = new Promise<void>((resolve) => {
+    releaseCli = resolve
+  })
+
+  install({
+    orcaBotExec: async (_bin, args) => {
+      if (args[0] === 'webhooks' && args[1] === 'list') {
+        webhooksListCalls += 1
+        await cliGate
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            ok: true,
+            result: {
+              hooks: [
+                {
+                  hookId: 'wh_shared',
+                  automationId: 'auto_shared',
+                  automationName: 'Shared Overlap',
+                  state: 'live',
+                  filters: { where: [{ path: 'headers.x-stryl-event', op: '=', value: 'webhook.call' }] }
+                }
+              ]
+            }
+          }),
+          stderr: ''
+        }
+      }
+      return { code: 1, stdout: '', stderr: 'unexpected' }
+    }
+  })
+
+  const host = mockHost({
+    capabilities: CAPS,
+    settings: { autoConnect: false, notifyMentions: false } as never
+  })
+  const worker = await mountWorker(main, { host })
+  await flush()
+
+  for (let i = 1; i <= 5; i += 1) {
+    const added = await worker.request('addBot', {
+      serverUrl: SERVER_A,
+      token: `bot_multi_${i}_0123456789`,
+      label: `Bot ${i}`,
+      autoForwardMode: 'orca-bot',
+      orcaBotName: 'Shared Manager'
+    })
+    assert.equal(added.ok, true)
+  }
+
+  // getState MUST return immediately without awaiting the hung CLI.
+  const startedAt = Date.now()
+  const fastState = await worker.request('getState')
+  const elapsedMs = Date.now() - startedAt
+  assert.ok(elapsedMs < 250, `expected non-blocking getState, got ${elapsedMs}ms`)
+  assert.equal(fastState.bots?.length, 5)
+  assert.ok(fastState.bots?.every((b) => (b.autoForward.overlappingWebhooks?.length ?? 0) === 0))
+  // All 5 bots share one in-flight CLI request for 'Shared Manager'.
+  assert.equal(webhooksListCalls, 1)
+
+  // Once CLI resolves, background publish updates all 5 bots and cache prevents extra spawns.
+  const postsBefore = worker.posts.length
+  releaseCli()
+  await flush(16)
+  assert.ok(worker.posts.length > postsBefore)
+
+  const cachedState = await worker.request('getState')
+  assert.equal(webhooksListCalls, 1)
+  assert.ok(cachedState.bots?.every((b) => b.autoForward.overlappingWebhooks?.[0]?.automationName === 'Shared Overlap'))
+
+  // Quiet listOrcaBots() does NOT invalidate overlap cache; force=true does.
+  await worker.request('listOrcaBots')
+  await worker.request('getState')
+  assert.equal(webhooksListCalls, 1)
+  await worker.request('listOrcaBots', { force: true })
+  await flush(12)
+  assert.equal(webhooksListCalls, 2)
+})
+
+test('13) unchanged device-auth polls emit zero extra publishes and publish bursts coalesce', async () => {
+  const h = install()
+  const deviceCode = 'p'.repeat(43)
+  let pollCount = 0
+  h.fetchHandler = async (url) => {
+    if (url.endsWith('/v1/bots/device-auth/start')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          ok: true,
+          device_code: deviceCode,
+          user_code: 'ABCD-EFGH',
+          interval: 3,
+          expires_in: 3600,
+          verification_uri: `${SERVER_A}/bot-connect`,
+          verification_uri_complete: `${SERVER_A}/bot-connect?code=ABCD-EFGH`
+        })
+      }
+    }
+    if (url.endsWith('/v1/bots/device-auth/poll')) {
+      pollCount += 1
+      return {
+        ok: true,
+        status: 202,
+        json: async () => ({ status: 'pending', interval: 3 })
+      }
+    }
+    return { ok: true, status: 200, json: async () => ({ ok: true }) }
+  }
+
+  const host = mockHost({
+    capabilities: CAPS,
+    settings: { serverUrl: SERVER_A, autoConnect: false, notifyMentions: false } as never
+  })
+  host.respond('secrets.protection', { status: 'os-keyring' })
+  const worker = await mountWorker(main, { host })
+  await flush()
+
+  assert.equal((await worker.request('startDeviceAuth', { serverUrl: SERVER_A, mode: 'add' })).ok, true)
+  await flush(8)
+  const postsAfterStart = worker.posts.length
+
+  // Three consecutive unchanged 202 pending polls produce zero additional stateChanged posts.
+  for (let i = 0; i < 3; i += 1) {
+    const timer = h.timeouts.filter((t) => !t.cleared && t.ms === 3000).pop()
+    assert.ok(timer)
+    timer!.cleared = true
+    timer!.fn()
+    await flush(8)
+  }
+  assert.equal(pollCount, 3)
+  assert.equal(worker.posts.length, postsAfterStart)
+
+  // Rapid burst of updates coalesces cleanly without out-of-order stale posts.
+  const b1 = await worker.request('addBot', { serverUrl: SERVER_A, token: TOKEN_A, label: 'One', autoForwardMode: 'off' })
+  const b2 = await worker.request('addBot', { serverUrl: SERVER_A, token: TOKEN_B, label: 'Two', autoForwardMode: 'off' })
+  assert.equal(b1.ok && b2.ok, true)
+  const beforeBurst = worker.posts.length
+  await Promise.all([
+    worker.request('updateBot', { botId: b1.botId!, label: 'One-A' }),
+    worker.request('updateBot', { botId: b2.botId!, label: 'Two-A' }),
+    worker.request('selectBot', { botId: b1.botId! })
+  ])
+  await flush(12)
+  const latestPost = worker.posts[worker.posts.length - 1]?.payload as {
+    activeBotId?: string
+    bots?: { id: string; label: string }[]
+  }
+  assert.ok(worker.posts.length > beforeBurst)
+  assert.equal(latestPost.activeBotId, b1.botId)
+  assert.equal(latestPost.bots?.find((b) => b.id === b1.botId)?.label, 'One-A')
+  assert.equal(latestPost.bots?.find((b) => b.id === b2.botId)?.label, 'Two-A')
+})
+
+test('14) device-auth adding 2nd bot (샘플봇, orcaBotName empty) succeeds cleanly and slims oversized mindmap.trigger feed payloads', async () => {
+  const h = install()
+  const deviceCode = 'c'.repeat(43)
+  h.fetchHandler = async (url) => {
+    if (url.endsWith('/v1/bots/device-auth/start')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          ok: true,
+          device_code: deviceCode,
+          user_code: 'JKMN-PQRS',
+          interval: 3,
+          expires_in: 3600,
+          verification_uri: `${SERVER_A}/bot-connect`,
+          verification_uri_complete: `${SERVER_A}/bot-connect?code=JKMN-PQRS`
+        })
+      }
+    }
+    if (url.endsWith('/v1/bots/device-auth/poll')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          ok: true,
+          status: 'approved',
+          bot_token: TOKEN_B,
+          server_url: SERVER_A,
+          bot: { id: 'U_SAMPLEBOT', username: 'samplebot', display_name: '샘플봇' },
+          workspace: { id: 'W_SAMPLE', name: 'Sample WS' }
+        })
+      }
+    }
+    return { ok: true, status: 200, json: async () => ({ ok: true }) }
+  }
+
+  const host = mockHost({
+    capabilities: CAPS,
+    settings: {
+      serverUrl: SERVER_A,
+      autoConnect: true,
+      notifyMentions: false,
+      autoForwardMode: 'orca-bot',
+      orcaBotName: 'Stryl Manager'
+    } as never,
+    secrets: { [TOKEN_SECRET_KEY]: TOKEN_A }
+  })
+  host.respond('secrets.protection', { status: 'os-keyring' })
+  const worker = await mountWorker(main, { host })
+  await flush()
+
+  const sockA = latestSocketFor(h, TOKEN_A)
+  sockA.open()
+  sockA.receive(readyFrame('U_A', 'W1', 'Alpha', 'WS Alpha'))
+  await flush()
+
+  // Approve 2nd bot '샘플봇' with unassigned orcaBotName: "".
+  assert.equal((await worker.request('startDeviceAuth', { serverUrl: SERVER_A, mode: 'add' })).ok, true)
+  const pollTimer = h.timeouts.filter((t) => !t.cleared && t.ms === 3000).pop()
+  assert.ok(pollTimer)
+  pollTimer!.fn()
+  await flush(16)
+
+  const sockCad = latestSocketFor(h, TOKEN_B)
+  sockCad.open()
+  sockCad.receive(readyFrame('U_SAMPLEBOT', 'W_SAMPLE', '샘플봇', 'Sample WS'))
+  await flush(16)
+
+  // Oversized mindmap.trigger event with 200 x 1000-char recent_messages.
+  sockA.receive({
+    type: 'bot.event',
+    event: 'mindmap.trigger',
+    event_id: 'mm-huge-1',
+    trigger_id: 'mm-huge-1',
+    workspace_id: 'W1',
+    channel_id: 'C1',
+    mindmap_id: 'map_1',
+    requested_by: 'U_USER',
+    sender_name: 'Ada',
+    mode: 'generate',
+    prompt: 'Build huge map',
+    recent_messages: Array.from({ length: 200 }, (_, i) => ({
+      id: `M${i}`,
+      user_id: 'U_USER',
+      ts: `1700000000.${String(i).padStart(6, '0')}`,
+      thread_ts: null,
+      text: 'x'.repeat(1000)
+    })),
+    mindmap: { id: 'map_1', title: 'Big Map', layout: 'radial', version: 1 }
+  })
+  await flush(16)
+
+  const state = await worker.request('getState')
+  assert.equal(state.bots?.length, 2)
+  const cad = state.bots?.find((b) => b.botDisplayName === '샘플봇')
+  assert.ok(cad)
+  assert.equal(cad?.status, 'connected')
+  assert.equal(cad?.autoForward.orcaBotName, '')
+  assert.equal(state.deviceAuth, null)
+  const mmFeed = state.feed.find((item) => item.eventId === 'mm-huge-1')
+  assert.ok(mmFeed)
+  assert.deepEqual(mmFeed?.mindmap?.recentMessages, [])
+  const payloadBytes = Buffer.byteLength(JSON.stringify(state), 'utf8')
+  assert.ok(payloadBytes < 200 * 1024, `expected slimmed payload < 200 KiB, got ${payloadBytes}`)
+})

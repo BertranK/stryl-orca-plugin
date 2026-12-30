@@ -125,6 +125,12 @@ const MAX_EMPTY_DONE_READS = 3
 const MAX_FLUSH_LAG_READS = 10
 const MAX_TRANSIENT_READ_ERRORS = 3
 const MAX_OVERLAPPING_WEBHOOKS = 10
+const LIST_BOTS_CACHE_TTL_MS = 15_000
+const LIST_BOTS_FAILURE_BACKOFF_MS = 5_000
+const LIST_BOTS_TIMEOUT_MS = 10_000
+const OVERLAP_CACHE_TTL_MS = 30_000
+const OVERLAP_FAILURE_BACKOFF_MS = 30_000
+const OVERLAP_CLI_TIMEOUT_MS = 5_000
 const OVERLAP_TRIGGERS = new Set([
   'mention',
   'dm',
@@ -1097,6 +1103,13 @@ export class OrcaBotBridge {
   private readonly sleepTimers = new Set<unknown>()
   private activeTurnSlots = 0
   private readonly slotWaiters: Array<{ grant: () => void; cancel: () => void }> = []
+  private listBotsCache: { checkedAt: number; result: OrcaBotsResult } | null = null
+  private listBotsInFlight: Promise<OrcaBotsResult> | null = null
+  private listBotsGeneration = 0
+  private readonly overlapCache = new Map<string, { checkedAt: number; ok: boolean; hooks: OverlappingWebhookInfo[] }>()
+  private readonly overlapInFlight = new Map<string, Promise<OverlappingWebhookInfo[]>>()
+  private readonly overlapGenerations = new Map<string, number>()
+  private overlapGlobalGeneration = 0
   private disposed = false
 
   constructor(private readonly options: OrcaBotBridgeOptions) {
@@ -1489,32 +1502,230 @@ export class OrcaBotBridge {
     return { removedCount: removedKeys.length, removedKeys }
   }
 
-  async listBots(signal?: AbortSignal): Promise<OrcaBotsResult> {
-    const controller = new AbortController()
-    const onAbort = () => controller.abort()
-    signal?.addEventListener('abort', onAbort, { once: true })
-    this.activeControllers.add(controller)
-    try {
-      const res = await this.exec(
-        this.orcaBin,
-        ['bot', 'list', '--environment', 'local', '--json'],
-        { cwd: this.workdir, timeoutMs: 15_000, signal: controller.signal }
+  private awaitWithSignal<T>(
+    promise: Promise<T>,
+    signal: AbortSignal | undefined,
+    onAbort: () => T
+  ): Promise<T> {
+    if (!signal) return promise
+    if (signal.aborted) return Promise.resolve(onAbort())
+    return new Promise<T>((resolve, reject) => {
+      let settled = false
+      const handleAbort = () => {
+        if (settled) return
+        settled = true
+        signal.removeEventListener('abort', handleAbort)
+        resolve(onAbort())
+      }
+      signal.addEventListener('abort', handleAbort, { once: true })
+      promise.then(
+        (value) => {
+          if (settled) return
+          settled = true
+          signal.removeEventListener('abort', handleAbort)
+          resolve(value)
+        },
+        (error) => {
+          if (settled) return
+          settled = true
+          signal.removeEventListener('abort', handleAbort)
+          reject(error)
+        }
       )
-      if (res.code !== 0) {
-        const err = parseOrcaCliError(res)
-        return {
-          ok: false,
-          bots: [],
-          error: this.redactText(truncateOutput(formatCliError(err), 300))
+    })
+  }
+
+  private cloneOrcaBotsResult(result: OrcaBotsResult): OrcaBotsResult {
+    return {
+      ...result,
+      bots: result.bots.map((bot) => ({ ...bot }))
+    }
+  }
+
+  async listBots(
+    signalOrOptions?: AbortSignal | { signal?: AbortSignal; force?: boolean }
+  ): Promise<OrcaBotsResult> {
+    if (this.disposed) {
+      return { ok: false, bots: [], error: 'Orca bot bridge is shut down' }
+    }
+    const signal =
+      signalOrOptions && typeof signalOrOptions === 'object' && 'aborted' in signalOrOptions
+        ? (signalOrOptions as AbortSignal)
+        : signalOrOptions?.signal
+    const force =
+      signalOrOptions && typeof signalOrOptions === 'object' && !('aborted' in signalOrOptions)
+        ? signalOrOptions.force === true
+        : false
+
+    if (!force) {
+      if (this.listBotsCache) {
+        const ttl = this.listBotsCache.result.ok ? LIST_BOTS_CACHE_TTL_MS : LIST_BOTS_FAILURE_BACKOFF_MS
+        if (this.now() - this.listBotsCache.checkedAt < ttl) {
+          return this.cloneOrcaBotsResult(this.listBotsCache.result)
         }
       }
-      return { ok: true, bots: parseOrcaBotList(res.stdout) }
-    } catch (err) {
-      return { ok: false, bots: [], error: this.redactText(err) }
-    } finally {
-      this.activeControllers.delete(controller)
-      signal?.removeEventListener('abort', onAbort)
+      if (this.listBotsInFlight) {
+        return this.awaitWithSignal(
+          this.listBotsInFlight.then((result) => this.cloneOrcaBotsResult(result)),
+          signal,
+          () => ({ ok: false, bots: [], error: 'Task aborted' })
+        )
+      }
+    } else {
+      this.listBotsCache = null
+      this.listBotsInFlight = null
     }
+
+    const gen = ++this.listBotsGeneration
+    const controller = new AbortController()
+    this.activeControllers.add(controller)
+    const task = (async (): Promise<OrcaBotsResult> => {
+      let result: OrcaBotsResult
+      try {
+        const res = await this.exec(
+          this.orcaBin,
+          ['bot', 'list', '--environment', 'local', '--json'],
+          { cwd: this.workdir, timeoutMs: LIST_BOTS_TIMEOUT_MS, signal: controller.signal }
+        )
+        if (res.code !== 0) {
+          const err = parseOrcaCliError(res)
+          result = {
+            ok: false,
+            bots: [],
+            error: this.redactText(truncateOutput(formatCliError(err), 300))
+          }
+        } else {
+          result = { ok: true, bots: parseOrcaBotList(res.stdout) }
+        }
+      } catch (err) {
+        result = { ok: false, bots: [], error: this.redactText(err) }
+      } finally {
+        this.activeControllers.delete(controller)
+      }
+      if (!this.disposed && gen === this.listBotsGeneration) {
+        this.listBotsCache = { checkedAt: this.now(), result }
+      }
+      return result
+    })()
+
+    this.listBotsInFlight = task
+    void task.finally(() => {
+      if (this.listBotsInFlight === task) {
+        this.listBotsInFlight = null
+      }
+    })
+    return this.awaitWithSignal(
+      task.then((result) => this.cloneOrcaBotsResult(result)),
+      signal,
+      () => ({ ok: false, bots: [], error: 'Task aborted' })
+    )
+  }
+
+  getCachedOverlappingWebhooks(botName: string): {
+    hit: boolean
+    fresh: boolean
+    hooks: OverlappingWebhookInfo[]
+  } {
+    if (!isValidOrcaBotName(botName)) {
+      return { hit: false, fresh: true, hooks: [] }
+    }
+    const botKey = botName.trim().toLowerCase()
+    const entry = this.overlapCache.get(botKey)
+    if (!entry) {
+      return { hit: false, fresh: false, hooks: [] }
+    }
+    const ttl = entry.ok ? OVERLAP_CACHE_TTL_MS : OVERLAP_FAILURE_BACKOFF_MS
+    const fresh = this.now() - entry.checkedAt < ttl
+    return {
+      hit: true,
+      fresh,
+      hooks: entry.hooks.map((hook) => ({ ...hook }))
+    }
+  }
+
+  invalidateOverlappingWebhooks(botName?: string): void {
+    const trimmed = typeof botName === 'string' ? botName.trim() : ''
+    if (trimmed) {
+      const botKey = trimmed.toLowerCase()
+      this.overlapCache.delete(botKey)
+      this.overlapInFlight.delete(botKey)
+      this.overlapGenerations.set(botKey, (this.overlapGenerations.get(botKey) ?? 0) + 1)
+      return
+    }
+    this.overlapCache.clear()
+    this.overlapInFlight.clear()
+    this.overlapGlobalGeneration += 1
+  }
+
+  refreshOverlappingWebhooks(
+    botName: string,
+    options?: { force?: boolean; signal?: AbortSignal }
+  ): Promise<OverlappingWebhookInfo[]> {
+    if (this.disposed || !isValidOrcaBotName(botName)) return Promise.resolve([])
+    const trimmed = botName.trim()
+    const botKey = trimmed.toLowerCase()
+    const force = options?.force === true
+    if (!force) {
+      const cached = this.getCachedOverlappingWebhooks(trimmed)
+      if (cached.hit && cached.fresh) {
+        return Promise.resolve(cached.hooks)
+      }
+      const existing = this.overlapInFlight.get(botKey)
+      if (existing) {
+        return this.awaitWithSignal(
+          existing.then((hooks) => hooks.map((hook) => ({ ...hook }))),
+          options?.signal,
+          () => []
+        )
+      }
+    } else {
+      this.invalidateOverlappingWebhooks(trimmed)
+    }
+
+    const globalGen = this.overlapGlobalGeneration
+    const keyGen = this.overlapGenerations.get(botKey) ?? 0
+    const controller = new AbortController()
+    this.activeControllers.add(controller)
+    const task = (async (): Promise<OverlappingWebhookInfo[]> => {
+      let ok = false
+      let hooks: OverlappingWebhookInfo[] = []
+      try {
+        const res = await this.exec(
+          this.orcaBin,
+          ['webhooks', 'list', '--environment', 'local', '--bot', trimmed, '--json'],
+          { cwd: this.workdir, timeoutMs: OVERLAP_CLI_TIMEOUT_MS, signal: controller.signal }
+        )
+        if (res.code === 0) {
+          ok = true
+          hooks = parseOverlappingWebhooks(res.stdout, (value) => this.redactText(value))
+        }
+      } catch {
+        ok = false
+        hooks = []
+      } finally {
+        this.activeControllers.delete(controller)
+      }
+      if (
+        !this.disposed &&
+        globalGen === this.overlapGlobalGeneration &&
+        keyGen === (this.overlapGenerations.get(botKey) ?? 0)
+      ) {
+        this.overlapCache.set(botKey, { checkedAt: this.now(), ok, hooks })
+      }
+      return hooks
+    })()
+
+    this.overlapInFlight.set(botKey, task)
+    void task.finally(() => {
+      if (this.overlapInFlight.get(botKey) === task) {
+        this.overlapInFlight.delete(botKey)
+      }
+    })
+    return this.awaitWithSignal(
+      task.then((hooks) => hooks.map((hook) => ({ ...hook }))),
+      options?.signal,
+      () => []
+    )
   }
 
   /**
@@ -1525,25 +1736,7 @@ export class OrcaBotBridge {
     botName: string,
     signal?: AbortSignal
   ): Promise<OverlappingWebhookInfo[]> {
-    if (this.disposed || !isValidOrcaBotName(botName)) return []
-    const controller = new AbortController()
-    const onAbort = () => controller.abort()
-    signal?.addEventListener('abort', onAbort, { once: true })
-    this.activeControllers.add(controller)
-    try {
-      const res = await this.exec(
-        this.orcaBin,
-        ['webhooks', 'list', '--environment', 'local', '--bot', botName.trim(), '--json'],
-        { cwd: this.workdir, timeoutMs: 10_000, signal: controller.signal }
-      )
-      if (res.code !== 0) return []
-      return parseOverlappingWebhooks(res.stdout, (value) => this.redactText(value))
-    } catch {
-      return []
-    } finally {
-      this.activeControllers.delete(controller)
-      signal?.removeEventListener('abort', onAbort)
-    }
+    return this.refreshOverlappingWebhooks(botName, { force: true, signal })
   }
 
   private sleepAbortable(ms: number, signal: AbortSignal): Promise<void> {
@@ -2472,6 +2665,13 @@ export class OrcaBotBridge {
 
   dispose(): void {
     this.disposed = true
+    this.listBotsCache = null
+    this.listBotsInFlight = null
+    this.listBotsGeneration += 1
+    this.overlapCache.clear()
+    this.overlapInFlight.clear()
+    this.overlapGenerations.clear()
+    this.overlapGlobalGeneration += 1
     for (const queue of this.threadQueues.values()) {
       this.abortAndClearQueue(queue, 'Orca bot bridge disposed')
     }

@@ -782,7 +782,7 @@ test('parseOverlappingWebhooks and listOverlappingWebhooks detect live Stryl web
           hookId: 'wh_live_1',
           automationId: 'auto_1',
           state: 'live',
-          automationName: 'Stryl CAD Bot',
+          automationName: 'Sample Automation',
           url: 'https://secret.example/hook?token=should-never-appear',
           filters: {
             where: [
@@ -811,7 +811,7 @@ test('parseOverlappingWebhooks and listOverlappingWebhooks detect live Stryl web
   })
   const detected = parseOverlappingWebhooks(sample)
   assert.deepEqual(detected, [
-    { hookId: 'wh_live_1', automationId: 'auto_1', automationName: 'Stryl CAD Bot', state: 'live' }
+    { hookId: 'wh_live_1', automationId: 'auto_1', automationName: 'Sample Automation', state: 'live' }
   ])
   assert.ok(!JSON.stringify(detected).includes('should-never-appear'))
 
@@ -823,6 +823,161 @@ test('parseOverlappingWebhooks and listOverlappingWebhooks detect live Stryl web
   })
   assert.deepEqual(await failingBridge.listOverlappingWebhooks('Stryl Manager'), [])
   failingBridge.dispose()
+})
+
+test('listBots deduplicates in-flight calls, caches with TTL/backoff, and honors force', async () => {
+  let clockNow = 1_000
+  let botListCalls = 0
+  let shouldFail = false
+  let releasePending!: () => void
+  const gate = new Promise<void>((resolve) => {
+    releasePending = resolve
+  })
+
+  const bridge = new OrcaBotBridge({
+    storage: createMemoryStorage(),
+    now: () => clockNow,
+    runExec: async (_bin, args) => {
+      if (args[0] === 'bot' && args[1] === 'list') {
+        botListCalls += 1
+        if (botListCalls === 1) await gate
+        if (shouldFail) {
+          return { code: 1, stdout: '', stderr: 'temporary cli failure' }
+        }
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            ok: true,
+            result: { bots: [{ name: `Bot ${botListCalls}`, agent: 'claude', paused: false, specialty: null }] }
+          }),
+          stderr: ''
+        }
+      }
+      return { code: 1, stdout: '', stderr: 'unexpected' }
+    }
+  })
+
+  // Concurrent calls share one CLI spawn.
+  const firstPromise = bridge.listBots()
+  const secondPromise = bridge.listBots()
+  await new Promise((r) => globalThis.setTimeout(r, 0))
+  assert.equal(botListCalls, 1)
+  releasePending()
+  const [r1, r2] = await Promise.all([firstPromise, secondPromise])
+  assert.equal(r1.ok, true)
+  assert.equal(r2.ok, true)
+  assert.equal(r1.bots[0].name, 'Bot 1')
+  assert.equal(r2.bots[0].name, 'Bot 1')
+
+  // Fresh TTL cache serves without spawning CLI.
+  clockNow += 14_000
+  const cached = await bridge.listBots()
+  assert.equal(botListCalls, 1)
+  assert.equal(cached.bots[0].name, 'Bot 1')
+
+  // force=true bypasses fresh cache.
+  shouldFail = true
+  const forcedFail = await bridge.listBots({ force: true })
+  assert.equal(botListCalls, 2)
+  assert.equal(forcedFail.ok, false)
+
+  // Failure backoff caches failure for 5s so retries cannot storm CLI.
+  clockNow += 4_000
+  const backoffHit = await bridge.listBots()
+  assert.equal(botListCalls, 2)
+  assert.equal(backoffHit.ok, false)
+
+  // After backoff expires, a new CLI attempt succeeds.
+  shouldFail = false
+  clockNow += 2_000
+  const recovered = await bridge.listBots()
+  assert.equal(botListCalls, 3)
+  assert.equal(recovered.ok, true)
+  assert.equal(recovered.bots[0].name, 'Bot 3')
+
+  bridge.dispose()
+})
+
+test('refreshOverlappingWebhooks deduplicates in-flight calls, caches failures with backoff, and supports invalidation', async () => {
+  let clockNow = 10_000
+  let webhookCalls = 0
+  let failNext = false
+  let releasePending!: () => void
+  const gate = new Promise<void>((resolve) => {
+    releasePending = resolve
+  })
+
+  const bridge = new OrcaBotBridge({
+    storage: createMemoryStorage(),
+    now: () => clockNow,
+    runExec: async (_bin, args) => {
+      if (args[0] === 'webhooks' && args[1] === 'list') {
+        webhookCalls += 1
+        if (webhookCalls === 1) await gate
+        if (failNext) return { code: 1, stdout: '', stderr: 'cli timeout' }
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            ok: true,
+            result: {
+              hooks: [
+                {
+                  hookId: `wh_${webhookCalls}`,
+                  automationId: `auto_${webhookCalls}`,
+                  automationName: `Hook ${webhookCalls}`,
+                  state: 'live',
+                  filters: { where: [{ path: 'headers.x-stryl-event', op: '=', value: 'webhook.call' }] }
+                }
+              ]
+            }
+          }),
+          stderr: ''
+        }
+      }
+      return { code: 1, stdout: '', stderr: 'unexpected' }
+    }
+  })
+
+  assert.equal(bridge.getCachedOverlappingWebhooks('Stryl Manager').hit, false)
+
+  // Concurrent callers share one CLI call (case-insensitive key).
+  const p1 = bridge.refreshOverlappingWebhooks('Stryl Manager')
+  const p2 = bridge.refreshOverlappingWebhooks('stryl manager')
+  await new Promise((r) => globalThis.setTimeout(r, 0))
+  assert.equal(webhookCalls, 1)
+  releasePending()
+  const [h1, h2] = await Promise.all([p1, p2])
+  assert.equal(h1[0].automationName, 'Hook 1')
+  assert.equal(h2[0].automationName, 'Hook 1')
+  assert.equal(bridge.getCachedOverlappingWebhooks('Stryl Manager').fresh, true)
+
+  // TTL cache hit.
+  clockNow += 20_000
+  const hit = await bridge.refreshOverlappingWebhooks('Stryl Manager')
+  assert.equal(webhookCalls, 1)
+  assert.equal(hit[0].automationName, 'Hook 1')
+
+  // Explicit invalidation forces next refresh; failures are cached for 30s backoff.
+  bridge.invalidateOverlappingWebhooks('Stryl Manager')
+  assert.equal(bridge.getCachedOverlappingWebhooks('Stryl Manager').hit, false)
+  failNext = true
+  const failed = await bridge.refreshOverlappingWebhooks('Stryl Manager')
+  assert.deepEqual(failed, [])
+  assert.equal(webhookCalls, 2)
+  clockNow += 15_000
+  assert.equal(bridge.getCachedOverlappingWebhooks('Stryl Manager').fresh, true)
+  const backoff = await bridge.refreshOverlappingWebhooks('Stryl Manager')
+  assert.deepEqual(backoff, [])
+  assert.equal(webhookCalls, 2)
+
+  // After failure backoff expires, retries cleanly.
+  failNext = false
+  clockNow += 20_000
+  const recovered = await bridge.refreshOverlappingWebhooks('Stryl Manager')
+  assert.equal(webhookCalls, 3)
+  assert.equal(recovered[0].automationName, 'Hook 3')
+
+  bridge.dispose()
 })
 
 test('resolveOrcaCliBin prioritizes ORCA_CLI_COMMAND, Windows execPath sibling, argv1 relative cli, then fallback', () => {

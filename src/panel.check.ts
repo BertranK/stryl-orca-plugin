@@ -6,7 +6,7 @@ import type { BotState } from './protocol'
 
 const pending: BotState = {
   language: 'ja',
-  status: 'not_configured', detail: null, serverUrl: 'https://app.stryl.dev',
+  status: 'not_configured', detail: null, serverUrl: 'https://your-stryl-server.example.com',
   hasToken: false, autoConnect: true, notifyMentions: true,
   botUserId: null, workspaceId: null, botDisplayName: null, botUsername: null, workspaceName: null, feed: [],
   autoForward: {
@@ -15,8 +15,8 @@ const pending: BotState = {
   },
   deviceAuth: {
     status: 'pending', userCode: 'ABCD-EFGH', interval: 3, expiresAt: Date.now() + 3_600_000,
-    verificationUri: 'https://app.stryl.dev/bot-connect',
-    verificationUriComplete: 'https://app.stryl.dev/bot-connect?code=ABCD-EFGH'
+    verificationUri: 'https://your-stryl-server.example.com/bot-connect',
+    verificationUriComplete: 'https://your-stryl-server.example.com/bot-connect?code=ABCD-EFGH'
   }
 }
 
@@ -30,7 +30,7 @@ export default defineCheck({
     settings: { serverUrl: 'https://your-stryl-server.example.com' }
   },
   webhookBridge: {
-    settings: { serverUrl: 'https://app.stryl.dev', autoForwardMode: 'webhook', autoForwardChannels: 'C1, C2' }
+    settings: { serverUrl: 'https://your-stryl-server.example.com', autoForwardMode: 'webhook', autoForwardChannels: 'C1, C2' }
   },
   webhookProvisioned: {
     requests: {
@@ -124,7 +124,7 @@ export default defineCheck({
   },
   agentBridge: {
     settings: {
-      serverUrl: 'https://app.stryl.dev',
+      serverUrl: 'https://your-stryl-server.example.com',
       autoForwardMode: 'agent',
       agentWorkspaceId: 'ws-1',
       agentKind: 'codex'
@@ -212,7 +212,7 @@ export default defineCheck({
             enabled: true,
             status: 'connected',
             detail: null,
-            serverUrl: 'https://app.stryl.dev',
+            serverUrl: 'https://your-stryl-server.example.com',
             hasToken: true,
             botUserId: 'U0ALPHA0001',
             workspaceId: 'W0ALPHA',
@@ -241,7 +241,7 @@ export default defineCheck({
             enabled: false,
             status: 'paused',
             detail: null,
-            serverUrl: 'https://app.stryl.dev',
+            serverUrl: 'https://your-stryl-server.example.com',
             hasToken: true,
             botUserId: 'U0BETA00002',
             workspaceId: 'W0BETA',
@@ -304,7 +304,7 @@ export default defineCheck({
             enabled: true,
             status: 'reconnecting',
             detail: '1006 Retrying in 2 s.',
-            serverUrl: 'https://app.stryl.dev',
+            serverUrl: 'https://your-stryl-server.example.com',
             hasToken: true,
             botUserId: 'U0ONE000001',
             workspaceId: 'W0ONE',
@@ -325,7 +325,7 @@ export default defineCheck({
             enabled: true,
             status: 'error',
             detail: 'Connection error',
-            serverUrl: 'https://app.stryl.dev',
+            serverUrl: 'https://your-stryl-server.example.com',
             hasToken: true,
             botUserId: 'U0TWO000002',
             workspaceId: 'W0TWO',
@@ -340,6 +340,68 @@ export default defineCheck({
       listOrcaBots: {
         ok: true,
         bots: [{ name: 'Stryl Manager', agent: 'claude', paused: false, specialty: null }]
+      }
+    }
+  },
+  multiBotUnassignedOrcaBot: {
+    requests: {
+      getState: {
+        ...pending,
+        language: 'ko',
+        status: 'connected',
+        hasToken: true,
+        botDisplayName: '샘플봇',
+        workspaceName: 'Sample Team',
+        deviceAuth: null,
+        activeBotId: 'bot_sample234567890',
+        bots: [
+          {
+            id: 'bot_alpha1234567890',
+            label: 'Alpha Bot',
+            displayName: 'Alpha Bot',
+            botDisplayName: 'Alpha Bot',
+            workspaceName: 'Alpha Team',
+            avatarUrl: null,
+            enabled: true,
+            status: 'connected',
+            detail: null,
+            serverUrl: 'https://your-stryl-server.example.com',
+            hasToken: true,
+            botUserId: 'U0ALPHA0001',
+            workspaceId: 'W0ALPHA',
+            autoForward: {
+              ...pending.autoForward,
+              mode: 'orca-bot',
+              orcaBotName: 'Stryl Manager',
+              reuseThreadSession: true
+            }
+          },
+          {
+            id: 'bot_sample234567890',
+            label: '',
+            displayName: '샘플봇',
+            botDisplayName: '샘플봇',
+            workspaceName: 'Sample Team',
+            avatarUrl: null,
+            enabled: true,
+            status: 'connected',
+            detail: null,
+            serverUrl: 'https://your-stryl-server.example.com',
+            hasToken: true,
+            botUserId: 'U0SAMPLE002',
+            workspaceId: 'W0SAMPLE',
+            autoForward: {
+              ...pending.autoForward,
+              mode: 'orca-bot',
+              orcaBotName: '',
+              reuseThreadSession: true
+            }
+          }
+        ]
+      },
+      listOrcaBots: {
+        ok: true,
+        bots: [{ name: 'Stryl Manager', agent: 'claude', paused: false, specialty: 'Main' }]
       }
     }
   }

@@ -84,6 +84,41 @@ const tokenDrafts = atom<Record<string, string>>({})
 
 const ALL_BOTS_FILTER = '__all__'
 
+let panelSignal: AbortSignal | null = null
+let refreshInFlight: Promise<void> | null = null
+let stateSeq = 0
+let addBotAuthPending = false
+
+function isPanelDisposed(): boolean {
+  return panelSignal?.aborted === true
+}
+
+function applyIncomingState(next: BotState): void {
+  if (isPanelDisposed()) return
+  stateSeq += 1
+  if (next.language !== read(state)?.language) set(notice, null)
+  if (addBotAuthPending) {
+    if (next.deviceAuth === null) {
+      addBotAuthPending = false
+      if (read(showAddBot)) {
+        set(showAddBot, false)
+        set(addLabelDraft, '')
+        set(addTokenDraft, '')
+      }
+    } else if (
+      next.deviceAuth.status === 'denied' ||
+      next.deviceAuth.status === 'expired' ||
+      next.deviceAuth.status === 'error'
+    ) {
+      addBotAuthPending = false
+    }
+  }
+  set(state, next)
+  if (needsOrcaBotsList(next) && read(orcaBots) === null && !read(orcaBotsLoading)) {
+    void loadOrcaBots(true)
+  }
+}
+
 function t(key: MessageKey, args?: Record<string, string | number>): string {
   return translate(resolveLocale(read(state)?.language, env.locale), key, args)
 }
@@ -114,26 +149,37 @@ function needsOrcaBotsList(next: BotState): boolean {
   )
 }
 
-async function refresh(): Promise<void> {
-  const next = await plugin.request('getState', { hostLocale: env.locale })
-  set(state, next)
-  if (needsOrcaBotsList(next) && read(orcaBots) === null) {
-    void loadOrcaBots(true)
-  }
+function refresh(): Promise<void> {
+  if (refreshInFlight) return refreshInFlight
+  const seqBefore = stateSeq
+  const task = plugin
+    .request('getState', { hostLocale: env.locale })
+    .then((next) => {
+      if (isPanelDisposed()) return
+      if (stateSeq === seqBefore) {
+        applyIncomingState(next)
+      }
+    })
+    .finally(() => {
+      if (refreshInFlight === task) refreshInFlight = null
+    })
+  refreshInFlight = task
+  return task
 }
 
 async function run(action: () => Promise<{ ok: boolean; error?: string }>, success: string): Promise<boolean> {
   set(busy, true)
   try {
     const result = await action()
+    if (isPanelDisposed()) return result.ok
     set(notice, result.ok ? (success ? { tone: 'success', text: success } : null) : { tone: 'danger', text: result.error ?? t('failed') })
     await refresh()
     return result.ok
   } catch {
-    set(notice, { tone: 'danger', text: t('failed') })
+    if (!isPanelDisposed()) set(notice, { tone: 'danger', text: t('failed') })
     return false
   } finally {
-    set(busy, false)
+    if (!isPanelDisposed()) set(busy, false)
   }
 }
 
@@ -218,8 +264,11 @@ async function startAddBotDeviceAuth(): Promise<void> {
   const serverUrl = read(addServerDraft)
   await run(async () => {
     const started = await plugin.request('startDeviceAuth', { serverUrl, mode: 'add' })
-    if (started.ok && started.verificationUriComplete) {
-      void shell.openExternal(started.verificationUriComplete).catch(() => undefined)
+    if (started.ok) {
+      addBotAuthPending = true
+      if (started.verificationUriComplete) {
+        void shell.openExternal(started.verificationUriComplete).catch(() => undefined)
+      }
     }
     return started
   }, '')
@@ -252,21 +301,25 @@ async function loadWorkspaces(): Promise<void> {
   set(busy, true)
   try {
     const result = await plugin.request('listWorkspaces')
+    if (isPanelDisposed()) return
     set(workspaces, result.workspaces)
     if (!result.ok) set(notice, { tone: 'danger', text: result.error ?? t('failed') })
   } catch {
-    set(notice, { tone: 'danger', text: t('failed') })
+    if (!isPanelDisposed()) set(notice, { tone: 'danger', text: t('failed') })
   } finally {
-    set(busy, false)
+    if (!isPanelDisposed()) set(busy, false)
   }
 }
 
 async function loadOrcaBots(quiet = false): Promise<void> {
-  if (read(orcaBotsLoading)) return
+  if (read(orcaBotsLoading) || isPanelDisposed()) return
   set(orcaBotsLoading, true)
   try {
-    const result = await plugin.request('listOrcaBots')
-    set(orcaBots, result.bots)
+    const result = quiet
+      ? await plugin.request('listOrcaBots')
+      : await plugin.request('listOrcaBots', { force: true })
+    if (isPanelDisposed()) return
+    set(orcaBots, Array.isArray(result?.bots) ? result.bots : [])
     if (!result.ok && !quiet) set(notice, { tone: 'danger', text: result.error ?? t('failed') })
     if (!quiet) {
       const current = read(state)
@@ -275,10 +328,11 @@ async function loadOrcaBots(quiet = false): Promise<void> {
       }
     }
   } catch {
+    if (isPanelDisposed()) return
     set(orcaBots, [])
     if (!quiet) set(notice, { tone: 'danger', text: t('failed') })
   } finally {
-    set(orcaBotsLoading, false)
+    if (!isPanelDisposed()) set(orcaBotsLoading, false)
   }
 }
 
@@ -298,6 +352,7 @@ async function provisionWebhook(botName: string, botId?: string): Promise<void> 
   }
   try {
     const result = await plugin.request('provisionWebhookAutomation', botId ? { botName, botId } : { botName })
+    if (isPanelDisposed()) return
     if (result.ok && result.automation) {
       set(notice, { tone: 'success', text: t(webhookProvisionActionKey(result.action), { name: result.automation.automationName }) })
     } else if (botId) {
@@ -310,6 +365,7 @@ async function provisionWebhook(botName: string, botId?: string): Promise<void> 
     }
     await refresh()
   } catch {
+    if (isPanelDisposed()) return
     if (botId) {
       set(webhookProvisionErrorsByBot, {
         ...read(webhookProvisionErrorsByBot),
@@ -319,7 +375,7 @@ async function provisionWebhook(botName: string, botId?: string): Promise<void> 
       set(webhookProvisionError, t('webhookProvisionFailed'))
     }
   } finally {
-    set(webhookProvisioning, false)
+    if (!isPanelDisposed()) set(webhookProvisioning, false)
   }
 }
 
@@ -399,7 +455,13 @@ function Approval({ current }: { current: BotState }) {
         {t('approve')}
       </Button>
       <Text muted size="xs">{auth.verificationUri}</Text>
-      <Button variant="outline" onPress={() => run(() => plugin.request('cancelDeviceAuth'), '')}>
+      <Button
+        variant="outline"
+        onPress={() => {
+          addBotAuthPending = false
+          return run(() => plugin.request('cancelDeviceAuth'), '')
+        }}
+      >
         {t('cancel')}
       </Button>
     </Stack>
@@ -426,11 +488,21 @@ function BotAvatar({ name, status }: { name: string; status: ConnectionStatus })
 }
 
 export function setup(ctx: PanelContext): void {
+  panelSignal = ctx.signal
+  refreshInFlight = null
+  stateSeq = 0
+  addBotAuthPending = false
+  ctx.subscriptions.push({
+    dispose() {
+      refreshInFlight = null
+    }
+  })
   ctx.subscriptions.push(plugin.on('stateChanged', (next) => {
-    if (next.language !== read(state)?.language) set(notice, null)
-    set(state, next)
+    applyIncomingState(next)
   }))
-  void refresh().catch(() => set(notice, { tone: 'danger', text: t('failed') }))
+  void refresh().catch(() => {
+    if (!isPanelDisposed()) set(notice, { tone: 'danger', text: t('failed') })
+  })
 }
 
 function resolveFeedBotName(entry: FeedItem, bots: readonly BotProfileState[] | undefined): string | null {
@@ -881,12 +953,12 @@ function BotSettingsEditor({ bot, isBusy }: { bot: BotProfileState; isBusy: bool
   const labelText = read(labelDrafts)[bot.id] ?? bot.label
   const webhookText = read(webhookDrafts)[bot.id] ?? ''
   const webhookCheck = webhookText.trim() ? parseWebhookUrl(webhookText) : null
-  const channels = read(channelsDrafts)[bot.id] ?? bridge.channels.join(', ')
+  const channels = read(channelsDrafts)[bot.id] ?? (bridge.channels ?? []).join(', ')
   const channelsOk = parseChannelList(channels) !== null
   const tokenText = read(tokenDrafts)[bot.id] ?? ''
   const provisionErr = read(webhookProvisionErrorsByBot)[bot.id] ?? null
   const { focused, options: workspaceOptions } = buildWorkspaceOptions(bridge.agentWorkspaceId)
-  const { noBotSelected, options: botOptions, loadedBots } = buildOrcaBotOptions(bridge.orcaBotName)
+  const { noBotSelected, options: botOptions, loadedBots } = buildOrcaBotOptions(bridge.orcaBotName ?? '')
   const botLoading = read(orcaBotsLoading)
 
   const handleSelectOrcaBot = (orcaBotName: string) => {
@@ -946,13 +1018,14 @@ function BotSettingsEditor({ bot, isBusy }: { bot: BotProfileState; isBusy: bool
       {bridge.mode === 'orca-bot' ? (
         <Stack gap="xs">
           <OrcaBotSelector
-            value={bridge.orcaBotName}
+            value={bridge.orcaBotName ?? ''}
             options={botOptions}
             noBotSelected={noBotSelected}
             isBusy={isBusy}
             botLoading={botLoading}
             onSelectBot={handleSelectOrcaBot}
           />
+          {!bridge.orcaBotName ? <Text muted size="xs">{t('needOrcaBot')}</Text> : null}
           <Switch
             label={t('reuseThreadSession')}
             checked={bridge.reuseThreadSession !== false}
@@ -1154,12 +1227,14 @@ function BotCard({ bot, isBusy }: { bot: BotProfileState; isBusy: boolean }) {
   const hasOverlap =
     bot.autoForward.mode === 'orca-bot' && (bot.autoForward.overlappingWebhooks?.length ?? 0) > 0
   const workspaceName = sanitizeDisplayLabel(bot.workspaceName)
-  const modeSummary = bot.autoForward.orcaBotName
-    ? `${t(bot.autoForward.mode)} · ${bot.autoForward.orcaBotName}`
+  const statusTone = tones[bot.status] ?? 'neutral'
+  const orcaBotName = bot.autoForward.orcaBotName ?? ''
+  const modeSummary = orcaBotName
+    ? `${t(bot.autoForward.mode)} · ${orcaBotName}`
     : t(bot.autoForward.mode)
 
   return (
-    <Box key={bot.id} border padding="sm" radius="md" background="card" gap="xs">
+    <Box border padding="sm" radius="md" background="card" gap="xs">
       <Row justify="between" align="center" gap="sm" wrap>
         <Row gap="sm" align="center">
           <BotAvatar name={bot.displayName} status={bot.status} />
@@ -1171,7 +1246,7 @@ function BotCard({ bot, isBusy }: { bot: BotProfileState; isBusy: boolean }) {
           </Stack>
         </Row>
         <Row gap="xs" wrap>
-          <Badge tone={tones[bot.status]}>{t(bot.status)}</Badge>
+          <Badge tone={statusTone}>{t(bot.status)}</Badge>
           {hasOverlap ? <Badge tone="warning">{t('overlapBadge')}</Badge> : null}
         </Row>
       </Row>
@@ -1266,7 +1341,15 @@ function AddBotSection({ current, isBusy }: { current: BotState; isBusy: boolean
     <Box border padding="sm" radius="md" background="muted" gap="sm">
       <Row justify="between" align="center">
         <Text weight="semibold" size="sm">{t('addBotTitle')}</Text>
-        <Button size="xs" variant="ghost" disabled={isBusy || authorizing} onPress={() => set(showAddBot, false)}>
+        <Button
+          size="xs"
+          variant="ghost"
+          disabled={isBusy || authorizing}
+          onPress={() => {
+            addBotAuthPending = false
+            set(showAddBot, false)
+          }}
+        >
           {t('cancel')}
         </Button>
       </Row>

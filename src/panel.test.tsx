@@ -141,7 +141,7 @@ test('an equivalent server URL edit (trailing slash) still reuses the saved toke
 
 test('Connect with Stryl opens the approval page in the same press, can reopen and stops on Cancel', async () => {
   let state = baseState({ hasToken: false })
-  const uri = 'https://app.stryl.dev/bot-connect'
+  const uri = 'https://your-stryl-server.example.com/bot-connect'
   const link = uri + '?code=ABCD-EFGH'
   const host = mockHost({
     results: { 'shell.openExternal': { opened: false, reason: 'cancelled' } },
@@ -165,9 +165,9 @@ test('Connect with Stryl opens the approval page in the same press, can reopen a
     }
   })
   const view = await mount(panel, { host })
-  await view.type({ label: 'Server URL' }, 'https://app.stryl.dev', { replace: true })
+  await view.type({ label: 'Server URL' }, 'https://your-stryl-server.example.com', { replace: true })
   await view.press({ text: 'Connect with Stryl' })
-  assert.equal(state.serverUrl, 'https://app.stryl.dev')
+  assert.equal(state.serverUrl, 'https://your-stryl-server.example.com')
   assert.ok(view.find({ text: 'ABCD-EFGH' }))
   assert.ok(view.find({ type: 'RelativeTime' }))
   assert.deepEqual(host.callsOf('shell.openExternal'), [{ url: link }])
@@ -944,7 +944,7 @@ test('multi-bot panel renders avatars, status/overlap badges, toggle, settings, 
         enabled: true,
         status: 'connected',
         detail: null,
-        serverUrl: 'https://app.stryl.dev',
+        serverUrl: 'https://your-stryl-server.example.com',
         hasToken: true,
         botUserId: 'U0ALPHA0001',
         workspaceId: 'W0ALPHA',
@@ -967,7 +967,7 @@ test('multi-bot panel renders avatars, status/overlap badges, toggle, settings, 
         enabled: false,
         status: 'paused',
         detail: null,
-        serverUrl: 'https://app.stryl.dev',
+        serverUrl: 'https://your-stryl-server.example.com',
         hasToken: true,
         botUserId: 'U0BETA00002',
         workspaceId: 'W0BETA',
@@ -1128,7 +1128,7 @@ test('multi-bot panel displays denied, expired, and error feedback during reauth
     enabled: true,
     status: 'connected' as const,
     detail: null,
-    serverUrl: 'https://app.stryl.dev',
+    serverUrl: 'https://your-stryl-server.example.com',
     hasToken: true,
     botUserId: 'U0ALPHA0001',
     workspaceId: 'W0ALPHA',
@@ -1151,13 +1151,13 @@ test('multi-bot panel displays denied, expired, and error feedback during reauth
           deviceAuth: {
             status: 'pending',
             userCode: 'ABCD-EFGH',
-            verificationUri: 'https://app.stryl.dev/bot-connect',
-            verificationUriComplete: 'https://app.stryl.dev/bot-connect?code=ABCD-EFGH',
+            verificationUri: 'https://your-stryl-server.example.com/bot-connect',
+            verificationUriComplete: 'https://your-stryl-server.example.com/bot-connect?code=ABCD-EFGH',
             interval: 3,
             expiresAt: Date.now() + 60_000
           }
         }
-        return { ok: true, verificationUriComplete: 'https://app.stryl.dev/bot-connect?code=ABCD-EFGH' }
+        return { ok: true, verificationUriComplete: 'https://your-stryl-server.example.com/bot-connect?code=ABCD-EFGH' }
       }
     }
   })
@@ -1167,7 +1167,7 @@ test('multi-bot panel displays denied, expired, and error feedback during reauth
   await view.toggle({ type: 'Collapsible', text: /Manual setup/ })
   await view.press({ text: 'Connect with Stryl' })
   assert.deepEqual(reauthCalls, [{
-    serverUrl: 'https://app.stryl.dev',
+    serverUrl: 'https://your-stryl-server.example.com',
     botId: alpha.id,
     mode: 'reauth'
   }])
@@ -1184,4 +1184,227 @@ test('multi-bot panel displays denied, expired, and error feedback during reauth
   assert.deepEqual(view.errors, [])
   assert.deepEqual(view.warnings, [])
   await view.unmount()
+})
+
+test('multi-bot panel closes Add bot drawer after device-auth adds 2nd bot (샘플봇, orcaBotName empty) and renders settings safely', async () => {
+  const alpha = {
+    id: 'bot_alpha1234567890',
+    label: 'Alpha Bot',
+    displayName: 'Alpha Bot',
+    botDisplayName: 'Alpha Bot',
+    workspaceName: 'WS Alpha',
+    avatarUrl: null,
+    enabled: true,
+    status: 'connected' as const,
+    detail: null,
+    serverUrl: 'https://your-stryl-server.example.com',
+    hasToken: true,
+    botUserId: 'U0ALPHA0001',
+    workspaceId: 'W0ALPHA',
+    autoForward: bridge({ mode: 'orca-bot', orcaBotName: 'Stryl Manager', reuseThreadSession: true })
+  }
+  const cadBot = {
+    id: 'bot_sample234567890',
+    label: '',
+    displayName: '샘플봇',
+    botDisplayName: '샘플봇',
+    workspaceName: 'Sample WS',
+    avatarUrl: null,
+    enabled: true,
+    status: 'connected' as const,
+    detail: null,
+    serverUrl: 'https://your-stryl-server.example.com',
+    hasToken: true,
+    botUserId: 'U0SAMPLE002',
+    workspaceId: 'W0SAMPLE',
+    autoForward: bridge({ mode: 'orca-bot', orcaBotName: '', reuseThreadSession: true })
+  }
+  let state = baseState({
+    language: 'en',
+    status: 'connected',
+    activeBotId: alpha.id,
+    bots: [alpha]
+  })
+  const listForces: Array<boolean | undefined> = []
+  const host = mockHost({
+    requests: {
+      getState: () => state,
+      listOrcaBots: (input) => {
+        listForces.push(input?.force)
+        return {
+          ok: true,
+          bots: [{ id: 'ob-1', name: 'Stryl Manager', agent: 'claude', paused: false, specialty: null }]
+        }
+      },
+      startDeviceAuth: () => {
+        state = {
+          ...state,
+          deviceAuth: {
+            status: 'pending',
+            userCode: 'JKMN-PQRS',
+            verificationUri: 'https://your-stryl-server.example.com/bot-connect',
+            verificationUriComplete: 'https://your-stryl-server.example.com/bot-connect?code=JKMN-PQRS',
+            interval: 3,
+            expiresAt: Date.now() + 60_000
+          }
+        }
+        return { ok: true, verificationUriComplete: 'https://your-stryl-server.example.com/bot-connect?code=JKMN-PQRS' }
+      }
+    }
+  })
+
+  const view = await mount(panel, { host })
+  assert.deepEqual(listForces, [undefined])
+  await view.press({ text: 'Add bot' })
+  assert.ok(view.find({ text: 'Add a Stryl bot' }))
+  await view.press({ text: 'Connect with Stryl' })
+  assert.ok(view.find({ text: 'JKMN-PQRS' }))
+
+  await view.post('stateChanged', { ...state, deviceAuth: { status: 'saving' } })
+  state = baseState({
+    language: 'en',
+    status: 'connected',
+    activeBotId: cadBot.id,
+    deviceAuth: null,
+    bots: [alpha, cadBot]
+  })
+  await view.post('stateChanged', state)
+
+  // Add bot drawer closes automatically on completion and new bot renders with Korean initials.
+  assert.equal(view.find({ text: 'Add a Stryl bot' }), null)
+  assert.ok(view.find({ text: '샘플봇' }))
+  assert.ok(view.find({ text: '샘플' }))
+
+  // Opening Settings on the 2nd bot with orcaBotName="" renders Select safely with needOrcaBot hint.
+  const settingsButtons = view.findAll({ type: 'Button', text: 'Settings' })
+  assert.equal(settingsButtons.length, 2)
+  await view.press({ type: 'Button', text: 'Settings' })
+  await view.press({ type: 'Button', text: 'Close settings' })
+  // Check explicit unassigned hint via single-bot view state containing only cadBot.
+  await view.post('stateChanged', { ...state, bots: [cadBot], activeBotId: cadBot.id })
+  await view.press({ type: 'Button', text: 'Settings' })
+  assert.equal(view.valueOf({ label: 'Orca bot' }), '__none__')
+  assert.ok(view.find({ text: /Select a local Orca bot first/ }))
+
+  // Manual refresh passes force: true.
+  await view.press({ text: 'Refresh bots' })
+  assert.equal(listForces[listForces.length - 1], true)
+
+  assert.deepEqual(view.errors, [])
+  assert.deepEqual(view.warnings, [])
+  assert.deepEqual(view.refusals, [])
+  await view.unmount()
+})
+
+test('stale getState response does not overwrite newer stateChanged and unmount during in-flight requests is clean', async () => {
+  const initState = baseState({
+    language: 'en',
+    status: 'connected',
+    bots: [
+      {
+        id: 'bot_init',
+        label: 'Init Bot',
+        displayName: 'Init Bot',
+        botDisplayName: 'Init Bot',
+        workspaceName: 'WS',
+        avatarUrl: null,
+        enabled: true,
+        status: 'connected',
+        detail: null,
+        serverUrl: 'https://your-stryl-server.example.com',
+        hasToken: true,
+        botUserId: 'U0INIT',
+        workspaceId: 'W0INIT',
+        autoForward: bridge({ mode: 'off' })
+      }
+    ]
+  })
+  let resolveGetState2: ((value: BotState) => void) | undefined
+  let getStateCalls = 0
+  let resolveSlowBots: ((value: { ok: boolean; bots: [] }) => void) | undefined
+  let botListCalls = 0
+  const host = mockHost({
+    requests: {
+      getState: () => {
+        getStateCalls += 1
+        if (getStateCalls === 1) return initState
+        return new Promise<BotState>((resolve) => {
+          resolveGetState2 = resolve
+        })
+      },
+      listOrcaBots: () => {
+        botListCalls += 1
+        return new Promise<{ ok: boolean; bots: [] }>((resolve) => {
+          resolveSlowBots = resolve
+        })
+      },
+      saveLanguage: () => ({ ok: true })
+    }
+  })
+
+  const view = await mount(panel, { host })
+  assert.ok(view.find({ text: 'Init Bot' }))
+  assert.equal(botListCalls, 0)
+
+  // Trigger a slow getState #2 via saveLanguage (changing en -> ko), without awaiting settle yet.
+  const selectPromise = view.select({ label: 'Language' }, 'ko')
+  await new Promise((r) => globalThis.setTimeout(r, 10))
+  assert.equal(getStateCalls, 2)
+  assert.equal(typeof resolveGetState2, 'function')
+
+  // Push a newer stateChanged while getState #2 is still in flight.
+  const freshState: BotState = {
+    ...initState,
+    language: 'en',
+    bots: [
+      {
+        ...initState.bots![0],
+        label: 'Fresh Bot',
+        displayName: 'Fresh Bot',
+        botDisplayName: 'Fresh Bot',
+        autoForward: bridge({ mode: 'off' })
+      }
+    ]
+  }
+  const postFreshPromise = view.post('stateChanged', freshState)
+  await new Promise((r) => globalThis.setTimeout(r, 10))
+
+  // Resolve stale getState #2; it must NOT overwrite Fresh Bot.
+  resolveGetState2!({
+    ...initState,
+    language: 'en',
+    bots: [
+      {
+        ...initState.bots![0],
+        label: 'Stale Bot',
+        displayName: 'Stale Bot',
+        botDisplayName: 'Stale Bot',
+        autoForward: bridge({ mode: 'off' })
+      }
+    ]
+  })
+  await Promise.all([selectPromise, postFreshPromise])
+  assert.ok(view.find({ text: 'Fresh Bot' }))
+  assert.equal(view.find({ text: 'Stale Bot' }), null)
+
+  // Trigger an in-flight listOrcaBots and unmount before it resolves: must not throw or log errors.
+  const postOrcaBotPromise = view.post('stateChanged', {
+    ...freshState,
+    bots: [
+      {
+        ...freshState.bots![0],
+        autoForward: bridge({ mode: 'orca-bot', orcaBotName: '' })
+      }
+    ]
+  })
+  await new Promise((r) => globalThis.setTimeout(r, 10))
+  assert.equal(botListCalls, 1)
+  assert.equal(typeof resolveSlowBots, 'function')
+
+  const unmountPromise = view.unmount()
+  await new Promise((r) => globalThis.setTimeout(r, 10))
+  resolveSlowBots!({ ok: true, bots: [] })
+  await Promise.all([postOrcaBotPromise, unmountPromise])
+  assert.deepEqual(view.errors, [])
+  assert.deepEqual(view.refusals, [])
 })

@@ -378,7 +378,7 @@ declare module 'orca' {
     clearWebhookUrl: { input: { botId?: string } | undefined; output: ActionResult }
     saveAutoForward: { input: AutoForwardInput; output: ActionResult }
     listWorkspaces: { output: WorkspacesResult }
-    listOrcaBots: { output: OrcaBotsResult }
+    listOrcaBots: { input: { force?: boolean } | undefined; output: OrcaBotsResult }
     provisionWebhookAutomation: {
       input: { botName?: string; botId?: string } | undefined
       output: ProvisionWebhookResult

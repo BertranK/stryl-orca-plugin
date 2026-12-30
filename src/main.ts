@@ -176,7 +176,7 @@ export function setDependencies(next: Partial<Dependencies> | null): void {
   overrides = next
 }
 
-export const CLIENT_VERSION = '0.6.1'
+export const CLIENT_VERSION = '0.6.2'
 export const DEFAULT_HEARTBEAT_MS = 25_000
 export const BACKOFF_BASE_MS = 1_000
 export const BACKOFF_MAX_MS = 60_000
@@ -197,6 +197,57 @@ export const AUTH_CLOSE_CODES: Record<number, MessageKey> = {
 const STATUS_ITEM = 'stryl-bot-status'
 const SEEN_LIMIT = 500
 const WORKSPACE_ID_MAX = 512
+const MAX_PANEL_STATE_BYTES = 200 * 1024
+const PUBLISH_BURST_WINDOW_MS = 1_000
+const PUBLISH_BURST_MAX = 20
+const PUBLISH_THROTTLE_DELAY_MS = 50
+
+function slimFeedItemForStore(item: FeedItem): FeedItem {
+  if (!item.mindmap || item.mindmap.recentMessages.length === 0) return item
+  return {
+    ...item,
+    mindmap: {
+      ...item.mindmap,
+      recentMessages: []
+    }
+  }
+}
+
+function overlappingWebhooksEqual(
+  a: readonly OverlappingWebhookInfo[],
+  b: readonly OverlappingWebhookInfo[]
+): boolean {
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i += 1) {
+    const left = a[i]
+    const right = b[i]
+    if (
+      left.hookId !== right.hookId ||
+      left.automationId !== right.automationId ||
+      left.automationName !== right.automationName ||
+      left.state !== right.state
+    ) {
+      return false
+    }
+  }
+  return true
+}
+
+function boundPanelStatePayload(state: BotState): BotState {
+  if (Buffer.byteLength(JSON.stringify(state), 'utf8') <= MAX_PANEL_STATE_BYTES) {
+    return state
+  }
+  let feed = state.feed.map((item) => {
+    const slim = slimFeedItemForStore(item)
+    return slim.text.length > 500 ? { ...slim, text: `${slim.text.slice(0, 499)}…` } : slim
+  })
+  let candidate: BotState = { ...state, feed }
+  while (feed.length > 0 && Buffer.byteLength(JSON.stringify(candidate), 'utf8') > MAX_PANEL_STATE_BYTES) {
+    feed = feed.slice(0, feed.length - 1)
+    candidate = { ...state, feed }
+  }
+  return candidate
+}
 
 export function backoffDelay(attempt: number, random: number): number {
   const exp = Math.min(BACKOFF_MAX_MS, BACKOFF_BASE_MS * 2 ** Math.min(attempt, 16))
@@ -668,6 +719,8 @@ class BotInstance {
   avatarUrl: string | null = null
   cachedToken: string | null = null
   cachedWebhookUrl: string | null = null
+  private tokenLoaded = false
+  private webhookUrlLoaded = false
 
   private readonly seen = new Set<string>()
   private forwardTimes: number[] = []
@@ -681,8 +734,8 @@ class BotInstance {
   private readonly activeTypingScopes = new Map<string, number>()
   private readonly pendingThreadReplies = new Set<string>()
   private readonly repliedEvents = new Set<string>()
-  private overlappingWebhooksCache: { botKey: string; checkedAt: number; hooks: OverlappingWebhookInfo[] } | null = null
-  private readonly overlappingWebhooksInFlight = new Map<string, Promise<OverlappingWebhookInfo[]>>()
+  private lastOverlappingBotKey: string | null = null
+  private lastOverlappingHooks: OverlappingWebhookInfo[] = []
 
   constructor(
     public profile: PersistedBotProfile,
@@ -710,8 +763,10 @@ class BotInstance {
   }
 
   statusDetail(): string | null {
-    if (this.retry) return `${this.retry.reason} ${this.host.t('retry', { n: this.retry.seconds })}`
-    return this.detail ? this.host.t(this.detail) : null
+    const raw = this.retry
+      ? `${this.retry.reason} ${this.host.t('retry', { n: this.retry.seconds })}`
+      : (this.detail ? this.host.t(this.detail) : null)
+    return raw ? raw.slice(0, 300) : null
   }
 
   displayName(): string {
@@ -750,44 +805,62 @@ class BotInstance {
   }
 
   invalidateOverlapCache(): void {
-    this.overlappingWebhooksCache = null
+    this.lastOverlappingBotKey = null
+    this.lastOverlappingHooks = []
+    this.host.orcaBotBridge.invalidateOverlappingWebhooks(this.profile.orcaBotName || undefined)
   }
 
   clearCleanupCache(): void {
     this.cleanupCompleted.clear()
   }
 
-  async token(): Promise<string | null> {
+  setCachedToken(value: string | null): void {
+    this.cachedToken = value
+    this.tokenLoaded = true
+  }
+
+  setCachedWebhookUrl(value: string | null): void {
+    this.cachedWebhookUrl = value
+    this.webhookUrlLoaded = true
+  }
+
+  async token(options?: { fresh?: boolean }): Promise<string | null> {
+    if (!options?.fresh && this.tokenLoaded) {
+      return this.cachedToken
+    }
     const primaryRaw = await this.host.orca.secrets.get(botTokenSecretKey(this.profile.id)).catch(() => null)
     const primary = typeof primaryRaw === 'string' && primaryRaw.trim() ? primaryRaw.trim() : null
     if (primary) {
-      this.cachedToken = primary
+      this.setCachedToken(primary)
       return primary
     }
     if (this.profile.legacyMirror) {
       const legacyRaw = await this.host.orca.secrets.get(TOKEN_SECRET_KEY).catch(() => null)
       const legacy = typeof legacyRaw === 'string' && legacyRaw.trim() ? legacyRaw.trim() : null
-      this.cachedToken = legacy
+      this.setCachedToken(legacy)
       return legacy
     }
-    this.cachedToken = null
+    this.setCachedToken(null)
     return null
   }
 
-  async webhookUrl(): Promise<string | null> {
+  async webhookUrl(options?: { fresh?: boolean }): Promise<string | null> {
+    if (!options?.fresh && this.webhookUrlLoaded) {
+      return this.cachedWebhookUrl
+    }
     const primaryRaw = await this.host.orca.secrets.get(webhookUrlSecretKey(this.profile.id)).catch(() => null)
     const primary = typeof primaryRaw === 'string' && primaryRaw.trim() ? primaryRaw.trim() : null
     if (primary) {
-      this.cachedWebhookUrl = primary
+      this.setCachedWebhookUrl(primary)
       return primary
     }
     if (this.profile.legacyMirror) {
       const legacyRaw = await this.host.orca.secrets.get(WEBHOOK_SECRET_KEY).catch(() => null)
       const legacy = typeof legacyRaw === 'string' && legacyRaw.trim() ? legacyRaw.trim() : null
-      this.cachedWebhookUrl = legacy
+      this.setCachedWebhookUrl(legacy)
       return legacy
     }
-    this.cachedWebhookUrl = null
+    this.setCachedWebhookUrl(null)
     return null
   }
 
@@ -1321,14 +1394,25 @@ class BotInstance {
     })
   }
 
-  async resolveDisplayAgent(): Promise<AgentKind> {
+  async resolveDisplayAgent(
+    sharedContext?: { loaded: boolean; value: WorkspaceContextLike | null }
+  ): Promise<AgentKind> {
     if (this.profile.agentKind !== AUTO_AGENT) return this.profile.agentKind
     if (this.profile.autoForwardMode !== 'agent') return FALLBACK_AGENT_KIND
     let workspaceId = this.profile.agentWorkspaceId
     let context: WorkspaceContextLike | null = null
     if (!isWorkspaceId(workspaceId)) {
-      const raw = await this.host.orca.host.call('workspace.readContext', {}).catch(() => null)
-      context = raw && typeof raw === 'object' ? (raw as WorkspaceContextLike) : null
+      if (sharedContext) {
+        if (!sharedContext.loaded) {
+          const raw = await this.host.orca.host.call('workspace.readContext', {}).catch(() => null)
+          sharedContext.value = raw && typeof raw === 'object' ? (raw as WorkspaceContextLike) : null
+          sharedContext.loaded = true
+        }
+        context = sharedContext.value
+      } else {
+        const raw = await this.host.orca.host.call('workspace.readContext', {}).catch(() => null)
+        context = raw && typeof raw === 'object' ? (raw as WorkspaceContextLike) : null
+      }
       if (!isWorkspaceId(context?.workspaceId)) return FALLBACK_AGENT_KIND
       workspaceId = context.workspaceId
     }
@@ -1482,38 +1566,60 @@ class BotInstance {
     }
   }
 
-  async getOverlappingWebhooks(): Promise<OverlappingWebhookInfo[]> {
+  scheduleOverlapRefresh(options?: { force?: boolean }): void {
+    if (
+      this.disposed ||
+      this.host.isStopped() ||
+      this.profile.autoForwardMode !== 'orca-bot' ||
+      !isValidOrcaBotName(this.profile.orcaBotName)
+    ) {
+      return
+    }
+    const botName = this.profile.orcaBotName.trim()
+    const botKey = botName.toLowerCase()
+    void this.host.orcaBotBridge
+      .refreshOverlappingWebhooks(botName, { force: options?.force })
+      .then((hooks) => {
+        if (
+          this.disposed ||
+          this.host.isStopped() ||
+          this.profile.autoForwardMode !== 'orca-bot' ||
+          this.profile.orcaBotName.trim().toLowerCase() !== botKey
+        ) {
+          return
+        }
+        const changed =
+          this.lastOverlappingBotKey !== botKey ||
+          !overlappingWebhooksEqual(this.lastOverlappingHooks, hooks)
+        this.lastOverlappingBotKey = botKey
+        this.lastOverlappingHooks = hooks
+        if (changed) {
+          void this.host.publish()
+        }
+      })
+  }
+
+  readCachedOverlappingWebhooks(): OverlappingWebhookInfo[] {
     if (this.profile.autoForwardMode !== 'orca-bot' || !isValidOrcaBotName(this.profile.orcaBotName)) {
+      this.lastOverlappingBotKey = null
+      this.lastOverlappingHooks = []
       return []
     }
     const botName = this.profile.orcaBotName.trim()
     const botKey = botName.toLowerCase()
-    const now = this.host.deps.now()
-    if (
-      this.overlappingWebhooksCache &&
-      this.overlappingWebhooksCache.botKey === botKey &&
-      now - this.overlappingWebhooksCache.checkedAt < 30_000
-    ) {
-      return this.overlappingWebhooksCache.hooks
+    const cached = this.host.orcaBotBridge.getCachedOverlappingWebhooks(botName)
+    if (cached.hit) {
+      this.lastOverlappingBotKey = botKey
+      this.lastOverlappingHooks = cached.hooks
     }
-    const existing = this.overlappingWebhooksInFlight.get(botKey)
-    if (existing) return existing
-    const task = this.host.orcaBotBridge
-      .listOverlappingWebhooks(botName)
-      .catch(() => [] as OverlappingWebhookInfo[])
-      .then((hooks) => {
-        if (!this.disposed && !this.host.isStopped()) {
-          this.overlappingWebhooksCache = { botKey, checkedAt: this.host.deps.now(), hooks }
-        }
-        return hooks
-      })
-      .finally(() => {
-        if (this.overlappingWebhooksInFlight.get(botKey) === task) {
-          this.overlappingWebhooksInFlight.delete(botKey)
-        }
-      })
-    this.overlappingWebhooksInFlight.set(botKey, task)
-    return task
+    if (!cached.fresh) {
+      this.scheduleOverlapRefresh()
+    }
+    return cached.hit
+      ? cached.hooks
+      : this.lastOverlappingBotKey === botKey
+        ? this.lastOverlappingHooks.map((hook) => ({ ...hook }))
+        : []
   }
 
   private async resolveConfirmedIdentity(params: {
@@ -1626,7 +1732,7 @@ class BotInstance {
         if (this.profile.legacyMirror) {
           await this.host.orca.secrets.delete(WEBHOOK_SECRET_KEY).catch(() => undefined)
         }
-        this.cachedWebhookUrl = null
+        this.setCachedWebhookUrl(null)
         webhookSecretCleared = true
       }
     }
@@ -1675,6 +1781,7 @@ class BotInstance {
       )
     }
     this.invalidateOverlapCache()
+    this.scheduleOverlapRefresh({ force: true })
     if (
       outcome.removedRecordKeys.length > 0 ||
       outcome.removedAutomationIds.length > 0 ||
@@ -1896,13 +2003,15 @@ class BotInstance {
     return this.resolveVerifiedProfileScope(token)
   }
 
-  async toProfileState(): Promise<BotProfileState> {
-    const [token, webhookUrl, resolvedAgentKind, overlappingWebhooks] = await Promise.all([
+  async toProfileState(
+    sharedAgentContext?: { loaded: boolean; value: WorkspaceContextLike | null }
+  ): Promise<BotProfileState> {
+    const [token, webhookUrl, resolvedAgentKind] = await Promise.all([
       this.token(),
       this.webhookUrl(),
-      this.resolveDisplayAgent(),
-      this.getOverlappingWebhooks()
+      this.resolveDisplayAgent(sharedAgentContext)
     ])
+    const overlappingWebhooks = this.readCachedOverlappingWebhooks()
     const scope = this.resolveVerifiedProfileScope(token)
     const rawWebhookAuto = await this.host.webhookProvisioner.getSummary({
       botName: this.profile.orcaBotName,
@@ -1982,6 +2091,13 @@ class StrylMultiBotManager {
   private profilesSaveChain: Promise<void> = Promise.resolve()
   private feedSaveChain: Promise<void> = Promise.resolve()
   private readonly readyLocks = new Map<string, Promise<void>>()
+  private publishDirty = false
+  private publishPromise: Promise<void> | null = null
+  private publishWaiters: Array<() => void> = []
+  private lastPublishedJson: string | null = null
+  private publishTimes: number[] = []
+  private publishThrottleTimer: ReturnType<typeof globalThis.setTimeout> | null = null
+  private publishThrottleResolve: (() => void) | null = null
 
   private hostLocale = ''
   private language: Language = 'auto'
@@ -2122,6 +2238,7 @@ class StrylMultiBotManager {
         this.feed = (storedFeed as unknown as FeedItem[])
           .filter((item) => item && typeof item === 'object' && typeof item.eventId === 'string')
           .slice(0, FEED_LIMIT)
+          .map(slimFeedItemForStore)
       }
       const rawSettings = (await this.orca.settings.get().catch(() => ({}))) as Record<string, unknown>
       if (isLanguage(rawSettings.language)) {
@@ -2199,8 +2316,8 @@ class StrylMultiBotManager {
     })
     const queued = previous.then(() => current)
     this.readyLocks.set(key, queued)
-    await previous
     try {
+      await previous.catch(() => undefined)
       return await fn()
     } finally {
       release()
@@ -2235,225 +2352,235 @@ class StrylMultiBotManager {
     if (!upsertKey) {
       return 'kept'
     }
-    return this.withReadyLock(upsertKey, async () => {
-      if (
-        this.stopped ||
-        this.instances.get(instance.profile.id) !== instance ||
-        !this.profiles.includes(instance.profile)
-      ) {
-        return 'kept'
-      }
-      const tokenFingerprint = computeTokenFingerprint(token)
-      const duplicate = findProfileByUpsertKey(
-        this.profiles.filter((p) => p.id !== instance.profile.id),
-        { serverOrigin, workspaceId: wsId, botUserId }
-      )
-      if (duplicate) {
-        const targetInstance = this.instances.get(duplicate.id)
-        if (!targetInstance || !this.profiles.includes(duplicate)) {
-          return 'kept'
-        }
-        const retiringProfile = instance.profile
-        const retiringId = retiringProfile.id
-        const inheritedLegacyMirror = retiringProfile.legacyMirror === true && !duplicate.legacyMirror
-        const shouldMirrorLegacy = duplicate.legacyMirror === true || inheritedLegacyMirror
-
-        const retiringWebhook = await instance.webhookUrl()
-        const duplicateWebhook = await targetInstance.webhookUrl()
-        const effectiveWebhook = duplicateWebhook ?? retiringWebhook
+    const result = await this.withReadyLock(
+      upsertKey,
+      async (): Promise<{ outcome: 'kept' | 'deduplicated'; reconnectTarget: BotInstance | null; shouldPublish: boolean }> => {
         if (
           this.stopped ||
-          this.instances.get(retiringId) !== instance ||
-          this.instances.get(duplicate.id) !== targetInstance ||
-          !this.profiles.includes(retiringProfile) ||
-          !this.profiles.includes(duplicate)
+          this.instances.get(instance.profile.id) !== instance ||
+          !this.profiles.includes(instance.profile)
         ) {
-          return 'kept'
+          return { outcome: 'kept', reconnectTarget: null, shouldPublish: false }
         }
+        const tokenFingerprint = computeTokenFingerprint(token)
+        const duplicate = findProfileByUpsertKey(
+          this.profiles.filter((p) => p.id !== instance.profile.id),
+          { serverOrigin, workspaceId: wsId, botUserId }
+        )
+        if (duplicate) {
+          const targetInstance = this.instances.get(duplicate.id)
+          if (!targetInstance || !this.profiles.includes(duplicate)) {
+            return { outcome: 'kept', reconnectTarget: null, shouldPublish: false }
+          }
+          const retiringProfile = instance.profile
+          const retiringId = retiringProfile.id
+          const inheritedLegacyMirror = retiringProfile.legacyMirror === true && !duplicate.legacyMirror
+          const shouldMirrorLegacy = duplicate.legacyMirror === true || inheritedLegacyMirror
 
-        const primaryOk = await this.writeSecretVerified(botTokenSecretKey(duplicate.id), token)
-        if (!primaryOk) {
-          this.log(
-            `[${retiringId}] dedup aborted: target bot token read-back verification failed`,
-            token,
-            retiringWebhook,
-            duplicateWebhook
-          )
-          return 'kept'
-        }
-        if (shouldMirrorLegacy) {
-          const legacyOk = await this.writeSecretVerified(TOKEN_SECRET_KEY, token)
-          if (!legacyOk) {
+          const retiringWebhook = await instance.webhookUrl({ fresh: true })
+          const duplicateWebhook = await targetInstance.webhookUrl({ fresh: true })
+          const effectiveWebhook = duplicateWebhook ?? retiringWebhook
+          if (
+            this.stopped ||
+            this.instances.get(retiringId) !== instance ||
+            this.instances.get(duplicate.id) !== targetInstance ||
+            !this.profiles.includes(retiringProfile) ||
+            !this.profiles.includes(duplicate)
+          ) {
+            return { outcome: 'kept', reconnectTarget: null, shouldPublish: false }
+          }
+
+          const primaryOk = await this.writeSecretVerified(botTokenSecretKey(duplicate.id), token)
+          if (!primaryOk) {
             this.log(
-              `[${retiringId}] dedup aborted: legacy bot token read-back verification failed`,
+              `[${retiringId}] dedup aborted: target bot token read-back verification failed`,
               token,
               retiringWebhook,
               duplicateWebhook
             )
-            return 'kept'
+            return { outcome: 'kept', reconnectTarget: null, shouldPublish: false }
           }
-        }
-        if (!duplicateWebhook && retiringWebhook) {
-          const hookOk = await this.writeSecretVerified(webhookUrlSecretKey(duplicate.id), retiringWebhook)
-          if (!hookOk) {
-            this.log(
-              `[${retiringId}] dedup aborted: target webhook read-back verification failed`,
-              token,
-              retiringWebhook,
-              duplicateWebhook
-            )
-            return 'kept'
+          if (shouldMirrorLegacy) {
+            const legacyOk = await this.writeSecretVerified(TOKEN_SECRET_KEY, token)
+            if (!legacyOk) {
+              this.log(
+                `[${retiringId}] dedup aborted: legacy bot token read-back verification failed`,
+                token,
+                retiringWebhook,
+                duplicateWebhook
+              )
+              return { outcome: 'kept', reconnectTarget: null, shouldPublish: false }
+            }
           }
-        }
-        if (shouldMirrorLegacy && effectiveWebhook) {
-          const legacyHookOk = await this.writeSecretVerified(WEBHOOK_SECRET_KEY, effectiveWebhook)
-          if (!legacyHookOk) {
-            this.log(
-              `[${retiringId}] dedup aborted: legacy webhook read-back verification failed`,
-              token,
-              retiringWebhook,
-              duplicateWebhook
-            )
-            return 'kept'
+          if (!duplicateWebhook && retiringWebhook) {
+            const hookOk = await this.writeSecretVerified(webhookUrlSecretKey(duplicate.id), retiringWebhook)
+            if (!hookOk) {
+              this.log(
+                `[${retiringId}] dedup aborted: target webhook read-back verification failed`,
+                token,
+                retiringWebhook,
+                duplicateWebhook
+              )
+              return { outcome: 'kept', reconnectTarget: null, shouldPublish: false }
+            }
+          }
+          if (shouldMirrorLegacy && effectiveWebhook) {
+            const legacyHookOk = await this.writeSecretVerified(WEBHOOK_SECRET_KEY, effectiveWebhook)
+            if (!legacyHookOk) {
+              this.log(
+                `[${retiringId}] dedup aborted: legacy webhook read-back verification failed`,
+                token,
+                retiringWebhook,
+                duplicateWebhook
+              )
+              return { outcome: 'kept', reconnectTarget: null, shouldPublish: false }
+            }
+          }
+
+          // Re-check map ownership immediately after secret awaits before retiring either profile.
+          if (
+            this.stopped ||
+            this.instances.get(retiringId) !== instance ||
+            this.instances.get(duplicate.id) !== targetInstance ||
+            !this.profiles.includes(retiringProfile) ||
+            !this.profiles.includes(duplicate)
+          ) {
+            return { outcome: 'kept', reconnectTarget: null, shouldPublish: false }
+          }
+
+          // Immediately stop and detach the retiring instance after read-back verification succeeds.
+          instance.dispose()
+          this.instances.delete(retiringId)
+          this.profiles = this.profiles.filter((p) => p.id !== retiringId)
+
+          const nextIdentity: BotProfileIdentity = {
+            serverOrigin,
+            workspaceId: wsId,
+            botUserId,
+            tokenFingerprint,
+            displayName: instance.botDisplayName ?? duplicate.lastConnectedIdentity?.displayName ?? null,
+            username: instance.botUsername ?? duplicate.lastConnectedIdentity?.username ?? null,
+            workspaceName: instance.workspaceName ?? duplicate.lastConnectedIdentity?.workspaceName ?? null,
+            avatarUrl: instance.avatarUrl ?? duplicate.lastConnectedIdentity?.avatarUrl ?? null
+          }
+          duplicate.lastConnectedIdentity = nextIdentity
+          if (inheritedLegacyMirror) {
+            duplicate.legacyMirror = true
+            retiringProfile.legacyMirror = false
+          }
+          duplicate.updatedAt = this.deps.now()
+          targetInstance.setCachedToken(token)
+          if (!duplicateWebhook && retiringWebhook) {
+            targetInstance.setCachedWebhookUrl(retiringWebhook)
+          }
+          targetInstance.botDisplayName = nextIdentity.displayName ?? null
+          targetInstance.botUsername = nextIdentity.username ?? null
+          targetInstance.workspaceName = nextIdentity.workspaceName ?? null
+          targetInstance.avatarUrl = nextIdentity.avatarUrl ?? null
+          targetInstance.clearCleanupCache()
+
+          if (shouldMirrorLegacy) {
+            if (effectiveWebhook) {
+              this.cachedLegacyWebhookUrl = effectiveWebhook
+            }
+            await this.mirrorLegacyIdentity({
+              serverOrigin,
+              workspaceId: wsId,
+              botUserId,
+              tokenFingerprint
+            })
+            if (inheritedLegacyMirror) {
+              const settingsPairs: [string, string][] = [
+                ['serverUrl', duplicate.serverUrl],
+                ['autoForwardMode', duplicate.autoForwardMode],
+                ['orcaBotName', duplicate.orcaBotName],
+                ['agentWorkspaceId', duplicate.agentWorkspaceId],
+                ['agentKind', duplicate.agentKind],
+                ['autoForwardChannels', duplicate.autoForwardChannels]
+              ]
+              for (const [k, v] of settingsPairs) {
+                await this.orca.settings.set(k, v).catch(() => undefined)
+              }
+            }
+          }
+
+          // Safely migrate the retiring profile's sessions into the surviving target profile.
+          await this.orcaBotBridge.migrateProfileEntries(retiringId, duplicate.id)
+          if (duplicate.legacyMirror) {
+            await this.orcaBotBridge.migrateLegacyEntriesToProfile(duplicate.id, {
+              workspaceId: wsId,
+              botUserId
+            })
+          }
+
+          // Delete only the retiring profile's namespaced secrets (never legacy mirrored keys).
+          await this.orca.secrets.delete(botTokenSecretKey(retiringId)).catch(() => undefined)
+          await this.orca.secrets.delete(webhookUrlSecretKey(retiringId)).catch(() => undefined)
+
+          if (this.activeBotId === retiringId) {
+            this.activeBotId = duplicate.id
+          }
+          let feedMutated = false
+          this.feed = this.feed.map((entry) => {
+            if (entry.botProfileId === retiringId) {
+              feedMutated = true
+              return {
+                ...entry,
+                botProfileId: duplicate.id,
+                botDisplayName: targetInstance.displayName() ?? entry.botDisplayName
+              }
+            }
+            return entry
+          })
+          if (feedMutated) await this.persistFeed()
+          await this.persistProfiles()
+          this.updateStatusBar()
+          return {
+            outcome: 'deduplicated',
+            reconnectTarget: duplicate.enabled ? targetInstance : null,
+            shouldPublish: true
           }
         }
 
-        // Re-check map ownership immediately after secret awaits before retiring either profile.
-        if (
-          this.stopped ||
-          this.instances.get(retiringId) !== instance ||
-          this.instances.get(duplicate.id) !== targetInstance ||
-          !this.profiles.includes(retiringProfile) ||
-          !this.profiles.includes(duplicate)
-        ) {
-          return 'kept'
-        }
-
-        // Immediately stop and detach the retiring instance after read-back verification succeeds.
-        instance.dispose()
-        this.instances.delete(retiringId)
-        this.profiles = this.profiles.filter((p) => p.id !== retiringId)
-
-        const nextIdentity: BotProfileIdentity = {
+        const identity: BotProfileIdentity = {
           serverOrigin,
           workspaceId: wsId,
           botUserId,
           tokenFingerprint,
-          displayName: instance.botDisplayName ?? duplicate.lastConnectedIdentity?.displayName ?? null,
-          username: instance.botUsername ?? duplicate.lastConnectedIdentity?.username ?? null,
-          workspaceName: instance.workspaceName ?? duplicate.lastConnectedIdentity?.workspaceName ?? null,
-          avatarUrl: instance.avatarUrl ?? duplicate.lastConnectedIdentity?.avatarUrl ?? null
+          displayName: instance.botDisplayName ?? instance.profile.lastConnectedIdentity?.displayName ?? null,
+          username: instance.botUsername ?? instance.profile.lastConnectedIdentity?.username ?? null,
+          workspaceName: instance.workspaceName ?? instance.profile.lastConnectedIdentity?.workspaceName ?? null,
+          avatarUrl: instance.avatarUrl ?? instance.profile.lastConnectedIdentity?.avatarUrl ?? null
         }
-        duplicate.lastConnectedIdentity = nextIdentity
-        if (inheritedLegacyMirror) {
-          duplicate.legacyMirror = true
-          retiringProfile.legacyMirror = false
-        }
-        duplicate.updatedAt = this.deps.now()
-        targetInstance.cachedToken = token
-        if (!duplicateWebhook && retiringWebhook) {
-          targetInstance.cachedWebhookUrl = retiringWebhook
-        }
-        targetInstance.botDisplayName = nextIdentity.displayName ?? null
-        targetInstance.botUsername = nextIdentity.username ?? null
-        targetInstance.workspaceName = nextIdentity.workspaceName ?? null
-        targetInstance.avatarUrl = nextIdentity.avatarUrl ?? null
-        targetInstance.clearCleanupCache()
-
-        if (shouldMirrorLegacy) {
-          if (effectiveWebhook) {
-            this.cachedLegacyWebhookUrl = effectiveWebhook
-          }
+        instance.profile.lastConnectedIdentity = identity
+        instance.profile.updatedAt = this.deps.now()
+        await this.persistProfiles()
+        if (instance.profile.legacyMirror) {
           await this.mirrorLegacyIdentity({
             serverOrigin,
             workspaceId: wsId,
             botUserId,
             tokenFingerprint
           })
-          if (inheritedLegacyMirror) {
-            const settingsPairs: [string, string][] = [
-              ['serverUrl', duplicate.serverUrl],
-              ['autoForwardMode', duplicate.autoForwardMode],
-              ['orcaBotName', duplicate.orcaBotName],
-              ['agentWorkspaceId', duplicate.agentWorkspaceId],
-              ['agentKind', duplicate.agentKind],
-              ['autoForwardChannels', duplicate.autoForwardChannels]
-            ]
-            for (const [k, v] of settingsPairs) {
-              await this.orca.settings.set(k, v).catch(() => undefined)
-            }
-          }
-        }
-
-        // Safely migrate the retiring profile's sessions into the surviving target profile.
-        await this.orcaBotBridge.migrateProfileEntries(retiringId, duplicate.id)
-        if (duplicate.legacyMirror) {
-          await this.orcaBotBridge.migrateLegacyEntriesToProfile(duplicate.id, {
+          await this.orcaBotBridge.migrateLegacyEntriesToProfile(instance.profile.id, {
             workspaceId: wsId,
             botUserId
           })
         }
-
-        // Delete only the retiring profile's namespaced secrets (never legacy mirrored keys).
-        await this.orca.secrets.delete(botTokenSecretKey(retiringId)).catch(() => undefined)
-        await this.orca.secrets.delete(webhookUrlSecretKey(retiringId)).catch(() => undefined)
-
-        if (this.activeBotId === retiringId) {
-          this.activeBotId = duplicate.id
-        }
-        let feedMutated = false
-        this.feed = this.feed.map((entry) => {
-          if (entry.botProfileId === retiringId) {
-            feedMutated = true
-            return {
-              ...entry,
-              botProfileId: duplicate.id,
-              botDisplayName: targetInstance.displayName() ?? entry.botDisplayName
-            }
-          }
-          return entry
-        })
-        if (feedMutated) await this.persistFeed()
-        await this.persistProfiles()
-        this.updateStatusBar()
-        if (duplicate.enabled) {
-          await targetInstance.connect()
-        }
-        await this.publish()
-        return 'deduplicated'
+        return { outcome: 'kept', reconnectTarget: null, shouldPublish: false }
       }
-
-      const identity: BotProfileIdentity = {
-        serverOrigin,
-        workspaceId: wsId,
-        botUserId,
-        tokenFingerprint,
-        displayName: instance.botDisplayName ?? instance.profile.lastConnectedIdentity?.displayName ?? null,
-        username: instance.botUsername ?? instance.profile.lastConnectedIdentity?.username ?? null,
-        workspaceName: instance.workspaceName ?? instance.profile.lastConnectedIdentity?.workspaceName ?? null,
-        avatarUrl: instance.avatarUrl ?? instance.profile.lastConnectedIdentity?.avatarUrl ?? null
-      }
-      instance.profile.lastConnectedIdentity = identity
-      instance.profile.updatedAt = this.deps.now()
-      await this.persistProfiles()
-      if (instance.profile.legacyMirror) {
-        await this.mirrorLegacyIdentity({
-          serverOrigin,
-          workspaceId: wsId,
-          botUserId,
-          tokenFingerprint
-        })
-        await this.orcaBotBridge.migrateLegacyEntriesToProfile(instance.profile.id, {
-          workspaceId: wsId,
-          botUserId
-        })
-      }
-      return 'kept'
-    })
+    )
+    if (result.reconnectTarget && !this.stopped && this.instances.get(result.reconnectTarget.profile.id) === result.reconnectTarget) {
+      await result.reconnectTarget.connect()
+    }
+    if (result.shouldPublish && !this.stopped) {
+      await this.publish()
+    }
+    return result.outcome
   }
 
   private async handleBotEvent(item: FeedItem, notifyMentions: boolean): Promise<void> {
-    this.feed = [item, ...this.feed].slice(0, FEED_LIMIT)
+    this.feed = [slimFeedItemForStore(item), ...this.feed].slice(0, FEED_LIMIT)
     await this.persistFeed()
     if (notifyMentions) {
       const noteKey: MessageKey =
@@ -2542,8 +2669,9 @@ class StrylMultiBotManager {
     }
     await this.ensureInitialized()
     const settings = await this.globalSettings()
+    const sharedAgentContext = { loaded: false, value: null as WorkspaceContextLike | null }
     const bots = await Promise.all(
-      this.profiles.map((p) => this.instances.get(p.id)!.toProfileState())
+      this.profiles.map((p) => this.instances.get(p.id)!.toProfileState(sharedAgentContext))
     )
     const activeBot = bots.find((b) => b.id === this.activeBotId) ?? bots[0] ?? null
     if (activeBot) {
@@ -2635,13 +2763,75 @@ class StrylMultiBotManager {
     return resolveWorkspaceDefaultAgent({ host: this.orca.host, workspaceId, context })
   }
 
-  async publish(): Promise<void> {
-    if (this.stopped) return
-    try {
-      this.orca.panels.post('stateChanged', await this.state())
-    } catch (error) {
-      this.log(`post failed: ${(error as Error).message}`)
+  publish(): Promise<void> {
+    if (this.stopped) return Promise.resolve()
+    this.publishDirty = true
+    return new Promise<void>((resolve) => {
+      this.publishWaiters.push(resolve)
+      if (!this.publishPromise) {
+        this.publishPromise = Promise.resolve()
+          .then(() => this.flushPublishLoop())
+          .finally(() => {
+            this.publishPromise = null
+            if (this.publishDirty && !this.stopped) {
+              this.publishPromise = Promise.resolve()
+                .then(() => this.flushPublishLoop())
+                .finally(() => {
+                  this.publishPromise = null
+                })
+            }
+          })
+      }
+    })
+  }
+
+  private waitPublishThrottle(ms: number): Promise<void> {
+    if (ms <= 0 || this.stopped) return Promise.resolve()
+    return new Promise<void>((resolve) => {
+      this.publishThrottleResolve = resolve
+      const timer = globalThis.setTimeout(() => {
+        if (this.publishThrottleTimer === timer) this.publishThrottleTimer = null
+        if (this.publishThrottleResolve === resolve) this.publishThrottleResolve = null
+        resolve()
+      }, ms)
+      ;(timer as { unref?: () => void }).unref?.()
+      this.publishThrottleTimer = timer
+    })
+  }
+
+  private async flushPublishLoop(): Promise<void> {
+    while (this.publishDirty && !this.stopped) {
+      const waiters = this.publishWaiters.splice(0, this.publishWaiters.length)
+      this.publishDirty = false
+      try {
+        const nowReal = Date.now()
+        this.publishTimes = this.publishTimes.filter((at) => nowReal - at < PUBLISH_BURST_WINDOW_MS)
+        if (this.publishTimes.length >= PUBLISH_BURST_MAX) {
+          await this.waitPublishThrottle(PUBLISH_THROTTLE_DELAY_MS)
+          if (this.stopped) {
+            for (const resolve of waiters) resolve()
+            return
+          }
+        }
+        const nextState = boundPanelStatePayload(await this.state())
+        if (this.stopped) {
+          for (const resolve of waiters) resolve()
+          return
+        }
+        const serialized = JSON.stringify(nextState)
+        if (serialized !== this.lastPublishedJson) {
+          this.lastPublishedJson = serialized
+          this.publishTimes.push(Date.now())
+          this.orca.panels.post('stateChanged', nextState)
+        }
+      } catch (error) {
+        this.log(`post failed: ${(error as Error).message}`)
+      } finally {
+        for (const resolve of waiters) resolve()
+      }
     }
+    const leftover = this.publishWaiters.splice(0, this.publishWaiters.length)
+    for (const resolve of leftover) resolve()
   }
 
   async saveLanguage(value: unknown): Promise<ActionResult> {
@@ -2765,13 +2955,13 @@ class StrylMultiBotManager {
     }
   }
 
-  private schedulePoll(session: DeviceSession, base: string, state: PendingAuth): void {
+  private schedulePoll(session: DeviceSession, base: string, state: PendingAuth, emit = true): void {
     this.deviceAuth = state
     const remaining = state.expiresAt - this.deps.now()
     session.timer = this.deps.setTimeout(() => {
       if (session === this.deviceSession) void this.poll(session, base, state)
     }, Math.max(0, Math.min(remaining, state.interval * 1000)))
-    void this.publish()
+    if (emit) void this.publish()
   }
 
   private async poll(session: DeviceSession, base: string, state: PendingAuth): Promise<void> {
@@ -2782,7 +2972,7 @@ class StrylMultiBotManager {
       if (session !== this.deviceSession) return
       if ((status === 202 && body.status === 'pending') || (status === 429 && body.error === 'slow_down')) {
         const interval = Math.max(status === 202 ? state.interval : 3, seconds(body.interval))
-        this.schedulePoll(session, base, { ...state, interval })
+        this.schedulePoll(session, base, { ...state, interval }, interval !== state.interval)
         return
       }
       if (status === 403 && body.error === 'access_denied') {
@@ -2953,12 +3143,13 @@ class StrylMultiBotManager {
     }
     this.activeBotId = profile.id
     if (instance) {
-      instance.cachedToken = token
+      instance.setCachedToken(token)
       instance.botDisplayName = resolvedBotName
       instance.botUsername = username
       instance.workspaceName = workspace
       instance.avatarUrl = avatarUrl
       instance.clearCleanupCache()
+      instance.scheduleOverlapRefresh()
     }
     await this.persistProfiles()
     this.endAuth()
@@ -3030,9 +3221,10 @@ class StrylMultiBotManager {
     }
     this.profiles.push(profile)
     const instance = new BotInstance(profile, this.instanceHost)
-    instance.cachedToken = token
+    instance.setCachedToken(token)
     this.instances.set(id, instance)
     this.activeBotId = id
+    instance.scheduleOverlapRefresh()
     await this.persistProfiles()
     this.log(`[${id}] bot profile added`)
 
@@ -3063,12 +3255,14 @@ class StrylMultiBotManager {
       profile.serverUrl = parsed.baseUrl
       if (profile.legacyMirror) mirroredSettings.push(['serverUrl', parsed.baseUrl])
     }
+    let overlapChanged = false
     if (input?.autoForwardMode !== undefined) {
       if (!(AUTO_FORWARD_MODES as readonly unknown[]).includes(input.autoForwardMode)) {
         return { ok: false, error: `${this.t('mode')}: ${this.t('invalid')}` }
       }
       profile.autoForwardMode = input.autoForwardMode
       instance.invalidateOverlapCache()
+      overlapChanged = true
       if (profile.legacyMirror) mirroredSettings.push(['autoForwardMode', input.autoForwardMode])
     }
     if (input?.orcaBotName !== undefined) {
@@ -3078,6 +3272,7 @@ class StrylMultiBotManager {
       }
       profile.orcaBotName = name
       instance.invalidateOverlapCache()
+      overlapChanged = true
       if (profile.legacyMirror) mirroredSettings.push(['orcaBotName', name])
     }
     if (input?.orcaBotId !== undefined) {
@@ -3118,6 +3313,9 @@ class StrylMultiBotManager {
       if (profile.legacyMirror) mirroredSettings.push(['autoForwardChannels', normalized])
     }
     profile.updatedAt = this.deps.now()
+    if (overlapChanged) {
+      instance.scheduleOverlapRefresh({ force: true })
+    }
     for (const [key, value] of mirroredSettings) {
       await this.orca.settings.set(key, value)
     }
@@ -3311,9 +3509,13 @@ class StrylMultiBotManager {
       }
       this.profiles.push(profile)
       const created = new BotInstance(profile, this.instanceHost)
-      created.cachedToken = token
+      created.setCachedToken(token)
+      if (this.cachedLegacyWebhookUrl) {
+        created.setCachedWebhookUrl(this.cachedLegacyWebhookUrl)
+      }
       this.instances.set(id, created)
       this.activeBotId = id
+      created.scheduleOverlapRefresh()
       await this.mirrorLegacyIdentity(null)
       await this.persistProfiles()
       this.log('bot token saved')
@@ -3328,7 +3530,7 @@ class StrylMultiBotManager {
       if (instance.profile.legacyMirror) {
         await this.orca.secrets.set(TOKEN_SECRET_KEY, token)
       }
-      instance.cachedToken = token
+      instance.setCachedToken(token)
     } catch (error) {
       return { ok: false, error: redact(`${this.t('failed')} ${(error as Error).message}`, token) }
     }
@@ -3369,7 +3571,7 @@ class StrylMultiBotManager {
     this.endAuth()
     instance.stopSocket()
     instance.botDisplayName = instance.botUsername = instance.workspaceName = instance.avatarUrl = null
-    instance.cachedToken = null
+    instance.setCachedToken(null)
     instance.profile.lastConnectedIdentity = null
     instance.profile.updatedAt = this.deps.now()
     instance.clearCleanupCache()
@@ -3432,7 +3634,7 @@ class StrylMultiBotManager {
     try {
       if (instance) {
         await this.orca.secrets.set(webhookUrlSecretKey(instance.profile.id), parsed.url)
-        instance.cachedWebhookUrl = parsed.url
+        instance.setCachedWebhookUrl(parsed.url)
         if (instance.profile.legacyMirror) {
           await this.orca.secrets.set(WEBHOOK_SECRET_KEY, parsed.url)
           this.cachedLegacyWebhookUrl = parsed.url
@@ -3454,7 +3656,7 @@ class StrylMultiBotManager {
     const { instance, missing } = this.resolveTargetInstance(botId)
     if (missing) return { ok: false, error: this.t('botNotFound') }
     if (instance) {
-      instance.cachedWebhookUrl = null
+      instance.setCachedWebhookUrl(null)
       await this.orca.secrets.delete(webhookUrlSecretKey(instance.profile.id)).catch(() => undefined)
       if (instance.profile.legacyMirror) {
         this.cachedLegacyWebhookUrl = null
@@ -3548,11 +3750,18 @@ class StrylMultiBotManager {
     }
   }
 
-  async listOrcaBots(): Promise<OrcaBotsResult> {
-    for (const instance of this.instances.values()) {
-      instance.invalidateOverlapCache()
+  async listOrcaBots(input?: { force?: boolean }): Promise<OrcaBotsResult> {
+    const force = input?.force === true
+    if (force) {
+      this.orcaBotBridge.invalidateOverlappingWebhooks()
+      for (const instance of this.instances.values()) {
+        instance.invalidateOverlapCache()
+      }
+      for (const instance of this.instances.values()) {
+        instance.scheduleOverlapRefresh()
+      }
     }
-    return this.orcaBotBridge.listBots()
+    return this.orcaBotBridge.listBots({ force })
   }
 
   async provisionWebhookAutomation(input?: { botName?: unknown; botId?: unknown }): Promise<ProvisionWebhookResult> {
@@ -3679,12 +3888,14 @@ class StrylMultiBotManager {
     }
     if (mirror && mirrorInstance) {
       let mutated = false
+      let overlapChanged = false
       if (key === 'autoForwardMode') {
         const next = toAutoForwardMode(raw.autoForwardMode)
         if (next !== mirror.autoForwardMode) {
           mirror.autoForwardMode = next
           mirrorInstance.invalidateOverlapCache()
           mutated = true
+          overlapChanged = true
         }
       } else if (key === 'orcaBotName') {
         const next = typeof raw.orcaBotName === 'string' ? raw.orcaBotName.trim() : ''
@@ -3692,6 +3903,7 @@ class StrylMultiBotManager {
           mirror.orcaBotName = next
           mirrorInstance.invalidateOverlapCache()
           mutated = true
+          overlapChanged = true
         }
       } else if (key === 'agentWorkspaceId') {
         const next = typeof raw.agentWorkspaceId === 'string' ? raw.agentWorkspaceId.trim() : ''
@@ -3711,6 +3923,9 @@ class StrylMultiBotManager {
           mirror.autoForwardChannels = next
           mutated = true
         }
+      }
+      if (overlapChanged) {
+        mirrorInstance.scheduleOverlapRefresh({ force: true })
       }
       if (mutated) {
         mirror.updatedAt = this.deps.now()
@@ -3743,12 +3958,26 @@ class StrylMultiBotManager {
     await Promise.allSettled(
       this.profiles.map((p) => this.instances.get(p.id)!.initializeStatus(settings.autoConnect))
     )
+    for (const p of this.profiles) {
+      this.instances.get(p.id)?.scheduleOverlapRefresh()
+    }
     this.updateStatusBar()
     await this.publish()
   }
 
   async stop(): Promise<void> {
     this.stopped = true
+    this.publishDirty = false
+    this.lastPublishedJson = null
+    if (this.publishThrottleTimer !== null) {
+      globalThis.clearTimeout(this.publishThrottleTimer)
+      this.publishThrottleTimer = null
+    }
+    const throttleResolve = this.publishThrottleResolve
+    this.publishThrottleResolve = null
+    throttleResolve?.()
+    const leftoverWaiters = this.publishWaiters.splice(0, this.publishWaiters.length)
+    for (const resolve of leftoverWaiters) resolve()
     this.endAuth()
     for (const instance of this.instances.values()) {
       instance.dispose()
@@ -3781,7 +4010,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.panels.handle('clearWebhookUrl', (input) => manager.clearWebhookUrl(input?.botId))
   orca.panels.handle('saveAutoForward', (input) => manager.saveAutoForward(input))
   orca.panels.handle('listWorkspaces', () => manager.listWorkspaces())
-  orca.panels.handle('listOrcaBots', () => manager.listOrcaBots())
+  orca.panels.handle('listOrcaBots', (input) => manager.listOrcaBots(input))
   orca.panels.handle('provisionWebhookAutomation', (input) => manager.provisionWebhookAutomation(input))
   orca.panels.handle('addBot', (input) => manager.addBot(input))
   orca.panels.handle('updateBot', (input) => manager.updateBot(input))
