@@ -185,5 +185,7 @@ export default {
   idleCloseFailed: "Не вдалося очистити неактивні сесії.",
   idleCloseLastCleaned: "Останнє очищення: закрито {n}.",
   idleCloseLastNone: "Останнє очищення: неактивних сесій немає.",
-  idleCloseLastFailed: "Останнє очищення: помилок {n}."
+  idleCloseLastFailed: "Останнє очищення: помилок {n}.",
+  feedPrevPage: "Назад",
+  feedNextPage: "Далі"
 } satisfies Messages

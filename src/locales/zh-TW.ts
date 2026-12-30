@@ -185,5 +185,7 @@ export default {
   idleCloseFailed: "清理閒置工作階段失敗。",
   idleCloseLastCleaned: "上次清理關閉了 {n} 個工作階段。",
   idleCloseLastNone: "上次清理未發現閒置工作階段。",
-  idleCloseLastFailed: "上次清理有 {n} 個工作階段失敗。"
+  idleCloseLastFailed: "上次清理有 {n} 個工作階段失敗。",
+  feedPrevPage: "上一頁",
+  feedNextPage: "下一頁"
 } satisfies Messages

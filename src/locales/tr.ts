@@ -185,5 +185,7 @@ export default {
   idleCloseFailed: "Boşta kalan oturum temizliği başarısız oldu.",
   idleCloseLastCleaned: "Son temizlikte {n} oturum kapatıldı.",
   idleCloseLastNone: "Son temizlikte boşta oturum bulunamadı.",
-  idleCloseLastFailed: "Son temizlikte {n} oturum başarısız oldu."
+  idleCloseLastFailed: "Son temizlikte {n} oturum başarısız oldu.",
+  feedPrevPage: "Önceki",
+  feedNextPage: "Sonraki"
 } satisfies Messages

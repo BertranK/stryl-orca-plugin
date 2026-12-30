@@ -1,7 +1,7 @@
 // Mounts src/panel.tsx with Orca's runtime and checks; the worker is stood in by `requests`.
 import { assert, mockHost, mount, test } from 'orca/testing'
 import * as panel from './panel'
-import type { AutoForwardState, BotState } from './protocol'
+import type { AutoForwardState, BotState, FeedItem } from './protocol'
 
 const TOKEN = 'panel-test-token-0123456789'
 const WEBHOOK = 'https://hooks.example.com/bot/incoming?token=panel-webhook-secret-42'
@@ -1690,4 +1690,407 @@ test('idle session cleanup card renders in multi-bot and legacy views, saves tim
   assert.ok(koView.find({ type: 'Button', text: '유휴 세션 지금 정리' }))
   assert.deepEqual(koView.errors, [])
   await koView.unmount()
+})
+
+function makeFeedItem(index: number, overrides: Partial<FeedItem> = {}): FeedItem {
+  return {
+    eventId: `ev-${index}`,
+    event: index % 2 === 0 ? 'dm' : 'mention',
+    workspaceId: 'W1',
+    channelId: index % 2 === 0 ? 'D1' : 'C1',
+    messageId: `M-${index}`,
+    ts: `1700000000.${String(1000 - index).padStart(6, '0')}`,
+    threadTs: null,
+    senderId: `U${index}`,
+    senderName: `Sender${index}`,
+    text: `Message body ${index}`,
+    createdAt: '2026-12-29T00:00:00Z',
+    receivedAt: 1000 - index,
+    ...overrides
+  }
+}
+
+function feedDescriptions(view: { findAll(q: { type: string }): readonly { props: Readonly<Record<string, unknown>> }[] }): unknown[] {
+  return view.findAll({ type: 'ListItem' }).map((item) => item.props.description)
+}
+
+test('FeedList hides pagination controls when 5 or fewer items exist', async () => {
+  const feed = Array.from({ length: 5 }, (_, i) => makeFeedItem(i + 1))
+  const host = mockHost({
+    requests: {
+      getState: () => baseState({ language: 'en', status: 'connected', feed })
+    }
+  })
+  const view = await mount(panel, { host })
+  assert.deepEqual(
+    feedDescriptions(view),
+    ['Message body 1', 'Message body 2', 'Message body 3', 'Message body 4', 'Message body 5']
+  )
+  assert.equal(view.find({ type: 'Button', text: 'Previous' }), null)
+  assert.equal(view.find({ type: 'Button', text: 'Next' }), null)
+  assert.equal(view.find({ text: '1 / 1' }), null)
+  assert.deepEqual(view.errors, [])
+  assert.deepEqual(view.warnings, [])
+  assert.deepEqual(view.refusals, [])
+  await view.unmount()
+})
+
+test('FeedList paginates 6+ items by 5 with boundary disabled states, reply close, and Korean labels', async () => {
+  const feed = Array.from({ length: 12 }, (_, i) => makeFeedItem(i + 1))
+  const host = mockHost({
+    requests: {
+      getState: () => baseState({ language: 'en', status: 'connected', feed })
+    }
+  })
+  const view = await mount(panel, { host })
+
+  // Page 1: latest 5 items (ev-1..ev-5), Previous disabled, Next enabled.
+  assert.deepEqual(
+    feedDescriptions(view),
+    ['Message body 1', 'Message body 2', 'Message body 3', 'Message body 4', 'Message body 5']
+  )
+  assert.ok(view.find({ text: '1 / 3' }))
+  assert.equal(view.find({ type: 'Button', text: 'Previous' })?.props.disabled, true)
+  assert.equal(Boolean(view.find({ type: 'Button', text: 'Next' })?.props.disabled), false)
+
+  // Page 2: items 6..10, both buttons enabled.
+  await view.press({ type: 'Button', text: 'Next' })
+  assert.deepEqual(
+    feedDescriptions(view),
+    ['Message body 6', 'Message body 7', 'Message body 8', 'Message body 9', 'Message body 10']
+  )
+  assert.ok(view.find({ text: '2 / 3' }))
+  assert.equal(Boolean(view.find({ type: 'Button', text: 'Previous' })?.props.disabled), false)
+  assert.equal(Boolean(view.find({ type: 'Button', text: 'Next' })?.props.disabled), false)
+
+  // Opening reply on Page 2 item, then moving to Page 3 closes the reply composer.
+  await view.press({ type: 'ListItem', text: /Sender6/ })
+  assert.ok(view.find({ label: 'Reply to Sender6' }))
+  await view.press({ type: 'Button', text: 'Next' })
+  assert.equal(view.find({ label: 'Reply to Sender6' }), null)
+  assert.deepEqual(feedDescriptions(view), ['Message body 11', 'Message body 12'])
+  assert.ok(view.find({ text: '3 / 3' }))
+  assert.equal(Boolean(view.find({ type: 'Button', text: 'Previous' })?.props.disabled), false)
+  assert.equal(view.find({ type: 'Button', text: 'Next' })?.props.disabled, true)
+
+  // Pressing Previous returns to Page 2.
+  await view.press({ type: 'Button', text: 'Previous' })
+  assert.ok(view.find({ text: '2 / 3' }))
+  assert.deepEqual(
+    feedDescriptions(view),
+    ['Message body 6', 'Message body 7', 'Message body 8', 'Message body 9', 'Message body 10']
+  )
+  assert.deepEqual(view.errors, [])
+  assert.deepEqual(view.warnings, [])
+  assert.deepEqual(view.refusals, [])
+  await view.unmount()
+
+  // Korean localization renders 이전 / 1 / 2 / 다음 for 6 items.
+  const koHost = mockHost({
+    requests: {
+      getState: () => baseState({
+        language: 'ko',
+        status: 'connected',
+        feed: Array.from({ length: 6 }, (_, i) => makeFeedItem(i + 1))
+      })
+    }
+  })
+  const koView = await mount(panel, { host: koHost })
+  assert.equal(koView.findAll({ type: 'ListItem' }).length, 5)
+  assert.ok(koView.find({ text: '1 / 2' }))
+  assert.equal(koView.find({ type: 'Button', text: '이전' })?.props.disabled, true)
+  assert.equal(Boolean(koView.find({ type: 'Button', text: '다음' })?.props.disabled), false)
+  await koView.press({ type: 'Button', text: '다음' })
+  assert.deepEqual(feedDescriptions(koView), ['Message body 6'])
+  assert.ok(koView.find({ text: '2 / 2' }))
+  assert.equal(koView.find({ type: 'Button', text: '다음' })?.props.disabled, true)
+  assert.deepEqual(koView.errors, [])
+  assert.deepEqual(koView.warnings, [])
+  assert.deepEqual(koView.refusals, [])
+  await koView.unmount()
+})
+
+test('FeedList resets page to 1 when switching bot filters and hides pagination for 5 or fewer matches', async () => {
+  const bots = [
+    {
+      id: 'bot_alpha',
+      label: 'Alpha Bot',
+      displayName: 'Alpha Bot',
+      botDisplayName: 'Alpha Bot',
+      workspaceName: 'WS A',
+      avatarUrl: null,
+      enabled: true,
+      status: 'connected' as const,
+      detail: null,
+      serverUrl: 'https://app.stryl.dev',
+      hasToken: true,
+      botUserId: 'U0ALPHA',
+      workspaceId: 'W0A',
+      autoForward: bridge({ mode: 'off' })
+    },
+    {
+      id: 'bot_beta',
+      label: 'Beta Bot',
+      displayName: 'Beta Bot',
+      botDisplayName: 'Beta Bot',
+      workspaceName: 'WS B',
+      avatarUrl: null,
+      enabled: true,
+      status: 'connected' as const,
+      detail: null,
+      serverUrl: 'https://app.stryl.dev',
+      hasToken: true,
+      botUserId: 'U0BETA',
+      workspaceId: 'W0B',
+      autoForward: bridge({ mode: 'off' })
+    },
+    {
+      id: 'bot_gamma',
+      label: 'Gamma Bot',
+      displayName: 'Gamma Bot',
+      botDisplayName: 'Gamma Bot',
+      workspaceName: 'WS G',
+      avatarUrl: null,
+      enabled: true,
+      status: 'connected' as const,
+      detail: null,
+      serverUrl: 'https://app.stryl.dev',
+      hasToken: true,
+      botUserId: 'U0GAMMA',
+      workspaceId: 'W0G',
+      autoForward: bridge({ mode: 'off' })
+    }
+  ]
+  const feed: FeedItem[] = [
+    ...Array.from({ length: 7 }, (_, i) => makeFeedItem(i + 1, {
+      eventId: `alpha-${i + 1}`,
+      senderName: `AlphaUser${i + 1}`,
+      text: `Alpha item ${i + 1}`,
+      botProfileId: 'bot_alpha',
+      botDisplayName: 'Alpha Bot'
+    })),
+    ...Array.from({ length: 6 }, (_, i) => makeFeedItem(i + 20, {
+      eventId: `beta-${i + 1}`,
+      senderName: `BetaUser${i + 1}`,
+      text: `Beta item ${i + 1}`,
+      botProfileId: 'bot_beta',
+      botDisplayName: 'Beta Bot'
+    })),
+    ...Array.from({ length: 2 }, (_, i) => makeFeedItem(i + 40, {
+      eventId: `gamma-${i + 1}`,
+      senderName: `GammaUser${i + 1}`,
+      text: `Gamma item ${i + 1}`,
+      botProfileId: 'bot_gamma',
+      botDisplayName: 'Gamma Bot'
+    }))
+  ]
+  const host = mockHost({
+    requests: {
+      getState: () => baseState({ language: 'en', status: 'connected', activeBotId: 'bot_alpha', bots, feed })
+    }
+  })
+  const view = await mount(panel, { host })
+
+  // All bots: 15 items -> 3 pages. Move to Page 2.
+  assert.ok(view.find({ text: '1 / 3' }))
+  await view.press({ type: 'Button', text: 'Next' })
+  assert.ok(view.find({ text: '2 / 3' }))
+
+  // Switch to Alpha (7 items): resets to Page 1 of 2 with latest 5 Alpha items.
+  await view.select({ label: 'Bot filter' }, 'bot_alpha')
+  assert.ok(view.find({ text: '1 / 2' }))
+  assert.deepEqual(
+    feedDescriptions(view),
+    ['Alpha item 1', 'Alpha item 2', 'Alpha item 3', 'Alpha item 4', 'Alpha item 5']
+  )
+  assert.equal(view.find({ type: 'Button', text: 'Previous' })?.props.disabled, true)
+  assert.equal(Boolean(view.find({ type: 'Button', text: 'Next' })?.props.disabled), false)
+
+  // Move to Alpha Page 2, then switch to Beta (6 items): resets to Beta Page 1 of 2.
+  await view.press({ type: 'Button', text: 'Next' })
+  assert.ok(view.find({ text: '2 / 2' }))
+  assert.deepEqual(feedDescriptions(view), ['Alpha item 6', 'Alpha item 7'])
+  await view.select({ label: 'Bot filter' }, 'bot_beta')
+  assert.ok(view.find({ text: '1 / 2' }))
+  assert.deepEqual(
+    feedDescriptions(view),
+    ['Beta item 1', 'Beta item 2', 'Beta item 3', 'Beta item 4', 'Beta item 5']
+  )
+
+  // Switch to Gamma (2 items): resets to Page 1 and hides pagination controls.
+  await view.select({ label: 'Bot filter' }, 'bot_gamma')
+  assert.deepEqual(feedDescriptions(view), ['Gamma item 1', 'Gamma item 2'])
+  assert.equal(view.find({ type: 'Button', text: 'Previous' }), null)
+  assert.equal(view.find({ type: 'Button', text: 'Next' }), null)
+
+  assert.deepEqual(view.errors, [])
+  assert.deepEqual(view.warnings, [])
+  assert.deepEqual(view.refusals, [])
+  await view.unmount()
+})
+
+test('FeedList auto-clamps current page when feed shrinks via stateChanged or bot deletion', async () => {
+  // Part 1: stateChanged shrinkage clamps stored feedPage atom and avoids stale jumps on growth.
+  const twelve = Array.from({ length: 12 }, (_, i) => makeFeedItem(i + 1))
+  const host = mockHost({
+    requests: {
+      getState: () => baseState({ language: 'en', status: 'connected', feed: twelve })
+    }
+  })
+  const view = await mount(panel, { host })
+  await view.press({ type: 'Button', text: 'Next' })
+  await view.press({ type: 'Button', text: 'Next' })
+  assert.ok(view.find({ text: '3 / 3' }))
+
+  // Shrink 12 -> 7 items: clamps to 2 / 2, Next disabled; pressing Previous goes straight to 1 / 2.
+  await view.post('stateChanged', baseState({ language: 'en', status: 'connected', feed: twelve.slice(0, 7) }))
+  assert.ok(view.find({ text: '2 / 2' }))
+  assert.deepEqual(feedDescriptions(view), ['Message body 6', 'Message body 7'])
+  assert.equal(view.find({ type: 'Button', text: 'Next' })?.props.disabled, true)
+  await view.press({ type: 'Button', text: 'Previous' })
+  assert.ok(view.find({ text: '1 / 2' }))
+
+  // Move to Page 2, shrink to 3 items then clear (0 items): pagination hides and atom resets to 1.
+  await view.press({ type: 'Button', text: 'Next' })
+  assert.ok(view.find({ text: '2 / 2' }))
+  await view.post('stateChanged', baseState({ language: 'en', status: 'connected', feed: twelve.slice(0, 3) }))
+  assert.deepEqual(feedDescriptions(view), ['Message body 1', 'Message body 2', 'Message body 3'])
+  assert.equal(view.find({ type: 'Button', text: 'Previous' }), null)
+  assert.equal(view.find({ type: 'Button', text: 'Next' }), null)
+  await view.post('stateChanged', baseState({ language: 'en', status: 'connected', feed: [] }))
+  assert.ok(view.find({ type: 'EmptyState', label: 'No mentions yet' }))
+
+  // Expanding back to 8 items stays on 1 / 2 (no stale page jump).
+  await view.post('stateChanged', baseState({ language: 'en', status: 'connected', feed: twelve.slice(0, 8) }))
+  assert.ok(view.find({ text: '1 / 2' }))
+  assert.deepEqual(
+    feedDescriptions(view),
+    ['Message body 1', 'Message body 2', 'Message body 3', 'Message body 4', 'Message body 5']
+  )
+  await view.unmount()
+
+  // Part 2a: Bot deletion under All bots clamps Page 3 (13 items) to Page 2 (6 items).
+  const makeBots = () => [
+    {
+      id: 'bot_alpha',
+      label: 'Alpha Bot',
+      displayName: 'Alpha Bot',
+      botDisplayName: 'Alpha Bot',
+      workspaceName: 'WS A',
+      avatarUrl: null,
+      enabled: true,
+      status: 'connected' as const,
+      detail: null,
+      serverUrl: 'https://app.stryl.dev',
+      hasToken: true,
+      botUserId: 'U0ALPHA',
+      workspaceId: 'W0A',
+      autoForward: bridge({ mode: 'off' })
+    },
+    {
+      id: 'bot_beta',
+      label: 'Beta Bot',
+      displayName: 'Beta Bot',
+      botDisplayName: 'Beta Bot',
+      workspaceName: 'WS B',
+      avatarUrl: null,
+      enabled: true,
+      status: 'connected' as const,
+      detail: null,
+      serverUrl: 'https://app.stryl.dev',
+      hasToken: true,
+      botUserId: 'U0BETA',
+      workspaceId: 'W0B',
+      autoForward: bridge({ mode: 'off' })
+    }
+  ]
+  const makeMultiFeed = (): FeedItem[] => [
+    ...Array.from({ length: 7 }, (_, i) => makeFeedItem(i + 1, {
+      eventId: `del-a-${i + 1}`,
+      senderName: `DelA${i + 1}`,
+      text: `DelAlpha ${i + 1}`,
+      botProfileId: 'bot_alpha',
+      botDisplayName: 'Alpha Bot'
+    })),
+    ...Array.from({ length: 6 }, (_, i) => makeFeedItem(i + 20, {
+      eventId: `del-b-${i + 1}`,
+      senderName: `DelB${i + 1}`,
+      text: `DelBeta ${i + 1}`,
+      botProfileId: 'bot_beta',
+      botDisplayName: 'Beta Bot'
+    }))
+  ]
+
+  let delState = baseState({
+    language: 'en',
+    status: 'connected',
+    activeBotId: 'bot_alpha',
+    bots: makeBots(),
+    feed: makeMultiFeed()
+  })
+  const delAllView = await mount(panel, {
+    host: mockHost({
+      requests: {
+        getState: () => delState,
+        deleteBot: ({ botId }) => {
+          delState = {
+            ...delState,
+            bots: delState.bots?.filter((b) => b.id !== botId),
+            feed: delState.feed.filter((f) => f.botProfileId !== botId)
+          }
+          return { ok: true }
+        }
+      }
+    })
+  })
+  await delAllView.press({ type: 'Button', text: 'Next' })
+  await delAllView.press({ type: 'Button', text: 'Next' })
+  assert.ok(delAllView.find({ text: '3 / 3' }))
+  await delAllView.press({ type: 'Button', text: 'Delete' })
+  await delAllView.press({ type: 'Button', text: 'Delete bot' })
+  assert.ok(delAllView.find({ text: '2 / 2' }))
+  assert.deepEqual(feedDescriptions(delAllView), ['DelBeta 6'])
+  assert.equal(delAllView.find({ type: 'Button', text: 'Next' })?.props.disabled, true)
+  assert.deepEqual(delAllView.errors, [])
+  await delAllView.unmount()
+
+  // Part 2b: Bot deletion while filtered to that bot resets filter to All bots and page to 1.
+  let delFilteredState = baseState({
+    language: 'en',
+    status: 'connected',
+    activeBotId: 'bot_alpha',
+    bots: makeBots(),
+    feed: makeMultiFeed()
+  })
+  const delFilteredView = await mount(panel, {
+    host: mockHost({
+      requests: {
+        getState: () => delFilteredState,
+        deleteBot: ({ botId }) => {
+          delFilteredState = {
+            ...delFilteredState,
+            bots: delFilteredState.bots?.filter((b) => b.id !== botId),
+            feed: delFilteredState.feed.filter((f) => f.botProfileId !== botId)
+          }
+          return { ok: true }
+        }
+      }
+    })
+  })
+  await delFilteredView.select({ label: 'Bot filter' }, 'bot_alpha')
+  await delFilteredView.press({ type: 'Button', text: 'Next' })
+  assert.ok(delFilteredView.find({ text: '2 / 2' }))
+  assert.deepEqual(feedDescriptions(delFilteredView), ['DelAlpha 6', 'DelAlpha 7'])
+  await delFilteredView.press({ type: 'Button', text: 'Delete' })
+  await delFilteredView.press({ type: 'Button', text: 'Delete bot' })
+  assert.equal(delFilteredView.valueOf({ label: 'Bot filter' }), '__all__')
+  assert.ok(delFilteredView.find({ text: '1 / 2' }))
+  assert.deepEqual(
+    feedDescriptions(delFilteredView),
+    ['DelBeta 1', 'DelBeta 2', 'DelBeta 3', 'DelBeta 4', 'DelBeta 5']
+  )
+  assert.deepEqual(delFilteredView.errors, [])
+  assert.deepEqual(delFilteredView.warnings, [])
+  assert.deepEqual(delFilteredView.refusals, [])
+  await delFilteredView.unmount()
 })

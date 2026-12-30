@@ -185,5 +185,7 @@ export default {
   idleCloseFailed: "Не удалось очистить неактивные сессии.",
   idleCloseLastCleaned: "Последняя очистка: закрыто {n}.",
   idleCloseLastNone: "Последняя очистка: неактивных сессий нет.",
-  idleCloseLastFailed: "Последняя очистка: ошибок {n}."
+  idleCloseLastFailed: "Последняя очистка: ошибок {n}.",
+  feedPrevPage: "Назад",
+  feedNextPage: "Далее"
 } satisfies Messages

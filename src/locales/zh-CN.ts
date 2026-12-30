@@ -185,5 +185,7 @@ export default {
   idleCloseFailed: "清理空闲会话失败。",
   idleCloseLastCleaned: "上次清理关闭了 {n} 个会话。",
   idleCloseLastNone: "上次清理未发现空闲会话。",
-  idleCloseLastFailed: "上次清理有 {n} 个会话失败。"
+  idleCloseLastFailed: "上次清理有 {n} 个会话失败。",
+  feedPrevPage: "上一页",
+  feedNextPage: "下一页"
 } satisfies Messages

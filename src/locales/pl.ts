@@ -185,5 +185,7 @@ export default {
   idleCloseFailed: "Nie udało się wyczyścić bezczynnych sesji.",
   idleCloseLastCleaned: "Ostatnie czyszczenie: zamknięto {n}.",
   idleCloseLastNone: "Ostatnie czyszczenie: brak bezczynnych sesji.",
-  idleCloseLastFailed: "Ostatnie czyszczenie: błędy ({n})."
+  idleCloseLastFailed: "Ostatnie czyszczenie: błędy ({n}).",
+  feedPrevPage: "Poprzednia",
+  feedNextPage: "Następna"
 } satisfies Messages

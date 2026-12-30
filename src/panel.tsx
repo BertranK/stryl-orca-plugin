@@ -83,12 +83,40 @@ const addOrcaBotName = atom('')
 const addLabelDraft = atom('')
 const addTokenDraft = atom('')
 const feedBotFilter = atom('__all__')
+const feedPage = atom(1)
 const labelDrafts = atom<Record<string, string>>({})
 const webhookDrafts = atom<Record<string, string>>({})
 const channelsDrafts = atom<Record<string, string>>({})
 const tokenDrafts = atom<Record<string, string>>({})
 
 const ALL_BOTS_FILTER = '__all__'
+export const FEED_PAGE_SIZE = 5
+
+function resolveEffectiveFeedFilter(
+  bots: readonly BotProfileState[] | undefined,
+  activeFilter: string
+): string {
+  return bots && activeFilter !== ALL_BOTS_FILTER && bots.some((b) => b.id === activeFilter)
+    ? activeFilter
+    : ALL_BOTS_FILTER
+}
+
+function filterFeedItems(
+  feed: readonly FeedItem[],
+  bots: readonly BotProfileState[] | undefined,
+  activeFilter: string
+): FeedItem[] {
+  const effectiveFilter = resolveEffectiveFeedFilter(bots, activeFilter)
+  return effectiveFilter === ALL_BOTS_FILTER
+    ? [...feed]
+    : feed.filter((entry) => entry.botProfileId === effectiveFilter)
+}
+
+function clampFeedPage(page: number, itemCount: number, pageSize = FEED_PAGE_SIZE): number {
+  const totalPages = Math.max(1, Math.ceil(itemCount / pageSize))
+  const normalized = Number.isFinite(page) ? Math.trunc(page) : 1
+  return Math.min(Math.max(1, normalized), totalPages)
+}
 
 let panelSignal: AbortSignal | null = null
 let refreshInFlight: Promise<void> | null = null
@@ -122,6 +150,24 @@ function applyIncomingState(next: BotState): void {
     }
   }
   set(state, next)
+  const activeFilter = read(feedBotFilter)
+  if (
+    Array.isArray(next.bots) &&
+    activeFilter !== ALL_BOTS_FILTER &&
+    !next.bots.some((b) => b.id === activeFilter)
+  ) {
+    set(feedBotFilter, ALL_BOTS_FILTER)
+    set(feedPage, 1)
+    set(replyTo, null)
+  } else {
+    const visibleCount = filterFeedItems(next.feed, next.bots, activeFilter).length
+    const currentPage = read(feedPage)
+    const clampedPage = clampFeedPage(currentPage, visibleCount)
+    if (clampedPage !== currentPage) {
+      set(feedPage, clampedPage)
+      set(replyTo, null)
+    }
+  }
   if (needsOrcaBotsList(next) && read(orcaBots) === null && !read(orcaBotsLoading)) {
     void loadOrcaBots(true)
   }
@@ -362,7 +408,10 @@ async function confirmDeleteBot(botId: string): Promise<void> {
   if (ok) {
     set(confirmDeleteBotId, null)
     if (read(editingBotId) === botId) set(editingBotId, null)
-    if (read(feedBotFilter) === botId) set(feedBotFilter, ALL_BOTS_FILTER)
+    if (read(feedBotFilter) === botId) {
+      set(feedBotFilter, ALL_BOTS_FILTER)
+      set(feedPage, 1)
+    }
   }
 }
 
@@ -658,6 +707,9 @@ export function setup(ctx: PanelContext): void {
   set(showAddBot, false)
   set(addOrcaBotName, '')
   set(addServerDraft, null)
+  set(feedBotFilter, ALL_BOTS_FILTER)
+  set(feedPage, 1)
+  set(replyTo, null)
   ctx.subscriptions.push({
     dispose() {
       refreshInFlight = null
@@ -682,14 +734,8 @@ function resolveFeedBotName(entry: FeedItem, bots: readonly BotProfileState[] | 
 
 function FeedList({ feed, bots }: { feed: FeedItem[]; bots?: readonly BotProfileState[] }) {
   const activeFilter = read(feedBotFilter)
-  const effectiveFilter =
-    bots && activeFilter !== ALL_BOTS_FILTER && bots.some((b) => b.id === activeFilter)
-      ? activeFilter
-      : ALL_BOTS_FILTER
-  const visibleFeed =
-    effectiveFilter === ALL_BOTS_FILTER
-      ? feed
-      : feed.filter((entry) => entry.botProfileId === effectiveFilter)
+  const effectiveFilter = resolveEffectiveFeedFilter(bots, activeFilter)
+  const visibleFeed = filterFeedItems(feed, bots, activeFilter)
 
   const filterControl = bots && bots.length > 0 ? (
     <Select
@@ -701,6 +747,7 @@ function FeedList({ feed, bots }: { feed: FeedItem[]; bots?: readonly BotProfile
       ]}
       onChange={(next) => {
         set(feedBotFilter, next)
+        set(feedPage, 1)
         set(replyTo, null)
       }}
     />
@@ -722,17 +769,21 @@ function FeedList({ feed, bots }: { feed: FeedItem[]; bots?: readonly BotProfile
     const cleaned = sanitizeDisplayLabel(entry.senderName, 120)
     return cleaned && !isRawUserId(cleaned) ? cleaned : t('unknownSender')
   }
+  const totalPages = Math.max(1, Math.ceil(visibleFeed.length / FEED_PAGE_SIZE))
+  const currentPage = clampFeedPage(read(feedPage), visibleFeed.length)
+  const pageStart = (currentPage - 1) * FEED_PAGE_SIZE
+  const pageItems = visibleFeed.slice(pageStart, pageStart + FEED_PAGE_SIZE)
   const selected = read(replyTo)
-  const item = visibleFeed.find((entry) => entry.eventId === selected) ?? null
+  const item = pageItems.find((entry) => entry.eventId === selected) ?? null
   return (
     <Stack gap="sm">
       {filterControl}
       <List label={t('feed')}>
-        {visibleFeed.map((entry, idx) => {
+        {pageItems.map((entry, idx) => {
           const botName = bots ? resolveFeedBotName(entry, bots) : null
           return (
             <ListItem
-              key={`${entry.botProfileId ?? 'legacy'}:${entry.eventId}:${idx}`}
+              key={`${entry.botProfileId ?? 'legacy'}:${entry.eventId}:${pageStart + idx}`}
               title={t(
                 entry.event === 'dm'
                   ? 'dm'
@@ -753,6 +804,35 @@ function FeedList({ feed, bots }: { feed: FeedItem[]; bots?: readonly BotProfile
           )
         })}
       </List>
+      {totalPages > 1 ? (
+        <Row justify="between" align="center" gap="xs">
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={currentPage <= 1}
+            onPress={() => {
+              set(feedPage, Math.max(1, currentPage - 1))
+              set(replyTo, null)
+            }}
+          >
+            {t('feedPrevPage')}
+          </Button>
+          <Text muted size="xs">
+            {`${currentPage} / ${totalPages}`}
+          </Text>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={currentPage >= totalPages}
+            onPress={() => {
+              set(feedPage, Math.min(totalPages, currentPage + 1))
+              set(replyTo, null)
+            }}
+          >
+            {t('feedNextPage')}
+          </Button>
+        </Row>
+      ) : null}
       {item ? (
         <Stack gap="xs">
           <Textarea

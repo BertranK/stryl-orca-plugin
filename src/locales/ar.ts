@@ -185,5 +185,7 @@ export default {
   idleCloseFailed: "فشل تنظيف الجلسات الخاملة.",
   idleCloseLastCleaned: "أغلق آخر تنظيف {n} جلسة.",
   idleCloseLastNone: "لم يجد آخر تنظيف جلسات خاملة.",
-  idleCloseLastFailed: "فشل آخر تنظيف في {n} جلسة."
+  idleCloseLastFailed: "فشل آخر تنظيف في {n} جلسة.",
+  feedPrevPage: "السابق",
+  feedNextPage: "التالي"
 } satisfies Messages

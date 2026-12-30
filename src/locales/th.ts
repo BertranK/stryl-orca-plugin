@@ -185,5 +185,7 @@ export default {
   idleCloseFailed: "ล้างเซสชันที่ไม่ได้ใช้งานไม่สำเร็จ",
   idleCloseLastCleaned: "การล้างล่าสุดปิดไป {n} รายการ",
   idleCloseLastNone: "การล้างล่าสุดไม่พบเซสชันที่ว่าง",
-  idleCloseLastFailed: "การล้างล่าสุดล้มเหลว {n} รายการ"
+  idleCloseLastFailed: "การล้างล่าสุดล้มเหลว {n} รายการ",
+  feedPrevPage: "ก่อนหน้า",
+  feedNextPage: "ถัดไป"
 } satisfies Messages

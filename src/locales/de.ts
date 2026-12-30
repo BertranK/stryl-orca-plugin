@@ -185,5 +185,7 @@ export default {
   idleCloseFailed: "Bereinigung inaktiver Sitzungen fehlgeschlagen.",
   idleCloseLastCleaned: "Letzte Bereinigung: {n} Sitzung(en) geschlossen.",
   idleCloseLastNone: "Letzte Bereinigung: keine inaktiven Sitzungen.",
-  idleCloseLastFailed: "Letzte Bereinigung: {n} Sitzung(en) fehlgeschlagen."
+  idleCloseLastFailed: "Letzte Bereinigung: {n} Sitzung(en) fehlgeschlagen.",
+  feedPrevPage: "Zurück",
+  feedNextPage: "Weiter"
 } satisfies Messages

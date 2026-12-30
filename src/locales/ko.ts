@@ -185,5 +185,7 @@ export default {
   idleCloseFailed: "유휴 세션 정리에 실패했어요.",
   idleCloseLastCleaned: "최근 정리에서 {n}개 닫음.",
   idleCloseLastNone: "최근 정리에서 닫을 세션 없음.",
-  idleCloseLastFailed: "최근 정리에서 {n}개 실패."
+  idleCloseLastFailed: "최근 정리에서 {n}개 실패.",
+  feedPrevPage: "이전",
+  feedNextPage: "다음"
 } satisfies Messages

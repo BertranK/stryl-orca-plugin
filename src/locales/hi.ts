@@ -185,5 +185,7 @@ export default {
   idleCloseFailed: "निष्क्रिय सत्र साफ़ करने में विफल।",
   idleCloseLastCleaned: "पिछली सफ़ाई में {n} सत्र बंद हुए।",
   idleCloseLastNone: "पिछली सफ़ाई में कोई निष्क्रिय सत्र नहीं मिला।",
-  idleCloseLastFailed: "पिछली सफ़ाई में {n} सत्र विफल रहे।"
+  idleCloseLastFailed: "पिछली सफ़ाई में {n} सत्र विफल रहे।",
+  feedPrevPage: "पिछला",
+  feedNextPage: "अगला"
 } satisfies Messages

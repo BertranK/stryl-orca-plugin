@@ -185,5 +185,7 @@ export default {
   idleCloseFailed: "Gagal membersihkan sesi tidak aktif.",
   idleCloseLastCleaned: "Pembersihan terakhir menutup {n} sesi.",
   idleCloseLastNone: "Pembersihan terakhir tidak menemukan sesi diam.",
-  idleCloseLastFailed: "Pembersihan terakhir gagal pada {n} sesi."
+  idleCloseLastFailed: "Pembersihan terakhir gagal pada {n} sesi.",
+  feedPrevPage: "Sebelumnya",
+  feedNextPage: "Berikutnya"
 } satisfies Messages

@@ -484,5 +484,84 @@ export default defineCheck({
         ]
       }
     }
+  },
+  paginatedFeed: {
+    requests: {
+      getState: {
+        ...pending,
+        language: 'ko',
+        status: 'connected',
+        hasToken: true,
+        botDisplayName: 'Alpha Bot',
+        workspaceName: 'Alpha Team',
+        deviceAuth: null,
+        activeBotId: 'bot_alpha1234567890',
+        bots: [
+          {
+            id: 'bot_alpha1234567890',
+            label: 'Alpha Bot',
+            displayName: 'Alpha Bot',
+            botDisplayName: 'Alpha Bot',
+            workspaceName: 'Alpha Team',
+            avatarUrl: null,
+            enabled: true,
+            status: 'connected',
+            detail: null,
+            serverUrl: 'https://app.stryl.dev',
+            hasToken: true,
+            botUserId: 'U0ALPHA0001',
+            workspaceId: 'W0ALPHA',
+            autoForward: {
+              ...pending.autoForward,
+              mode: 'orca-bot',
+              orcaBotName: 'Stryl Manager',
+              reuseThreadSession: true
+            }
+          },
+          {
+            id: 'bot_beta12345678901',
+            label: 'Beta Ops',
+            displayName: 'Beta Ops',
+            botDisplayName: 'Beta Ops',
+            workspaceName: 'Beta Team',
+            avatarUrl: null,
+            enabled: true,
+            status: 'connected',
+            detail: null,
+            serverUrl: 'https://app.stryl.dev',
+            hasToken: true,
+            botUserId: 'U0BETA00002',
+            workspaceId: 'W0BETA',
+            autoForward: {
+              ...pending.autoForward,
+              mode: 'off',
+              reuseThreadSession: true
+            }
+          }
+        ],
+        feed: Array.from({ length: 7 }, (_, i) => ({
+          eventId: `ev-pg-${i + 1}`,
+          event: i % 2 === 0 ? 'mention' : 'dm',
+          workspaceId: i < 4 ? 'W0ALPHA' : 'W0BETA',
+          channelId: i % 2 === 0 ? 'C1' : 'D1',
+          messageId: `M-${i + 1}`,
+          ts: `1765756800.${String(100 - i).padStart(6, '0')}`,
+          threadTs: null,
+          senderId: `U${i + 1}`,
+          senderName: `User ${i + 1}`,
+          text: `Feed item ${i + 1}`,
+          botProfileId: i < 4 ? 'bot_alpha1234567890' : 'bot_beta12345678901',
+          botDisplayName: i < 4 ? 'Alpha Bot' : 'Beta Ops',
+          createdAt: '2026-12-29T00:00:00Z',
+          receivedAt: 1765756800000 - i * 1000
+        }))
+      },
+      listOrcaBots: {
+        ok: true,
+        bots: [
+          { name: 'Stryl Manager', agent: 'claude', paused: false, specialty: 'Main' }
+        ]
+      }
+    }
   }
 })

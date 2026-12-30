@@ -185,5 +185,7 @@ export default {
   idleCloseFailed: "Opruimen van inactieve sessies mislukt.",
   idleCloseLastCleaned: "Laatste opschoning: {n} sessie(s) gesloten.",
   idleCloseLastNone: "Laatste opschoning: geen inactieve sessies.",
-  idleCloseLastFailed: "Laatste opschoning: {n} mislukt."
+  idleCloseLastFailed: "Laatste opschoning: {n} mislukt.",
+  feedPrevPage: "Vorige",
+  feedNextPage: "Volgende"
 } satisfies Messages

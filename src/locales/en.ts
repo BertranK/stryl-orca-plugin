@@ -183,7 +183,9 @@ const en = {
   idleCloseFailed: "Idle session cleanup failed.",
   idleCloseLastCleaned: "Last cleanup closed {n} session(s).",
   idleCloseLastNone: "Last cleanup found no idle sessions.",
-  idleCloseLastFailed: "Last cleanup failed for {n} session(s)."
+  idleCloseLastFailed: "Last cleanup failed for {n} session(s).",
+  feedPrevPage: "Previous",
+  feedNextPage: "Next"
 }
 
 export type Messages = typeof en

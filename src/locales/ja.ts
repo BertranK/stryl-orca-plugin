@@ -185,5 +185,7 @@ export default {
   idleCloseFailed: "アイドルセッションの整理に失敗しました。",
   idleCloseLastCleaned: "前回の整理で {n} 件を閉じました。",
   idleCloseLastNone: "前回の整理では対象がありませんでした。",
-  idleCloseLastFailed: "前回の整理で {n} 件失敗しました。"
+  idleCloseLastFailed: "前回の整理で {n} 件失敗しました。",
+  feedPrevPage: "前へ",
+  feedNextPage: "次へ"
 } satisfies Messages

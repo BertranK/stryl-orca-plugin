@@ -185,5 +185,7 @@ export default {
   idleCloseFailed: "Échec du nettoyage des sessions inactives.",
   idleCloseLastCleaned: "Dernier nettoyage : {n} session(s) fermée(s).",
   idleCloseLastNone: "Dernier nettoyage : aucune session inactive.",
-  idleCloseLastFailed: "Dernier nettoyage : {n} échec(s)."
+  idleCloseLastFailed: "Dernier nettoyage : {n} échec(s).",
+  feedPrevPage: "Précédent",
+  feedNextPage: "Suivant"
 } satisfies Messages

@@ -185,5 +185,7 @@ export default {
   idleCloseFailed: "Dọn dẹp phiên không hoạt động thất bại.",
   idleCloseLastCleaned: "Lần dọn gần nhất đã đóng {n} phiên.",
   idleCloseLastNone: "Lần dọn gần nhất không có phiên nhàn rỗi.",
-  idleCloseLastFailed: "Lần dọn gần nhất thất bại {n} phiên."
+  idleCloseLastFailed: "Lần dọn gần nhất thất bại {n} phiên.",
+  feedPrevPage: "Trước",
+  feedNextPage: "Tiếp"
 } satisfies Messages
