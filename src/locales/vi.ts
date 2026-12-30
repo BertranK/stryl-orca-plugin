@@ -169,5 +169,21 @@ export default {
   onboardingPickOrcaBotHint: "Chọn trước một bot Orca cục bộ để điền sẵn hồ sơ và tự động gắn phản hồi. Bỏ chọn để thiết lập thủ công.",
   onboardingSelectedBotHint: "Tên và ảnh đại diện của {bot} sẽ được gợi ý trong Stryl, và tự động trả lời sẽ gắn ngay khi phê duyệt.",
   onboardingNoOrcaBotsFallback: "Không tìm thấy bot Orca cục bộ. Bạn vẫn có thể kết nối Stryl ngay bây giờ và cấu hình định tuyến thủ công sau.",
-  pendingBindingBot: "Tự động gắn với bot Orca cục bộ: {bot}"
+  pendingBindingBot: "Tự động gắn với bot Orca cục bộ: {bot}",
+  idleCloseTitle: "Dọn dẹp phiên không hoạt động",
+  idleCloseLabel: "Tự động đóng phiên không hoạt động",
+  idleClose1h: "1 giờ",
+  idleClose6hDefault: "6 giờ (mặc định)",
+  idleClose24h: "24 giờ",
+  idleClose72h: "72 giờ",
+  idleCloseOffHint: "Đã tắt tự động đóng. Các cuộc trò chuyện bot Orca được theo dõi sẽ mở cho đến khi bạn đóng thủ công.",
+  idleCloseActiveHint: "Đóng các cuộc trò chuyện Stryl nhàn rỗi sau {n} giờ ({tracked} đang theo dõi). Không bao giờ đóng phiên đang chạy hoặc đang chờ.",
+  idleCloseNowBtn: "Dọn dẹp phiên nhàn rỗi ngay",
+  idleCloseRunning: "Đang dọn dẹp…",
+  idleCloseCleanedNotice: "Đã đóng {n} phiên không hoạt động.",
+  idleCloseNoneNotice: "Không có phiên không hoạt động nào để đóng.",
+  idleCloseFailed: "Dọn dẹp phiên không hoạt động thất bại.",
+  idleCloseLastCleaned: "Lần dọn gần nhất đã đóng {n} phiên.",
+  idleCloseLastNone: "Lần dọn gần nhất không có phiên nhàn rỗi.",
+  idleCloseLastFailed: "Lần dọn gần nhất thất bại {n} phiên."
 } satisfies Messages

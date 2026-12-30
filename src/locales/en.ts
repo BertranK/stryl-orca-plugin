@@ -167,7 +167,23 @@ const en = {
   onboardingPickOrcaBotHint: "Select a local Orca bot first to pre-fill its profile and auto-bind replies. Leave unselected for manual setup.",
   onboardingSelectedBotHint: "{bot}'s name and avatar will be suggested in Stryl, and auto-reply will bind immediately on approval.",
   onboardingNoOrcaBotsFallback: "No local Orca bots found. You can still connect to Stryl now and configure routing manually later.",
-  pendingBindingBot: "Auto-binding to local Orca bot: {bot}"
+  pendingBindingBot: "Auto-binding to local Orca bot: {bot}",
+  idleCloseTitle: "Idle session cleanup",
+  idleCloseLabel: "Auto-close idle sessions",
+  idleClose1h: "1 hour",
+  idleClose6hDefault: "6 hours (default)",
+  idleClose24h: "24 hours",
+  idleClose72h: "72 hours",
+  idleCloseOffHint: "Auto-close is disabled. Tracked Orca bot chats stay open until closed manually.",
+  idleCloseActiveHint: "Closes idle Stryl chats after {n}h ({tracked} tracked). Active or queued chats are never closed.",
+  idleCloseNowBtn: "Clean up idle sessions now",
+  idleCloseRunning: "Cleaning up…",
+  idleCloseCleanedNotice: "Closed {n} idle session(s).",
+  idleCloseNoneNotice: "No idle sessions to close.",
+  idleCloseFailed: "Idle session cleanup failed.",
+  idleCloseLastCleaned: "Last cleanup closed {n} session(s).",
+  idleCloseLastNone: "Last cleanup found no idle sessions.",
+  idleCloseLastFailed: "Last cleanup failed for {n} session(s)."
 }
 
 export type Messages = typeof en

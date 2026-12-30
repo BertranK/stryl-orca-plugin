@@ -184,12 +184,12 @@ test('Connect with Stryl opens the approval page in the same press, can reopen a
   }
   await view.post('stateChanged', baseState({
     status: 'connected',
-    botDisplayName: 'Stryl Manager',
+    botDisplayName: 'Studio Manager',
     botUsername: 'helper',
     workspaceName: 'Alpha',
     workspaceId: 'W0123456789'
   }))
-  assert.ok(view.find({ text: 'Stryl Manager · Alpha' }))
+  assert.ok(view.find({ text: 'Studio Manager · Alpha' }))
   assert.equal(view.find({ text: /@helper/ }), null)
   assert.equal(view.find({ text: /W0123456789/ }), null)
   await view.post('stateChanged', baseState({
@@ -586,7 +586,7 @@ test('collapsed channel filter hides raw channel IDs behind count summary and fe
       getState: () =>
         baseState({
           status: 'connected',
-          botDisplayName: 'Stryl 매니저',
+          botDisplayName: '중립 매니저',
           workspaceName: 'Alpha',
           autoForward: bridge({ mode: 'agent', channels: ['C0123456789', 'C0987654321'] }),
           feed: [
@@ -599,7 +599,7 @@ test('collapsed channel filter hides raw channel IDs behind count summary and fe
               threadTs: null,
               senderId: 'U0123456789',
               senderName: 'U0123456789',
-              text: '@Stryl 매니저 안녕하세요',
+              text: '@중립 매니저 안녕하세요',
               createdAt: '2026-12-18T00:00:00Z',
               receivedAt: 1
             }
@@ -608,7 +608,7 @@ test('collapsed channel filter hides raw channel IDs behind count summary and fe
     }
   })
   const view = await mount(panel, { host })
-  assert.ok(view.find({ text: 'Stryl 매니저 · Alpha' }))
+  assert.ok(view.find({ text: '중립 매니저 · Alpha' }))
   const channelCollapsible = view.find({ type: 'Collapsible', text: /Channel filter/ })
   assert.ok(channelCollapsible)
   assert.equal(channelCollapsible?.props.description, 'Limited to 2 channel(s)')
@@ -618,7 +618,7 @@ test('collapsed channel filter hides raw channel IDs behind count summary and fe
   const feedItem = view.find({ type: 'ListItem', text: /@mention from Unknown user/ })
   assert.ok(feedItem)
   assert.equal(feedItem?.props.title, '@mention from Unknown user')
-  assert.equal(feedItem?.props.description, '@Stryl 매니저 안녕하세요')
+  assert.equal(feedItem?.props.description, '@중립 매니저 안녕하세요')
 
   await view.toggle({ type: 'Collapsible', text: /Channel filter/ })
   assert.equal(view.valueOf({ label: 'Only these channels' }), 'C0123456789, C0987654321')
@@ -670,7 +670,7 @@ test('orca-bot mode is first, loads local bots, saves selection without typing, 
         return {
           ok: true,
           bots: [
-            { name: 'Stryl Manager', agent: 'claude', paused: false, specialty: 'Main' },
+            { name: 'Studio Manager', agent: 'claude', paused: false, specialty: 'Main' },
             { name: 'Ops Bot', agent: 'codex', paused: true, specialty: null }
           ]
         }
@@ -688,7 +688,7 @@ test('orca-bot mode is first, loads local bots, saves selection without typing, 
               status: 'pending',
               target: 'orca-bot',
               eventId: 'ev-tr-1',
-              detail: 'Waiting for Orca bot reply… · Stryl Manager'
+              detail: 'Waiting for Orca bot reply… · Studio Manager'
             }
           })
         }
@@ -708,8 +708,8 @@ test('orca-bot mode is first, loads local bots, saves selection without typing, 
   assert.ok(view.find({ label: 'Orca bot' }))
   await view.press({ text: 'Refresh bots' })
   assert.ok(listCalls >= 2)
-  await view.select({ label: 'Orca bot' }, 'Stryl Manager')
-  assert.deepEqual(saved, [{ orcaBotName: 'Stryl Manager' }])
+  await view.select({ label: 'Orca bot' }, 'Studio Manager')
+  assert.deepEqual(saved, [{ orcaBotName: 'Studio Manager' }])
   assert.ok(view.find({ text: /Waiting for Orca bot reply/ }))
   assert.ok(view.find({ text: /Thread reply from Ada/ }))
 
@@ -730,7 +730,7 @@ test('orca-bot mode is first, loads local bots, saves selection without typing, 
 
 test('webhook mode supports one-click automation provisioning, Copy URL guide, fallback callout, and secret hygiene', async () => {
   let state = baseState({
-    autoForward: bridge({ mode: 'webhook', orcaBotName: 'Stryl Manager', hasWebhookUrl: false, webhookAutomation: null })
+    autoForward: bridge({ mode: 'webhook', orcaBotName: 'Studio Manager', hasWebhookUrl: false, webhookAutomation: null })
   })
   let failNext = false
   const host = mockHost({
@@ -738,7 +738,7 @@ test('webhook mode supports one-click automation provisioning, Copy URL guide, f
       getState: () => state,
       listOrcaBots: () => ({
         ok: true,
-        bots: [{ name: 'Stryl Manager', agent: 'claude', paused: false, specialty: 'Main' }]
+        bots: [{ name: 'Studio Manager', agent: 'claude', paused: false, specialty: 'Main' }]
       }),
       provisionWebhookAutomation: (input) => {
         if (failNext) {
@@ -746,7 +746,7 @@ test('webhook mode supports one-click automation provisioning, Copy URL guide, f
           return { ok: false, errorCode: 'cli_not_found', error: 'Orca CLI was not found on this machine.' }
         }
         const automation = {
-          botName: input?.botName ?? 'Stryl Manager',
+          botName: input?.botName ?? 'Studio Manager',
           automationId: 'auto_1',
           hookId: 'hook_1',
           automationName: 'Stryl Bot (Alpha)',
@@ -800,7 +800,7 @@ test('orca-bot mode warns on overlapping live webhook automations and renders mi
           status: 'connected',
           autoForward: bridge({
             mode: 'orca-bot',
-            orcaBotName: 'Stryl Manager',
+            orcaBotName: 'Studio Manager',
             overlappingWebhooks: [
               {
                 hookId: 'wh_overlap_1',
@@ -828,7 +828,7 @@ test('orca-bot mode warns on overlapping live webhook automations and renders mi
         }),
       listOrcaBots: () => ({
         ok: true,
-        bots: [{ name: 'Stryl Manager', agent: 'claude', paused: false, specialty: null }]
+        bots: [{ name: 'Studio Manager', agent: 'claude', paused: false, specialty: null }]
       })
     }
   })
@@ -845,7 +845,7 @@ test('orca-bot mode warns on overlapping live webhook automations and renders mi
     'stateChanged',
     baseState({
       status: 'connected',
-      autoForward: bridge({ mode: 'orca-bot', orcaBotName: 'Stryl Manager', overlappingWebhooks: [] })
+      autoForward: bridge({ mode: 'orca-bot', orcaBotName: 'Studio Manager', overlappingWebhooks: [] })
     })
   )
   assert.equal(view.find({ text: /Overlapping webhook automation detected/ }), null)
@@ -857,7 +857,7 @@ test('orca-bot mode warns on overlapping live webhook automations and renders mi
       status: 'connected',
       autoForward: bridge({
         mode: 'webhook',
-        orcaBotName: 'Stryl Manager',
+        orcaBotName: 'Studio Manager',
         overlappingWebhooks: [
           { hookId: 'wh_1', automationId: 'auto_1', automationName: 'Overlap', state: 'live' }
         ]
@@ -871,7 +871,7 @@ test('orca-bot mode warns on overlapping live webhook automations and renders mi
 
 test('switching between orca-bot and webhook preserves orcaBotName and changing bot clears provision error', async () => {
   let state = baseState({
-    autoForward: bridge({ mode: 'orca-bot', orcaBotName: 'Stryl Manager', hasWebhookUrl: false, webhookAutomation: null })
+    autoForward: bridge({ mode: 'orca-bot', orcaBotName: 'Studio Manager', hasWebhookUrl: false, webhookAutomation: null })
   })
   const saved: unknown[] = []
   const host = mockHost({
@@ -880,7 +880,7 @@ test('switching between orca-bot and webhook preserves orcaBotName and changing 
       listOrcaBots: () => ({
         ok: true,
         bots: [
-          { name: 'Stryl Manager', agent: 'claude', paused: false, specialty: 'Main' },
+          { name: 'Studio Manager', agent: 'claude', paused: false, specialty: 'Main' },
           { name: 'Ops Bot', agent: 'codex', paused: false, specialty: 'Ops' }
         ]
       }),
@@ -905,9 +905,9 @@ test('switching between orca-bot and webhook preserves orcaBotName and changing 
   })
 
   const view = await mount(panel, { host })
-  assert.equal(view.valueOf({ label: 'Orca bot' }), 'Stryl Manager')
+  assert.equal(view.valueOf({ label: 'Orca bot' }), 'Studio Manager')
   await view.select({ label: 'Auto-forward mode' }, 'webhook')
-  assert.equal(view.valueOf({ label: 'Orca bot' }), 'Stryl Manager')
+  assert.equal(view.valueOf({ label: 'Orca bot' }), 'Studio Manager')
 
   await view.press({ text: 'Set up webhook automation' })
   assert.ok(view.find({ text: /Provision failed for current bot/ }))
@@ -950,7 +950,7 @@ test('multi-bot panel renders avatars, status/overlap badges, toggle, settings, 
         workspaceId: 'W0ALPHA',
         autoForward: bridge({
           mode: 'orca-bot',
-          orcaBotName: 'Stryl Manager',
+          orcaBotName: 'Studio Manager',
           reuseThreadSession: true,
           overlappingWebhooks: [
             { hookId: 'wh_1', automationId: 'auto_1', automationName: 'Overlap Hook', state: 'live' }
@@ -1014,7 +1014,7 @@ test('multi-bot panel renders avatars, status/overlap badges, toggle, settings, 
       getState: () => state,
       listOrcaBots: () => ({
         ok: true,
-        bots: [{ id: 'ob-1', name: 'Stryl Manager', agent: 'claude', paused: false, specialty: null }]
+        bots: [{ id: 'ob-1', name: 'Studio Manager', agent: 'claude', paused: false, specialty: null }]
       }),
       toggleBotEnabled: (input) => {
         calls.push({ name: 'toggleBotEnabled', input })
@@ -1132,7 +1132,7 @@ test('multi-bot panel displays denied, expired, and error feedback during reauth
     hasToken: true,
     botUserId: 'U0ALPHA0001',
     workspaceId: 'W0ALPHA',
-    autoForward: bridge({ mode: 'orca-bot', orcaBotName: 'Stryl Manager', reuseThreadSession: true })
+    autoForward: bridge({ mode: 'orca-bot', orcaBotName: 'Studio Manager', reuseThreadSession: true })
   }
   let state = baseState({
     language: 'en',
@@ -1186,7 +1186,7 @@ test('multi-bot panel displays denied, expired, and error feedback during reauth
   await view.unmount()
 })
 
-test('multi-bot panel closes Add bot drawer after device-auth adds 2nd bot (캐드봇, orcaBotName empty) and renders settings safely', async () => {
+test('multi-bot panel closes Add bot drawer after device-auth adds 2nd bot (중립 테스트봇, orcaBotName empty) and renders settings safely', async () => {
   const alpha = {
     id: 'bot_alpha1234567890',
     label: 'Alpha Bot',
@@ -1201,13 +1201,13 @@ test('multi-bot panel closes Add bot drawer after device-auth adds 2nd bot (캐�
     hasToken: true,
     botUserId: 'U0ALPHA0001',
     workspaceId: 'W0ALPHA',
-    autoForward: bridge({ mode: 'orca-bot', orcaBotName: 'Stryl Manager', reuseThreadSession: true })
+    autoForward: bridge({ mode: 'orca-bot', orcaBotName: 'Studio Manager', reuseThreadSession: true })
   }
   const cadBot = {
     id: 'bot_7d9ef83b362f4ac3',
     label: '',
-    displayName: '캐드봇',
-    botDisplayName: '캐드봇',
+    displayName: '중립 테스트봇',
+    botDisplayName: '중립 테스트봇',
     workspaceName: 'CAD WS',
     avatarUrl: null,
     enabled: true,
@@ -1233,7 +1233,7 @@ test('multi-bot panel closes Add bot drawer after device-auth adds 2nd bot (캐�
         listForces.push(input?.force)
         return {
           ok: true,
-          bots: [{ id: 'ob-1', name: 'Stryl Manager', agent: 'claude', paused: false, specialty: null }]
+          bots: [{ id: 'ob-1', name: 'Studio Manager', agent: 'claude', paused: false, specialty: null }]
         }
       },
       startDeviceAuth: () => {
@@ -1272,8 +1272,8 @@ test('multi-bot panel closes Add bot drawer after device-auth adds 2nd bot (캐�
 
   // Add bot drawer closes automatically on completion and new bot renders with Korean initials.
   assert.equal(view.find({ text: 'Add a Stryl bot' }), null)
-  assert.ok(view.find({ text: '캐드봇' }))
-  assert.ok(view.find({ text: '캐드' }))
+  assert.ok(view.find({ text: '중립 테스트봇' }))
+  assert.ok(view.find({ text: '중테' }))
 
   // Opening Settings on the 2nd bot with orcaBotName="" renders Select safely with needOrcaBot hint.
   const settingsButtons = view.findAll({ type: 'Button', text: 'Settings' })
@@ -1585,4 +1585,109 @@ test('add-bot drawer marks already-linked Orca bots, warns on duplicate selectio
   assert.ok(view.find({ type: 'Button', text: 'Connect with Stryl' }))
   assert.deepEqual(view.errors, [])
   await view.unmount()
+})
+
+test('idle session cleanup card renders in multi-bot and legacy views, saves timeout, disables cleanup at Off, and runs manual cleanup', async () => {
+  const savedHours: unknown[] = []
+  let cleanupCalls = 0
+  let state: BotState = baseState({
+    language: 'en',
+    idleCloseHours: 6,
+    idleSessions: {
+      idleCloseHours: 6,
+      trackedCount: 3,
+      running: false,
+      lastCleanup: null
+    },
+    activeBotId: 'bot_idle_1',
+    bots: [
+      {
+        id: 'bot_idle_1',
+        label: 'Main Bot',
+        displayName: 'Main Bot',
+        botDisplayName: 'Main Bot',
+        workspaceName: 'Alpha',
+        avatarUrl: null,
+        enabled: true,
+        status: 'connected',
+        detail: null,
+        serverUrl: 'https://app.stryl.dev',
+        hasToken: true,
+        botUserId: 'U_BOT',
+        workspaceId: 'W_1',
+        autoForward: bridge({ mode: 'orca-bot', orcaBotName: 'Studio Manager', reuseThreadSession: true })
+      }
+    ]
+  })
+  const host = mockHost({
+    requests: {
+      getState: () => state,
+      listOrcaBots: () => ({ ok: true, bots: [{ name: 'Studio Manager', agent: 'claude', paused: false, specialty: null }] }),
+      saveIdleCloseHours: ({ idleCloseHours }) => {
+        savedHours.push(idleCloseHours)
+        const hours = Number(idleCloseHours) as 0 | 1 | 6 | 24 | 72
+        state = {
+          ...state,
+          idleCloseHours: hours,
+          idleSessions: { ...state.idleSessions!, idleCloseHours: hours }
+        }
+        return { ok: true }
+      },
+      cleanupIdleSessions: () => {
+        cleanupCalls += 1
+        state = {
+          ...state,
+          idleSessions: {
+            ...state.idleSessions!,
+            trackedCount: 1,
+            lastCleanup: {
+              at: Date.now(),
+              manual: true,
+              scanned: 3,
+              closed: 2,
+              alreadyClosed: 0,
+              skippedActive: 0,
+              skippedRecent: 1,
+              failed: 0
+            }
+          }
+        }
+        return { ok: true, summary: state.idleSessions!.lastCleanup! }
+      }
+    }
+  })
+
+  const view = await mount(panel, { host })
+  assert.ok(view.find({ label: 'Idle session cleanup' }))
+  assert.ok(view.find({ text: /Closes idle Stryl chats after 6h \(3 tracked\)/ }))
+
+  await view.press({ text: 'Clean up idle sessions now' })
+  assert.equal(cleanupCalls, 1)
+  assert.ok(view.find({ text: 'Closed 2 idle session(s).' }))
+  assert.ok(view.find({ text: /Last cleanup closed 2 session\(s\)\./ }))
+
+  await view.select({ label: 'Auto-close idle sessions' }, '0')
+  assert.deepEqual(savedHours, [0])
+  assert.ok(view.find({ text: /Auto-close is disabled/ }))
+  const cleanBtn = view.find({ type: 'Button', text: 'Clean up idle sessions now' })
+  assert.equal(cleanBtn?.props.disabled, true)
+  await view.unmount()
+
+  // Legacy single-bot view renders Korean idle session controls too.
+  const koLegacyHost = mockHost({
+    requests: {
+      getState: () =>
+        baseState({
+          language: 'ko',
+          idleCloseHours: 24,
+          idleSessions: { idleCloseHours: 24, trackedCount: 2, running: false, lastCleanup: null }
+        })
+    }
+  })
+  const koView = await mount(panel, { host: koLegacyHost })
+  assert.ok(koView.find({ label: '유휴 세션 정리' }))
+  assert.ok(koView.find({ text: /24시간 동안 유휴 상태인 Stryl 세션을 자동으로 닫아요 \(추적 중 2개\)/ }))
+  assert.ok(koView.find({ type: 'Button', text: '유휴 세션 지금 정리' }))
+  assert.deepEqual(koView.errors, [])
+  await koView.unmount()
 })

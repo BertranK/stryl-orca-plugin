@@ -169,5 +169,21 @@ export default {
   onboardingPickOrcaBotHint: "先选择本地 Orca 机器人可自动填充资料并在授权后立即绑定自动回复。留空可进行手动设置。",
   onboardingSelectedBotHint: "将在 Stryl 授权页面推荐 {bot} 的名称和头像，并在批准后立即绑定自动回复。",
   onboardingNoOrcaBotsFallback: "未找到本地 Orca 机器人。你仍可先连接到 Stryl，稍后再手动配置路由。",
-  pendingBindingBot: "批准后将自动绑定本地 Orca 机器人：{bot}"
+  pendingBindingBot: "批准后将自动绑定本地 Orca 机器人：{bot}",
+  idleCloseTitle: "空闲会话清理",
+  idleCloseLabel: "自动关闭空闲会话",
+  idleClose1h: "1 小时",
+  idleClose6hDefault: "6 小时（默认）",
+  idleClose24h: "24 小时",
+  idleClose72h: "72 小时",
+  idleCloseOffHint: "已禁用自动关闭。已跟踪的 Orca 机器人会话将保持打开，直到手动关闭。",
+  idleCloseActiveHint: "自动关闭空闲超过 {n} 小时的 Stryl 会话（当前跟踪 {tracked} 个）。正在运行或等待中的会话不会被关闭。",
+  idleCloseNowBtn: "立即清理空闲会话",
+  idleCloseRunning: "正在清理…",
+  idleCloseCleanedNotice: "已关闭 {n} 个空闲会话。",
+  idleCloseNoneNotice: "没有需要关闭的空闲会话。",
+  idleCloseFailed: "清理空闲会话失败。",
+  idleCloseLastCleaned: "上次清理关闭了 {n} 个会话。",
+  idleCloseLastNone: "上次清理未发现空闲会话。",
+  idleCloseLastFailed: "上次清理有 {n} 个会话失败。"
 } satisfies Messages

@@ -23,12 +23,14 @@ import {
   AUTO_FORWARD_MODES,
   AUTO_AGENT,
   BIDI_CONTROL_PATTERN,
+  DEFAULT_IDLE_CLOSE_HOURS,
   FALLBACK_AGENT_KIND,
   isAgentSelectionKind,
   isRawUserId,
   isSafeId,
   isValidOrcaBotName,
   parseChannelList,
+  parseIdleCloseHours,
   parseServerUrl,
   parseWebhookUrl,
   redact,
@@ -41,15 +43,19 @@ import {
   sanitizeMessageTs,
   toAgentKind,
   toAutoForwardMode,
+  toIdleCloseHours,
   type AgentKind,
   type AgentSelectionKind,
-  type AutoForwardMode
+  type AutoForwardMode,
+  type IdleCloseHours
 } from './config'
 import {
   OrcaBotBridge,
-  type ExecWithStdinRunner
+  type ExecWithStdinRunner,
+  type IdleCloseTimers
 } from './orcaBotBridge'
 import { resolveLocalOrcaBotMeta, resolveWorkspaceDefaultAgent, type WorkspaceContextLike } from './orcaBotMeta'
+import { fetchRecentContext } from './recentContext'
 import {
   AUTO_FORWARD_PER_MINUTE,
   DEFAULT_DEVICE_AUTH_EXPIRES_IN_SECONDS,
@@ -77,6 +83,7 @@ import {
   type BotProfileState,
   type BotReady,
   type BotState,
+  type CleanupIdleSessionsResult,
   type ConnectionStatus,
   type DeviceAuthStartInput,
   type DeviceAuthStartResult,
@@ -146,6 +153,9 @@ export interface Dependencies {
   orcaBotRetryDelayMs?: number
   orcaBotCoalesceDebounceMs?: number
   orcaBotMaxConcurrentTurns?: number
+  orcaBotIdleCloseCheckIntervalMs?: number
+  orcaBotIdleCloseStartupDelayMs?: number
+  orcaBotIdleCloseTimers?: IdleCloseTimers
   typingKeepaliveMs?: number
   webhookProvisionExec?: ExecWithStdinRunner
   localBotsDir?: string | null
@@ -178,7 +188,7 @@ export function setDependencies(next: Partial<Dependencies> | null): void {
   overrides = next
 }
 
-export const CLIENT_VERSION = '0.6.3'
+export const CLIENT_VERSION = '0.6.4'
 export const DEFAULT_HEARTBEAT_MS = 25_000
 export const BACKOFF_BASE_MS = 1_000
 export const BACKOFF_MAX_MS = 60_000
@@ -629,6 +639,7 @@ interface GlobalSettings {
   agentWorkspaceId: string
   agentKind: AgentSelectionKind
   autoForwardChannels: string
+  idleCloseHours: IdleCloseHours
 }
 
 interface DeviceSession {
@@ -1272,6 +1283,22 @@ class BotInstance {
       allowLegacyFallback: this.profile.legacyMirror === true,
       item,
       replyThreadTs,
+      loadRecentContext: async (batchItems, signal) => {
+        const activeToken = (await this.token()) ?? token
+        if (!activeToken) return null
+        return fetchRecentContext({
+          serverUrl: this.profile.serverUrl,
+          botToken: activeToken,
+          botUserId: this.botUserId,
+          batchItems,
+          replyThreadTs,
+          signal,
+          fetch: this.host.deps.fetch,
+          setTimeout: this.host.deps.setTimeout,
+          clearTimeout: this.host.deps.clearTimeout,
+          log: (message) => this.host.log(`[${this.profile.id}] ${message}`, activeToken)
+        })
+      },
       canStartTurn: (batchItems) => {
         if (this.takeForwardSlot(this.host.deps.now())) return true
         const primary = batchItems[batchItems.length - 1] ?? item
@@ -2119,6 +2146,7 @@ class StrylMultiBotManager {
 
   private hostLocale = ''
   private language: Language = 'auto'
+  private idleCloseHours: IdleCloseHours = DEFAULT_IDLE_CLOSE_HOURS
   private draftStatus: ConnectionStatus = 'not_configured'
   private draftDetail: MessageKey | null = null
   private cachedLegacyWebhookUrl: string | null = null
@@ -2141,7 +2169,10 @@ class StrylMultiBotManager {
       pollSliceMs: this.deps.orcaBotPollSliceMs,
       retryDelayMs: this.deps.orcaBotRetryDelayMs,
       coalesceDebounceMs: this.deps.orcaBotCoalesceDebounceMs,
-      maxConcurrentTurns: this.deps.orcaBotMaxConcurrentTurns
+      maxConcurrentTurns: this.deps.orcaBotMaxConcurrentTurns,
+      idleCloseCheckIntervalMs: this.deps.orcaBotIdleCloseCheckIntervalMs,
+      idleCloseStartupDelayMs: this.deps.orcaBotIdleCloseStartupDelayMs,
+      idleCloseTimers: this.deps.orcaBotIdleCloseTimers
     })
     this.webhookProvisioner = new WebhookProvisioner({
       storage: this.orca.storage,
@@ -2204,6 +2235,8 @@ class StrylMultiBotManager {
   async globalSettings(): Promise<GlobalSettings> {
     const all = (await this.orca.settings.get().catch(() => ({ serverUrl: '' }))) as Record<string, unknown>
     const language = isLanguage(all.language) ? all.language : 'auto'
+    const idleCloseHours = toIdleCloseHours(all.idleCloseHours)
+    this.idleCloseHours = idleCloseHours
     if (language !== this.language) {
       this.language = language
       this.updateStatusBar()
@@ -2217,7 +2250,8 @@ class StrylMultiBotManager {
       orcaBotName: typeof all.orcaBotName === 'string' ? all.orcaBotName.trim() : '',
       agentWorkspaceId: typeof all.agentWorkspaceId === 'string' ? all.agentWorkspaceId.trim() : '',
       agentKind: toAgentKind(all.agentKind),
-      autoForwardChannels: typeof all.autoForwardChannels === 'string' ? all.autoForwardChannels : ''
+      autoForwardChannels: typeof all.autoForwardChannels === 'string' ? all.autoForwardChannels : '',
+      idleCloseHours
     }
   }
 
@@ -2262,6 +2296,8 @@ class StrylMultiBotManager {
       if (isLanguage(rawSettings.language)) {
         this.language = rawSettings.language
       }
+      this.idleCloseHours = toIdleCloseHours(rawSettings.idleCloseHours)
+      await this.orcaBotBridge.ensureLoaded()
       const legacyWebhook = await this.orca.secrets.get(WEBHOOK_SECRET_KEY).catch(() => null)
       this.cachedLegacyWebhookUrl =
         typeof legacyWebhook === 'string' && legacyWebhook.trim() ? legacyWebhook.trim() : null
@@ -2726,6 +2762,8 @@ class StrylMultiBotManager {
         workspaceId: activeBot.workspaceId,
         feed: this.feed,
         autoForward: activeBot.autoForward,
+        idleCloseHours: settings.idleCloseHours,
+        idleSessions: this.orcaBotBridge.getIdleSessionSnapshot(settings.idleCloseHours),
         bots,
         activeBotId: activeBot.id
       }
@@ -2779,6 +2817,8 @@ class StrylMultiBotManager {
         dropped: 0,
         last: null
       },
+      idleCloseHours: settings.idleCloseHours,
+      idleSessions: this.orcaBotBridge.getIdleSessionSnapshot(settings.idleCloseHours),
       bots: [],
       activeBotId: null
     }
@@ -2885,6 +2925,33 @@ class StrylMultiBotManager {
     this.updateStatusBar()
     await this.publish()
     return { ok: true }
+  }
+
+  async saveIdleCloseHours(raw: unknown): Promise<ActionResult> {
+    await this.ensureInitialized()
+    const parsed = parseIdleCloseHours(raw)
+    if (parsed === null) return { ok: false, error: `${this.t('idleCloseLabel')}: ${this.t('invalid')}` }
+    await this.orca.settings.set('idleCloseHours', String(parsed))
+    this.idleCloseHours = parsed
+    this.orcaBotBridge.refreshIdleCloseScheduler()
+    await this.publish()
+    return { ok: true }
+  }
+
+  async cleanupIdleSessions(input?: { botId?: unknown }): Promise<CleanupIdleSessionsResult> {
+    await this.ensureInitialized()
+    const botId = typeof input?.botId === 'string' && input.botId.trim() ? input.botId.trim() : undefined
+    if (botId && !this.profiles.some((p) => p.id === botId)) {
+      return { ok: false, error: this.t('botNotFound') }
+    }
+    const settings = await this.globalSettings()
+    const summary = await this.orcaBotBridge.cleanupIdleSessions({
+      idleCloseHours: settings.idleCloseHours,
+      manual: true,
+      ...(botId ? { botProfileId: botId } : {})
+    })
+    await this.publish()
+    return { ok: true, summary }
   }
 
   private endAuth(next: DeviceAuthState | null = null): void {
@@ -3969,6 +4036,12 @@ class StrylMultiBotManager {
       await this.publish()
       return
     }
+    if (key === 'idleCloseHours') {
+      this.idleCloseHours = toIdleCloseHours(raw.idleCloseHours)
+      this.orcaBotBridge.refreshIdleCloseScheduler()
+      await this.publish()
+      return
+    }
     const mirror = this.profiles.find((p) => p.legacyMirror === true)
     const mirrorInstance = mirror ? this.instances.get(mirror.id) : undefined
     if (key === 'serverUrl') {
@@ -4051,6 +4124,14 @@ class StrylMultiBotManager {
   async start(): Promise<void> {
     await this.ensureInitialized()
     const settings = await this.globalSettings()
+    this.orcaBotBridge.startIdleCloseScheduler({
+      getIdleCloseHours: () => this.idleCloseHours,
+      onCleanupCompleted: (summary) => {
+        if (!this.stopped && (summary.closed > 0 || summary.alreadyClosed > 0 || summary.failed > 0)) {
+          void this.publish()
+        }
+      }
+    })
     if (this.profiles.length === 0) {
       this.draftStatus = 'not_configured'
       this.draftDetail = null
@@ -4120,6 +4201,8 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.panels.handle('reconnectBot', (input) => manager.reconnectBot(input))
   orca.panels.handle('deleteBot', (input) => manager.deleteBot(input))
   orca.panels.handle('selectBot', (input) => manager.selectBot(input))
+  orca.panels.handle('saveIdleCloseHours', (input) => manager.saveIdleCloseHours(input?.idleCloseHours))
+  orca.panels.handle('cleanupIdleSessions', (input) => manager.cleanupIdleSessions(input))
 
   orca.commands.register('stryl-bot.openPanel', () => manager.summary())
   orca.commands.register('stryl-bot.connect', async () => {

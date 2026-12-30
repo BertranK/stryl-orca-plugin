@@ -169,5 +169,21 @@ export default {
   onboardingPickOrcaBotHint: "Спочатку виберіть локального бота Orca, щоб підставити профіль і одразу прив'язати автовідповіді. Залиште порожнім для ручного налаштування.",
   onboardingSelectedBotHint: "Ім'я та аватар {bot} будуть запропоновані у Stryl, а автовідповідь прив'яжеться одразу після схвалення.",
   onboardingNoOrcaBotsFallback: "Локальних ботів Orca не знайдено. Ви все одно можете підключитися до Stryl зараз і налаштувати маршрутизацію вручну пізніше.",
-  pendingBindingBot: "Автоприв'язка до локального бота Orca: {bot}"
+  pendingBindingBot: "Автоприв'язка до локального бота Orca: {bot}",
+  idleCloseTitle: "Очищення неактивних сесій",
+  idleCloseLabel: "Автозакриття неактивних сесій",
+  idleClose1h: "1 година",
+  idleClose6hDefault: "6 годин (типово)",
+  idleClose24h: "24 години",
+  idleClose72h: "72 години",
+  idleCloseOffHint: "Автозакриття вимкнено. Відстежувані чати ботів Orca залишаються відкритими до ручного закриття.",
+  idleCloseActiveHint: "Закриває неактивні чати Stryl через {n} год (відстежується: {tracked}). Активні або очікувані чати ніколи не закриваються.",
+  idleCloseNowBtn: "Очистити неактивні сесії зараз",
+  idleCloseRunning: "Очищення…",
+  idleCloseCleanedNotice: "Закрито неактивних сесій: {n}.",
+  idleCloseNoneNotice: "Немає неактивних сесій для закриття.",
+  idleCloseFailed: "Не вдалося очистити неактивні сесії.",
+  idleCloseLastCleaned: "Останнє очищення: закрито {n}.",
+  idleCloseLastNone: "Останнє очищення: неактивних сесій немає.",
+  idleCloseLastFailed: "Останнє очищення: помилок {n}."
 } satisfies Messages

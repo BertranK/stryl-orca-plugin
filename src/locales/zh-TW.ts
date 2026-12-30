@@ -169,5 +169,21 @@ export default {
   onboardingPickOrcaBotHint: "先選擇本機 Orca 機器人即可自動帶入資料並在核准後立即綁定自動回覆。留空可進行手動設定。",
   onboardingSelectedBotHint: "將在 Stryl 核准頁面帶入 {bot} 的名稱與頭像，並在核准後立即綁定自動回覆。",
   onboardingNoOrcaBotsFallback: "找不到本機 Orca 機器人。你仍可先連線至 Stryl，稍後再手動設定轉送。",
-  pendingBindingBot: "核准後將自動綁定本機 Orca 機器人：{bot}"
+  pendingBindingBot: "核准後將自動綁定本機 Orca 機器人：{bot}",
+  idleCloseTitle: "閒置工作階段清理",
+  idleCloseLabel: "自動關閉閒置工作階段",
+  idleClose1h: "1 小時",
+  idleClose6hDefault: "6 小時（預設）",
+  idleClose24h: "24 小時",
+  idleClose72h: "72 小時",
+  idleCloseOffHint: "已停用自動關閉。已追蹤的 Orca 機器人對話將保持開啟，直到手動關閉。",
+  idleCloseActiveHint: "自動關閉閒置超過 {n} 小時的 Stryl 對話（目前追蹤 {tracked} 個）。執行中或等待中的對話不會被關閉。",
+  idleCloseNowBtn: "立即清理閒置工作階段",
+  idleCloseRunning: "正在清理…",
+  idleCloseCleanedNotice: "已關閉 {n} 個閒置工作階段。",
+  idleCloseNoneNotice: "沒有需要關閉的閒置工作階段。",
+  idleCloseFailed: "清理閒置工作階段失敗。",
+  idleCloseLastCleaned: "上次清理關閉了 {n} 個工作階段。",
+  idleCloseLastNone: "上次清理未發現閒置工作階段。",
+  idleCloseLastFailed: "上次清理有 {n} 個工作階段失敗。"
 } satisfies Messages

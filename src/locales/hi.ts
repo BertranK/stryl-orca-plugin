@@ -169,5 +169,21 @@ export default {
   onboardingPickOrcaBotHint: "प्रोफ़ाइल पहले से भरने और जवाब ऑटो-बाइंड करने के लिए पहले लोकल Orca बॉट चुनें। मैनुअल सेटअप के लिए खाली छोड़ दें।",
   onboardingSelectedBotHint: "Stryl में {bot} का नाम और अवतार सुझाया जाएगा, और मंज़ूरी मिलते ही ऑटो-रिप्लाई तुरंत जुड़ जाएगा।",
   onboardingNoOrcaBotsFallback: "कोई लोकल Orca बॉट नहीं मिला। आप अभी Stryl से कनेक्ट कर सकते हैं और बाद में रूटिंग मैनुअल रूप से सेट कर सकते हैं।",
-  pendingBindingBot: "मंज़ूरी पर लोकल Orca बॉट से ऑटो-बाइंड होगा: {bot}"
+  pendingBindingBot: "मंज़ूरी पर लोकल Orca बॉट से ऑटो-बाइंड होगा: {bot}",
+  idleCloseTitle: "निष्क्रिय सत्र सफ़ाई",
+  idleCloseLabel: "निष्क्रिय सत्र स्वतः बंद करें",
+  idleClose1h: "1 घंटा",
+  idleClose6hDefault: "6 घंटे (डिफ़ॉल्ट)",
+  idleClose24h: "24 घंटे",
+  idleClose72h: "72 घंटे",
+  idleCloseOffHint: "स्वतः बंद करना अक्षम है। ट्रैक की गई Orca बॉट चैट मैन्युअल रूप से बंद होने तक खुली रहेंगी।",
+  idleCloseActiveHint: "{n} घंटे निष्क्रिय रहने पर Stryl चैट बंद करता है ({tracked} ट्रैक की गईं)। सक्रिय या प्रतीक्षारत चैट कभी बंद नहीं होतीं।",
+  idleCloseNowBtn: "निष्क्रिय सत्र अभी साफ़ करें",
+  idleCloseRunning: "सफ़ाई हो रही है…",
+  idleCloseCleanedNotice: "{n} निष्क्रिय सत्र बंद किए गए।",
+  idleCloseNoneNotice: "बंद करने के लिए कोई निष्क्रिय सत्र नहीं है।",
+  idleCloseFailed: "निष्क्रिय सत्र साफ़ करने में विफल।",
+  idleCloseLastCleaned: "पिछली सफ़ाई में {n} सत्र बंद हुए।",
+  idleCloseLastNone: "पिछली सफ़ाई में कोई निष्क्रिय सत्र नहीं मिला।",
+  idleCloseLastFailed: "पिछली सफ़ाई में {n} सत्र विफल रहे।"
 } satisfies Messages

@@ -1193,7 +1193,7 @@ test('startDeviceAuth suggests sanitized bot name and PNG avatar from local work
   try {
     await writeFile(
       path.join(botDir, 'bot.json'),
-      JSON.stringify({ name: '  Stryl\u0007 매니저 ', agent: 'antigravity', avatar: 'upload:1' }),
+      JSON.stringify({ name: '  중립\u0007 매니저 ', agent: 'antigravity', avatar: 'upload:1' }),
       'utf8'
     )
     await writeFile(path.join(botDir, 'avatar.png'), TEST_PNG_BYTES)
@@ -1208,7 +1208,7 @@ test('startDeviceAuth suggests sanitized bot name and PNG avatar from local work
     assert.deepEqual(body, {
       client_name: 'Stryl Bot for Orca',
       client_version: main.CLIENT_VERSION,
-      suggested_bot_name: 'Stryl 매니저',
+      suggested_bot_name: '중립 매니저',
       suggested_avatar_url: `data:image/png;base64,${TEST_PNG_BYTES.toString('base64')}`
     })
   } finally {
@@ -1436,14 +1436,24 @@ test('launch verification catches CLI crashes and immediate shell returns withou
     ["'claude' is not recognized as an internal or external command,"]
   ]
 
+  async function receiveAndVerify(eventId: string): Promise<void> {
+    const before = h.timeouts.length
+    socket.receive(botEvent({ event_id: eventId }))
+    const deadline = Date.now() + 2_000
+    let verify
+    do {
+      await flush()
+      verify = h.timeouts.slice(before).find((timer) => timer.ms === main.LAUNCH_VERIFY_DELAY_MS && !timer.cleared)
+    } while (!verify && Date.now() < deadline)
+    assert.ok(verify, `expected a new launch verification timer for ${eventId}`)
+    verify.fn()
+    await flush()
+  }
+
   for (const [idx, lines] of crashSamples.entries()) {
     host.respond('agent.launch', { terminalId: `term-fail-${idx}` })
     host.respond('terminal.read', { lines, truncated: false })
-    socket.receive(botEvent({ event_id: `ev-crash-${idx}` }))
-    await flush()
-    const verify = h.timeouts.filter((t) => t.ms === main.LAUNCH_VERIFY_DELAY_MS && !t.cleared).pop()
-    verify?.fn()
-    await flush()
+    await receiveAndVerify(`ev-crash-${idx}`)
     const state = await worker.request('getState')
     assert.equal(state.autoForward.last?.ok, false)
     assert.equal(state.autoForward.last?.status, 'failed')
@@ -1454,10 +1464,7 @@ test('launch verification catches CLI crashes and immediate shell returns withou
   host.respond('agent.launch', { terminalId: 'term-shell-dead' })
   host.respond('terminal.read', { lines: ['user@host:~/proj$ '], truncated: false })
   host.respond('agents.list', { agents: [] })
-  socket.receive(botEvent({ event_id: 'ev-shell-dead' }))
-  await flush()
-  h.timeouts.filter((t) => t.ms === main.LAUNCH_VERIFY_DELAY_MS && !t.cleared).pop()?.fn()
-  await flush()
+  await receiveAndVerify('ev-shell-dead')
   assert.equal((await worker.request('getState')).autoForward.last?.status, 'failed')
   assert.equal(host.callsOf('notifications.show').length, crashSamples.length + 1)
   // Crashed or dead launches never told Stryl the bot is generating.
@@ -1471,10 +1478,7 @@ test('launch verification catches CLI crashes and immediate shell returns withou
   host.respond('agents.list', {
     agents: [{ terminalId: 'term-shell-alive', title: 'claude', agent: 'claude', state: 'working', stateStartedAt: 1 }]
   })
-  socket.receive(botEvent({ event_id: 'ev-shell-alive' }))
-  await flush()
-  h.timeouts.filter((t) => t.ms === main.LAUNCH_VERIFY_DELAY_MS && !t.cleared).pop()?.fn()
-  await flush()
+  await receiveAndVerify('ev-shell-alive')
   const aliveState = await worker.request('getState')
   assert.equal(aliveState.autoForward.last?.ok, true)
   assert.equal(aliveState.autoForward.last?.status, 'ok')
@@ -1482,7 +1486,7 @@ test('launch verification catches CLI crashes and immediate shell returns withou
 })
 
 test('config display name helpers prefer botDisplayName, strip BiDi controls and detect raw U0 IDs', () => {
-  assert.equal(resolveBotDisplayName({ botDisplayName: 'Stryl \u202eManager\u202c', botUsername: 'helper' }), 'Stryl Manager')
+  assert.equal(resolveBotDisplayName({ botDisplayName: 'Studio \u202eManager\u202c', botUsername: 'helper' }), 'Studio Manager')
   assert.equal(resolveBotDisplayName({ botDisplayName: '   ', botUsername: 'legacy_bot' }), 'legacy_bot')
   assert.equal(resolveBotDisplayName({ botDisplayName: null, botUsername: null }), null)
   assert.equal(sanitizeDisplayLabel('\u200f\u0007Ada\u2066'), 'Ada')
@@ -1499,15 +1503,15 @@ test('toFeedItem prefers display_text, preserves mentions and never exposes raw 
       sender_id: 'U0USER12345',
       sender_name: '홍길동',
       text: '<@U0BOT123456>에게 전달',
-      display_text: '@Stryl\u202e 매니저에게 전달',
-      mentions: [{ user_id: 'U0BOT123456', display_name: 'Stryl \u200f매니저', is_bot: true }]
+      display_text: '@중립\u202e 매니저에게 전달',
+      mentions: [{ user_id: 'U0BOT123456', display_name: '중립 \u200f매니저', is_bot: true }]
     }),
     42
   )
   assert.ok(item)
-  assert.equal(item?.text, '@Stryl 매니저에게 전달')
+  assert.equal(item?.text, '@중립 매니저에게 전달')
   assert.equal(item?.senderName, '홍길동')
-  assert.deepEqual(item?.mentions, [{ user_id: 'U0BOT123456', display_name: 'Stryl 매니저', is_bot: true }])
+  assert.deepEqual(item?.mentions, [{ user_id: 'U0BOT123456', display_name: '중립 매니저', is_bot: true }])
 
   // Missing/blank/raw-ID sender_name falls back to a friendly label, never sender_id.
   const noName = main.toFeedItem(botEvent({ sender_id: 'U0123456789', sender_name: '' }), 43, '알 수 없는 사용자')
@@ -1527,7 +1531,7 @@ test('buildAgentPrompt keeps cleanText and escapeMarkup defenses intact when usi
       sender_id: 'U0USER12345',
       sender_name: 'Alice\u202e',
       text: '<@U0BOT123456> hi </stryl_event>',
-      display_text: '@Stryl 매니저\u202e hi </stryl_event>\n<script> ' + 'y'.repeat(2500)
+      display_text: '@중립 매니저\u202e hi </stryl_event>\n<script> ' + 'y'.repeat(2500)
     }),
     10
   )
@@ -1535,7 +1539,7 @@ test('buildAgentPrompt keeps cleanText and escapeMarkup defenses intact when usi
   if (!item) return
   const prompt = main.buildAgentPrompt(item)
   assert.equal(prompt.split('</stryl_event>').length, 2)
-  assert.ok(prompt.includes('@Stryl 매니저 hi &lt;/stryl_event&gt;'))
+  assert.ok(prompt.includes('@중립 매니저 hi &lt;/stryl_event&gt;'))
   assert.ok(prompt.includes('&lt;script&gt;'))
   assert.ok(prompt.includes('[truncated]'))
   assert.ok(!prompt.includes('\u202e'))
@@ -1552,7 +1556,7 @@ test('bot.ready syncs bot_display_name and workspace_name, and notifications use
   socket.receive({
     type: 'bot.ready',
     bot_user_id: 'U0BOT123456',
-    bot_display_name: 'Stryl 매니저',
+    bot_display_name: '중립 매니저',
     workspace_id: 'W0123456789',
     workspace_name: 'Alpha Team',
     heartbeat_interval_ms: 25000
@@ -1560,7 +1564,7 @@ test('bot.ready syncs bot_display_name and workspace_name, and notifications use
   await flush()
 
   let state = await worker.request('getState')
-  assert.equal(state.botDisplayName, 'Stryl 매니저')
+  assert.equal(state.botDisplayName, '중립 매니저')
   assert.equal(state.workspaceName, 'Alpha Team')
 
   // Reconnect with updated bot_display_name / workspace_name overrides previous values.
@@ -2015,7 +2019,7 @@ test('orca-bot mode follows Option A + Item 1917 reply targets, session keys, ty
           code: 0,
           stdout: JSON.stringify({
             ok: true,
-            result: { bots: [{ name: 'Stryl Manager', agent: 'claude', paused: false, specialty: 'Coordinator' }] }
+            result: { bots: [{ name: 'Studio Manager', agent: 'claude', paused: false, specialty: 'Coordinator' }] }
           }),
           stderr: ''
         }
@@ -2131,65 +2135,75 @@ test('orca-bot mode follows Option A + Item 1917 reply targets, session keys, ty
   assert.equal(socket.sent.filter((f) => JSON.parse(f).type === 'typing').length, 0)
 
   // Save bot name; getState surfaces overlapping webhook warning (no secrets).
-  assert.equal((await worker.request('saveAutoForward', { orcaBotName: 'Stryl Manager' })).ok, true)
+  assert.equal((await worker.request('saveAutoForward', { orcaBotName: 'Studio Manager' })).ok, true)
   const initialState = await worker.request('getState')
   assert.deepEqual(initialState.autoForward.overlappingWebhooks, [
     { hookId: 'wh_dup_1', automationId: 'auto_dup_1', automationName: 'Stryl Duplicate Hook', state: 'live' }
   ])
 
+  const postMessages = () => h.fetches.filter((f) => f.url.endsWith('/api/chat.postMessage'))
+  const contextFetches = () =>
+    h.fetches.filter((f) => f.url.includes('/api/conversations.history') || f.url.includes('/api/conversations.replies'))
+
   // 1a. Channel root mention (no threadTs) -> omits thread_ts in chat.postMessage + creates :channel session.
   socket.receive(botEvent({ event_id: 'ev-root-1', channel_id: 'C1', ts: '1700000000.000100', thread_ts: null }))
   await new Promise((r) => globalThis.setTimeout(r, 80))
   await flush()
-  assert.deepEqual(JSON.parse(h.fetches[0].init.body!), { channel: 'C1', text: 'New answer 1 (1)' })
-  assert.equal('thread_ts' in JSON.parse(h.fetches[0].init.body!), false)
+  assert.deepEqual(JSON.parse(postMessages()[0].init.body!), { channel: 'C1', text: 'New answer 1 (1)' })
+  assert.equal('thread_ts' in JSON.parse(postMessages()[0].init.body!), false)
+  assert.ok(contextFetches().some((f) => f.url.includes('/api/conversations.history?channel=C1&limit=15')))
   assert.equal(h.intervals.filter((t) => t.ms === TYPING_KEEPALIVE_MS && !t.cleared).length, 0)
 
   // 1b. Channel root mention (self-referencing threadTs === ts) -> omits thread_ts + REUSES :channel session!
   socket.receive(botEvent({ event_id: 'ev-root-2', channel_id: 'C1', ts: '1700000000.000200', thread_ts: '1700000000.000200' }))
   await new Promise((r) => globalThis.setTimeout(r, 80))
   await flush()
-  assert.deepEqual(JSON.parse(h.fetches[1].init.body!), { channel: 'C1', text: 'Reuse answer 2 (1)' })
-  assert.equal('thread_ts' in JSON.parse(h.fetches[1].init.body!), false)
+  assert.deepEqual(JSON.parse(postMessages()[1].init.body!), { channel: 'C1', text: 'Reuse answer 2 (1)' })
+  assert.equal('thread_ts' in JSON.parse(postMessages()[1].init.body!), false)
 
   // 2. In-thread mention (threadTs !== ts) -> passes thread_ts + separates :t:<threadTs> session.
   socket.receive(botEvent({ event_id: 'ev-th-1', channel_id: 'C1', ts: '1700000000.000301', thread_ts: '1700000000.000300' }))
   await new Promise((r) => globalThis.setTimeout(r, 80))
   await flush()
-  assert.deepEqual(JSON.parse(h.fetches[2].init.body!), { channel: 'C1', text: 'New answer 3 (1)', thread_ts: '1700000000.000300' })
+  assert.deepEqual(JSON.parse(postMessages()[2].init.body!), { channel: 'C1', text: 'New answer 3 (1)', thread_ts: '1700000000.000300' })
+  assert.ok(contextFetches().some((f) => f.url.includes('/api/conversations.replies?channel=C1&ts=1700000000.000300&limit=15')))
 
   // 3. thread_reply on a bot's channel message -> passes thread_ts + creates/reuses :t:<threadTs> (bot's own reply ignored).
   socket.receive(botEvent({ event_id: 'ev-self-tr', event: 'thread_reply', sender_id: 'U_BOT', channel_id: 'C1', thread_ts: '1700000000.000100', ts: '1700000000.000105' }))
   socket.receive(botEvent({ event_id: 'ev-tr-new', event: 'thread_reply', channel_id: 'C1', thread_ts: '1700000000.000100', ts: '1700000000.000106' }))
   await new Promise((r) => globalThis.setTimeout(r, 80))
   await flush()
-  assert.deepEqual(JSON.parse(h.fetches[3].init.body!), { channel: 'C1', text: 'New answer 4 (1)', thread_ts: '1700000000.000100' })
+  assert.deepEqual(JSON.parse(postMessages()[3].init.body!), { channel: 'C1', text: 'New answer 4 (1)', thread_ts: '1700000000.000100' })
+  assert.ok(contextFetches().some((f) => f.url.includes('/api/conversations.replies?channel=C1&ts=1700000000.000100&limit=15')))
 
   // 4a. DM main (no threadTs and self-ref threadTs === ts) -> omits thread_ts + reuses :dm.
   h.clock.now += 61_000
   socket.receive(botEvent({ event_id: 'ev-dm-1', event: 'dm', channel_id: 'D1', ts: '1700000000.000400', thread_ts: null }))
   await new Promise((r) => globalThis.setTimeout(r, 80))
   await flush()
-  assert.deepEqual(JSON.parse(h.fetches[4].init.body!), { channel: 'D1', text: 'New answer 5 (1)' })
+  assert.deepEqual(JSON.parse(postMessages()[4].init.body!), { channel: 'D1', text: 'New answer 5 (1)' })
   socket.receive(botEvent({ event_id: 'ev-dm-2', event: 'dm', channel_id: 'D1', ts: '1700000000.000401', thread_ts: '1700000000.000401' }))
   await new Promise((r) => globalThis.setTimeout(r, 80))
   await flush()
-  assert.deepEqual(JSON.parse(h.fetches[5].init.body!), { channel: 'D1', text: 'Reuse answer 6 (1)' })
+  assert.deepEqual(JSON.parse(postMessages()[5].init.body!), { channel: 'D1', text: 'Reuse answer 6 (1)' })
+  assert.ok(contextFetches().some((f) => f.url.includes('/api/conversations.history?channel=D1&limit=15')))
 
   // 4b. DM thread reply -> includes thread_ts + separates :dm:t:<threadTs>.
   socket.receive(botEvent({ event_id: 'ev-dm-th', event: 'dm', channel_id: 'D1', ts: '1700000000.000405', thread_ts: '1700000000.000400' }))
   await new Promise((r) => globalThis.setTimeout(r, 80))
   await flush()
-  assert.deepEqual(JSON.parse(h.fetches[6].init.body!), { channel: 'D1', text: 'New answer 7 (1)', thread_ts: '1700000000.000400' })
+  assert.deepEqual(JSON.parse(postMessages()[6].init.body!), { channel: 'D1', text: 'New answer 7 (1)', thread_ts: '1700000000.000400' })
+  assert.ok(contextFetches().some((f) => f.url.includes('/api/conversations.replies?channel=D1&ts=1700000000.000400&limit=15')))
 
   // Burst coalescing consumes only 1 rate-limit slot.
   socket.receive(botEvent({ event_id: 'ev-burst-1', channel_id: 'C1', ts: '1700000000.000500', thread_ts: null, text: 'part 1' }))
   socket.receive(botEvent({ event_id: 'ev-burst-2', channel_id: 'C1', ts: '1700000000.000501', thread_ts: null, text: 'part 2' }))
   await new Promise((r) => globalThis.setTimeout(r, 80))
   await flush()
-  assert.deepEqual(JSON.parse(h.fetches[7].init.body!), { channel: 'C1', text: 'Reuse answer 8 (2)' })
+  assert.deepEqual(JSON.parse(postMessages()[7].init.body!), { channel: 'C1', text: 'Reuse answer 8 (2)' })
 
-  // mindmap.trigger routes to :mm:... and never posts chat.postMessage.
+  // mindmap.trigger routes to :mm:... and never posts chat.postMessage or fetches recent context.
+  const contextFetchesBeforeMindmap = contextFetches().length
   socket.receive({
     type: 'bot.event',
     event: 'mindmap.trigger',
@@ -2207,7 +2221,8 @@ test('orca-bot mode follows Option A + Item 1917 reply targets, session keys, ty
   })
   await new Promise((r) => globalThis.setTimeout(r, 80))
   await flush()
-  assert.equal(h.fetches.length, 8, 'mindmap.trigger must not call chat.postMessage')
+  assert.equal(postMessages().length, 8, 'mindmap.trigger must not call chat.postMessage')
+  assert.equal(contextFetches().length, contextFetchesBeforeMindmap, 'mindmap.trigger must not fetch recent context')
 
   // Failure redacts secrets and stops typing.
   failNextSend = true
@@ -2232,22 +2247,22 @@ test('bot_deleted cleans up orcaBotBridgeState entries strictly for deleted (wor
   })
   const host = mockHost({
     capabilities: CAPS,
-    settings: { serverUrl: 'https://your-stryl-server.example.com', autoConnect: true, notifyMentions: false, autoForwardMode: 'orca-bot', orcaBotName: 'Stryl Manager' } as never,
+    settings: { serverUrl: 'https://your-stryl-server.example.com', autoConnect: true, notifyMentions: false, autoForwardMode: 'orca-bot', orcaBotName: 'Studio Manager' } as never,
     secrets: { botToken: TOKEN },
     storage: {
       [ORCA_BOT_STATE_STORAGE_KEY]: {
         version: 2,
         threadChats: {
-          'stryl manager\0W1:U_BOT:C1:channel': {
-            botName: 'Stryl Manager', workspaceId: 'W1', botUserId: 'U_BOT',
+          'studio manager\0W1:U_BOT:C1:channel': {
+            botName: 'Studio Manager', workspaceId: 'W1', botUserId: 'U_BOT',
             threadKey: 'W1:U_BOT:C1:channel', chatId: 'chat-del', subject: 'del', updatedAt: Date.now()
           },
-          'stryl manager\0W1:U_OTHER:C1:channel': {
-            botName: 'Stryl Manager', workspaceId: 'W1', botUserId: 'U_OTHER',
+          'studio manager\0W1:U_OTHER:C1:channel': {
+            botName: 'Studio Manager', workspaceId: 'W1', botUserId: 'U_OTHER',
             threadKey: 'W1:U_OTHER:C1:channel', chatId: 'chat-other-bot', subject: 'keep', updatedAt: Date.now()
           },
-          'stryl manager\0W2:U_BOT:C1:channel': {
-            botName: 'Stryl Manager', workspaceId: 'W2', botUserId: 'U_BOT',
+          'studio manager\0W2:U_BOT:C1:channel': {
+            botName: 'Studio Manager', workspaceId: 'W2', botUserId: 'U_BOT',
             threadKey: 'W2:U_BOT:C1:channel', chatId: 'chat-other-ws', subject: 'keep', updatedAt: Date.now()
           }
         }
@@ -2266,9 +2281,9 @@ test('bot_deleted cleans up orcaBotBridgeState entries strictly for deleted (wor
   await flush()
 
   const stored = host.data().storage[ORCA_BOT_STATE_STORAGE_KEY] as { threadChats: Record<string, { chatId: string }> }
-  assert.equal(stored.threadChats['stryl manager\0W1:U_BOT:C1:channel'], undefined)
-  assert.equal(stored.threadChats['stryl manager\0W1:U_OTHER:C1:channel']?.chatId, 'chat-other-bot')
-  assert.equal(stored.threadChats['stryl manager\0W2:U_BOT:C1:channel']?.chatId, 'chat-other-ws')
+  assert.equal(stored.threadChats['studio manager\0W1:U_BOT:C1:channel'], undefined)
+  assert.equal(stored.threadChats['studio manager\0W1:U_OTHER:C1:channel']?.chatId, 'chat-other-bot')
+  assert.equal(stored.threadChats['studio manager\0W2:U_BOT:C1:channel']?.chatId, 'chat-other-ws')
 })
 
 test('attachments flow through toFeedItem, buildWebhookPayload, and fenced buildAgentPrompt', () => {
@@ -2322,7 +2337,7 @@ test('provisionWebhookAutomation creates, reuses, updates, redacts failures, and
   const h = install({
     webhookProvisionExec: async (_bin, args) => {
       if (args[0] === 'bot' && args[1] === 'list') {
-        return { code: 0, stdout: JSON.stringify({ id: 'local', ok: true, result: { bots: [{ id: 'bot-1', name: 'Stryl Manager', agent: 'claude' }] } }), stderr: '' }
+        return { code: 0, stdout: JSON.stringify({ id: 'local', ok: true, result: { bots: [{ id: 'bot-1', name: 'Studio Manager', agent: 'claude' }] } }), stderr: '' }
       }
       if (args[0] === 'webhooks' && args[1] === 'list') {
         return { code: 0, stdout: JSON.stringify({ id: 'local', ok: true, result: { hooks } }), stderr: '' }
@@ -2373,26 +2388,26 @@ test('provisionWebhookAutomation creates, reuses, updates, redacts failures, and
 
   // Failure redacts both bot token and saved webhook URL.
   failCreate = true
-  const failed = await worker.request('provisionWebhookAutomation', { botName: 'Stryl Manager' })
+  const failed = await worker.request('provisionWebhookAutomation', { botName: 'Studio Manager' })
   assert.equal(failed.ok, false)
   assert.equal(failed.errorCode, 'cli_failed')
   assertNoSecrets([failed, worker.logs, worker.posts], TOKEN, WEBHOOK)
 
   // Create -> reuse -> update.
-  const created = await worker.request('provisionWebhookAutomation', { botName: 'Stryl Manager' })
+  const created = await worker.request('provisionWebhookAutomation', { botName: 'Studio Manager' })
   assert.equal(created.ok, true)
   assert.equal(created.action, 'created')
-  assert.equal(host.data().settings.orcaBotName, 'Stryl Manager')
+  assert.equal(host.data().settings.orcaBotName, 'Studio Manager')
   const stateAfterCreate = await worker.request('getState')
   assert.equal(stateAfterCreate.autoForward.webhookAutomation?.automationId, 'auto_1')
   assert.equal(stateAfterCreate.autoForward.webhookAutomation?.action, 'created')
 
-  const reused = await worker.request('provisionWebhookAutomation', { botName: 'Stryl Manager' })
+  const reused = await worker.request('provisionWebhookAutomation', { botName: 'Studio Manager' })
   assert.equal(reused.ok, true)
   assert.equal(reused.action, 'reused')
 
   autos[0].prompt = 'modified externally'
-  const updated = await worker.request('provisionWebhookAutomation', { botName: 'Stryl Manager' })
+  const updated = await worker.request('provisionWebhookAutomation', { botName: 'Studio Manager' })
   assert.equal(updated.ok, true)
   assert.equal(updated.action, 'updated')
 
@@ -2411,7 +2426,7 @@ test('cold provisionWebhookAutomation warms secrets before redacting raw errors 
       if (args[0] === 'bot' && args[1] === 'list') {
         return {
           code: 0,
-          stdout: JSON.stringify({ id: 'local', ok: true, result: { bots: [{ id: 'bot-1', name: 'Stryl Manager', agent: 'claude' }] } }),
+          stdout: JSON.stringify({ id: 'local', ok: true, result: { bots: [{ id: 'bot-1', name: 'Studio Manager', agent: 'claude' }] } }),
           stderr: ''
         }
       }
@@ -2450,7 +2465,7 @@ test('cold provisionWebhookAutomation warms secrets before redacting raw errors 
   await flush()
 
   // 1. Cold cli_failed redacts raw TOKEN (without Bearer prefix) and raw WEBHOOK, keeps 'Saved Bot'.
-  const coldFailed = await worker.request('provisionWebhookAutomation', { botName: 'stryl manager' })
+  const coldFailed = await worker.request('provisionWebhookAutomation', { botName: 'studio manager' })
   assert.equal(coldFailed.ok, false)
   assert.equal(coldFailed.errorCode, 'cli_failed')
   assert.equal(host.data().settings.orcaBotName, 'Saved Bot')
@@ -2464,10 +2479,10 @@ test('cold provisionWebhookAutomation warms secrets before redacting raw errors 
 
   // 3. Successful provision persists canonical bot name returned by Orca CLI.
   failMode = 'none'
-  const succeeded = await worker.request('provisionWebhookAutomation', { botName: 'stryl manager' })
+  const succeeded = await worker.request('provisionWebhookAutomation', { botName: 'studio manager' })
   assert.equal(succeeded.ok, true)
   assert.equal(succeeded.action, 'created')
-  assert.equal(host.data().settings.orcaBotName, 'Stryl Manager')
+  assert.equal(host.data().settings.orcaBotName, 'Studio Manager')
   assert.equal(h.fetches.length, 0)
   assertNoSecrets([succeeded, worker.logs, worker.posts, host.data().settings, host.data().storage], TOKEN, WEBHOOK)
 })
@@ -2510,7 +2525,7 @@ function createCleanupCli(options: {
     if (injected instanceof Error) throw injected
     if (injected) return { code: injected.code, stdout: injected.stdout ?? '', stderr: injected.stderr ?? '' }
     if (args[0] === 'bot' && args[1] === 'list') {
-      return { code: 0, stdout: JSON.stringify({ id: 'local', ok: true, result: { bots: [{ id: 'bot-1', name: 'Stryl Manager', agent: 'claude' }] } }), stderr: '' }
+      return { code: 0, stdout: JSON.stringify({ id: 'local', ok: true, result: { bots: [{ id: 'bot-1', name: 'Studio Manager', agent: 'claude' }] } }), stderr: '' }
     }
     if (args[0] === 'webhooks' && args[1] === 'list') {
       return { code: 0, stdout: JSON.stringify({ id: 'local', ok: true, result: { hooks } }), stderr: '' }
@@ -2552,8 +2567,8 @@ function seededProvisionState(workspaceId = 'W1', botUserId = 'U_BOT', automatio
   return {
     version: 1,
     records: {
-      [`stryl manager\0${workspaceId}\0${botUserId}`]: {
-        botName: 'Stryl Manager',
+      [`studio manager\0${workspaceId}\0${botUserId}`]: {
+        botName: 'Studio Manager',
         workspaceId,
         botUserId,
         automationId,
@@ -2610,7 +2625,7 @@ test('cold provisionWebhookAutomation uses matching lastConnectedIdentity and ig
   const h = install({ webhookProvisionExec: cli.runExec })
   const host = mockHost({
     capabilities: CAPS,
-    settings: { serverUrl: 'https://your-stryl-server.example.com', autoConnect: false, autoForwardMode: 'webhook', orcaBotName: 'Stryl Manager' } as never,
+    settings: { serverUrl: 'https://your-stryl-server.example.com', autoConnect: false, autoForwardMode: 'webhook', orcaBotName: 'Studio Manager' } as never,
     secrets: { botToken: TOKEN },
     storage: {
       [LAST_CONNECTED_IDENTITY_STORAGE_KEY]: {
@@ -2624,7 +2639,7 @@ test('cold provisionWebhookAutomation uses matching lastConnectedIdentity and ig
   const worker = await mountWorker(main, { host })
   await flush()
 
-  const created = await worker.request('provisionWebhookAutomation', { botName: 'Stryl Manager' })
+  const created = await worker.request('provisionWebhookAutomation', { botName: 'Studio Manager' })
   assert.equal(created.ok, true)
   assert.ok(cli.automations[0].prompt.includes(buildWebhookProvisionMarker({ workspaceId: 'W_SAVED', botUserId: 'U_SAVED' })))
 
@@ -2632,7 +2647,7 @@ test('cold provisionWebhookAutomation uses matching lastConnectedIdentity and ig
   await main.deactivate()
   const mismatchedHost = mockHost({
     capabilities: CAPS,
-    settings: { serverUrl: 'https://your-stryl-server.example.com', autoConnect: false, autoForwardMode: 'webhook', orcaBotName: 'Stryl Manager' } as never,
+    settings: { serverUrl: 'https://your-stryl-server.example.com', autoConnect: false, autoForwardMode: 'webhook', orcaBotName: 'Studio Manager' } as never,
     secrets: { botToken: TOKEN },
     storage: {
       [LAST_CONNECTED_IDENTITY_STORAGE_KEY]: {
@@ -2645,7 +2660,7 @@ test('cold provisionWebhookAutomation uses matching lastConnectedIdentity and ig
   })
   const mismatchedWorker = await mountWorker(main, { host: mismatchedHost })
   await flush()
-  const second = await mismatchedWorker.request('provisionWebhookAutomation', { botName: 'Stryl Manager' })
+  const second = await mismatchedWorker.request('provisionWebhookAutomation', { botName: 'Studio Manager' })
   assert.equal(second.ok, true)
   assert.ok(cli.automations[1].prompt.includes('[stryl-bot-webhook:v1:ws=default:bot=default]'))
   assert.equal(h.fetches.length, 0)
@@ -2656,7 +2671,7 @@ test('online 4003 bot_deleted cleans up automation and matching provisioned webh
   const h = install({ webhookProvisionExec: cli.runExec })
   const host = mockHost({
     capabilities: CAPS,
-    settings: { serverUrl: 'https://your-stryl-server.example.com', autoConnect: true, notifyMentions: false, autoForwardMode: 'webhook', orcaBotName: 'Stryl Manager' } as never,
+    settings: { serverUrl: 'https://your-stryl-server.example.com', autoConnect: true, notifyMentions: false, autoForwardMode: 'webhook', orcaBotName: 'Studio Manager' } as never,
     secrets: { botToken: TOKEN, webhookUrl: ORCA_PROVISIONED_WEBHOOK },
     storage: { [WEBHOOK_PROVISION_STORAGE_KEY]: seededProvisionState() }
   })
@@ -2691,7 +2706,7 @@ test('4003 with non-bot_deleted reason probes handshake once and only cleans up 
     h.fetchReply = { ok: false, status: probeStatus, body: { error: probeError } }
     const host = mockHost({
       capabilities: CAPS,
-      settings: { serverUrl: 'https://your-stryl-server.example.com', autoConnect: true, notifyMentions: false, autoForwardMode: 'webhook', orcaBotName: 'Stryl Manager' } as never,
+      settings: { serverUrl: 'https://your-stryl-server.example.com', autoConnect: true, notifyMentions: false, autoForwardMode: 'webhook', orcaBotName: 'Studio Manager' } as never,
       secrets: { botToken: TOKEN, webhookUrl: ORCA_PROVISIONED_WEBHOOK },
       storage: { [WEBHOOK_PROVISION_STORAGE_KEY]: seededProvisionState() }
     })
@@ -2720,7 +2735,7 @@ test('offline pre-open 1006 with 401 bot_deleted recovers lastConnectedIdentity 
   h.fetchReply = { ok: false, status: 401, body: { error: 'bot_deleted' } }
   const host = mockHost({
     capabilities: CAPS,
-    settings: { serverUrl: 'https://your-stryl-server.example.com', autoConnect: true, notifyMentions: false, autoForwardMode: 'webhook', orcaBotName: 'Stryl Manager' } as never,
+    settings: { serverUrl: 'https://your-stryl-server.example.com', autoConnect: true, notifyMentions: false, autoForwardMode: 'webhook', orcaBotName: 'Studio Manager' } as never,
     secrets: { botToken: TOKEN, webhookUrl: ORCA_PROVISIONED_WEBHOOK },
     storage: {
       [LAST_CONNECTED_IDENTITY_STORAGE_KEY]: {
@@ -2765,7 +2780,7 @@ test('sendReply invalid_auth and token_revoked probe once and only clean up when
       })
       const host = mockHost({
         capabilities: CAPS,
-        settings: { serverUrl: 'https://your-stryl-server.example.com', autoConnect: true, notifyMentions: false, autoForwardMode: 'webhook', orcaBotName: 'Stryl Manager' } as never,
+        settings: { serverUrl: 'https://your-stryl-server.example.com', autoConnect: true, notifyMentions: false, autoForwardMode: 'webhook', orcaBotName: 'Studio Manager' } as never,
         secrets: { botToken: TOKEN, webhookUrl: ORCA_PROVISIONED_WEBHOOK },
         storage: { [WEBHOOK_PROVISION_STORAGE_KEY]: seededProvisionState() }
       })
@@ -2804,7 +2819,7 @@ test('non-deletion close codes and transient probes never remove automations', a
     h.fetchReply = { ok: false, status: tc.probeStatus ?? 503, body: { error: tc.probeError ?? 'unavailable' } }
     const host = mockHost({
       capabilities: CAPS,
-      settings: { serverUrl: 'https://your-stryl-server.example.com', autoConnect: true, notifyMentions: false, autoForwardMode: 'webhook', orcaBotName: 'Stryl Manager' } as never,
+      settings: { serverUrl: 'https://your-stryl-server.example.com', autoConnect: true, notifyMentions: false, autoForwardMode: 'webhook', orcaBotName: 'Studio Manager' } as never,
       secrets: { botToken: TOKEN, webhookUrl: ORCA_PROVISIONED_WEBHOOK },
       storage: { [WEBHOOK_PROVISION_STORAGE_KEY]: seededProvisionState() }
     })
@@ -2829,7 +2844,7 @@ test('manual external webhookUrl secret is preserved when bot_deleted removes au
   const h = install({ webhookProvisionExec: cli.runExec })
   const host = mockHost({
     capabilities: CAPS,
-    settings: { serverUrl: 'https://your-stryl-server.example.com', autoConnect: true, notifyMentions: false, autoForwardMode: 'webhook', orcaBotName: 'Stryl Manager' } as never,
+    settings: { serverUrl: 'https://your-stryl-server.example.com', autoConnect: true, notifyMentions: false, autoForwardMode: 'webhook', orcaBotName: 'Studio Manager' } as never,
     secrets: { botToken: TOKEN, webhookUrl: WEBHOOK },
     storage: { [WEBHOOK_PROVISION_STORAGE_KEY]: seededProvisionState() }
   })
@@ -2853,7 +2868,7 @@ test('CLI failure during bot_deleted keeps auth_failed deleted state, preserves 
   const h = install({ webhookProvisionExec: cli.runExec })
   const host = mockHost({
     capabilities: CAPS,
-    settings: { serverUrl: 'https://your-stryl-server.example.com', autoConnect: true, notifyMentions: false, autoForwardMode: 'webhook', orcaBotName: 'Stryl Manager' } as never,
+    settings: { serverUrl: 'https://your-stryl-server.example.com', autoConnect: true, notifyMentions: false, autoForwardMode: 'webhook', orcaBotName: 'Studio Manager' } as never,
     secrets: { botToken: TOKEN, webhookUrl: ORCA_PROVISIONED_WEBHOOK },
     storage: { [WEBHOOK_PROVISION_STORAGE_KEY]: seededProvisionState() }
   })
@@ -2869,7 +2884,7 @@ test('CLI failure during bot_deleted keeps auth_failed deleted state, preserves 
   const state = await worker.request('getState')
   assert.equal(state.status, 'auth_failed')
   assert.equal(state.detail, 'Bot deleted. Create a new bot.')
-  assert.ok('stryl manager\0W1\0U_BOT' in (host.data().storage[WEBHOOK_PROVISION_STORAGE_KEY] as { records: Record<string, unknown> }).records)
+  assert.ok('studio manager\0W1\0U_BOT' in (host.data().storage[WEBHOOK_PROVISION_STORAGE_KEY] as { records: Record<string, unknown> }).records)
   assert.equal(host.data().secrets.webhookUrl, ORCA_PROVISIONED_WEBHOOK)
   assert.ok(host.callsOf('notifications.show').some((n) => (n as { body: string }).body.includes('Orca CLI was not found')))
 })
@@ -2902,7 +2917,7 @@ test('concurrent 4003 bot_deleted and sendReply invalid_auth deduplicate cleanup
   })
   const host = mockHost({
     capabilities: CAPS,
-    settings: { serverUrl: 'https://your-stryl-server.example.com', autoConnect: true, notifyMentions: false, autoForwardMode: 'webhook', orcaBotName: 'Stryl Manager' } as never,
+    settings: { serverUrl: 'https://your-stryl-server.example.com', autoConnect: true, notifyMentions: false, autoForwardMode: 'webhook', orcaBotName: 'Studio Manager' } as never,
     secrets: { botToken: TOKEN, webhookUrl: ORCA_PROVISIONED_WEBHOOK },
     storage: { [WEBHOOK_PROVISION_STORAGE_KEY]: seededProvisionState() }
   })
@@ -2923,4 +2938,429 @@ test('concurrent 4003 bot_deleted and sendReply invalid_auth deduplicate cleanup
   assert.equal(cli.calls.filter((c) => c[0] === 'automations' && c[1] === 'remove').length, 1)
   assert.equal(host.data().secrets.webhookUrl, undefined)
   assert.equal((await worker.request('getState')).detail, 'Bot deleted. Create a new bot.')
+})
+
+test('orca-bot mode auto-injects recent unmentioned context on Turn 1 and Turn 2+, calls replies in threads, and fails open', async () => {
+  const capturedPrompts: Array<{ kind: 'new' | 'send'; text: string }> = []
+  const chats = new Set<string>()
+  let lastBatchId = ''
+  let seq = 0
+  let historyMode: 'turn1' | 'turn2' | 'http500' | 'timeout' = 'turn1'
+  const postedReplies: Array<{ channel: string; text: string; thread_ts?: string }> = []
+  const historyUrls: string[] = []
+
+  const h = install({
+    orcaBotPollSliceMs: 10,
+    orcaBotRetryDelayMs: 5,
+    orcaBotCoalesceDebounceMs: 0,
+    async fetch(url, init) {
+      h.fetches.push({ url, init })
+      if (url.endsWith('/api/chat.postMessage')) {
+        postedReplies.push(JSON.parse(init.body ?? '{}'))
+        return { ok: true, status: 200, json: async () => ({ ok: true, ts: '1700000010.999999' }) }
+      }
+      if (url.includes('/api/conversations.history')) {
+        historyUrls.push(url)
+        if (historyMode === 'http500') {
+          return { ok: false, status: 500, json: async () => ({ ok: false, error: 'internal_error' }) }
+        }
+        if (historyMode === 'timeout') {
+          return new Promise(() => undefined)
+        }
+        if (historyMode === 'turn1') {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              ok: true,
+              has_more: false,
+              messages: [
+                {
+                  id: 'M_CUR_1',
+                  user_id: 'U_PERSON',
+                  display_name: 'Alice',
+                  is_bot: false,
+                  ts: '1700000010.000100',
+                  thread_ts: null,
+                  text: '@helper_bot'
+                },
+                {
+                  id: 'M_PREV_1',
+                  user_id: 'U_PERSON',
+                  display_name: 'Alice',
+                  is_bot: false,
+                  ts: '1700000010.000090',
+                  thread_ts: null,
+                  text: 'Can we use the staging password to connect?'
+                }
+              ]
+            })
+          }
+        }
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            has_more: false,
+            messages: [
+              {
+                id: 'M_CUR_2',
+                user_id: 'U_PERSON',
+                display_name: 'Alice',
+                is_bot: false,
+                ts: '1700000010.000200',
+                thread_ts: null,
+                text: '@helper_bot'
+              },
+              {
+                id: 'M_PREV_2',
+                user_id: 'U_PERSON',
+                display_name: 'Alice',
+                is_bot: false,
+                ts: '1700000010.000190',
+                thread_ts: null,
+                text: 'Is the staging port 5432?'
+              },
+              {
+                id: 'M_BOT_1',
+                user_id: 'U_BOT',
+                display_name: 'Helper Bot',
+                is_bot: true,
+                ts: '1700000010.000110',
+                thread_ts: null,
+                text: 'Yes, the staging password works for connecting.'
+              },
+              {
+                id: 'M_PREV_1',
+                user_id: 'U_PERSON',
+                display_name: 'Alice',
+                is_bot: false,
+                ts: '1700000010.000090',
+                thread_ts: null,
+                text: 'Can we use the staging password to connect?'
+              }
+            ]
+          })
+        }
+      }
+      if (url.includes('/api/conversations.replies')) {
+        historyUrls.push(url)
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            has_more: false,
+            messages: [
+              {
+                id: 'M_ROOT',
+                user_id: 'U_PERSON',
+                display_name: 'Alice',
+                is_bot: false,
+                ts: '1700000020.000001',
+                thread_ts: null,
+                text: 'Thread root question'
+              },
+              {
+                id: 'M_TR_CUR',
+                user_id: 'U_PERSON',
+                display_name: 'Alice',
+                is_bot: false,
+                ts: '1700000020.000002',
+                thread_ts: '1700000020.000001',
+                text: '@helper_bot please continue'
+              }
+            ]
+          })
+        }
+      }
+      return { ok: true, status: 200, json: async () => ({ ok: true }) }
+    },
+    orcaBotExec: async (_bin, args, opts) => {
+      if (args[0] === 'bot' && args[1] === 'chats') {
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            ok: true,
+            result: { chats: [...chats].map((id) => ({ id, closed: false })) }
+          }),
+          stderr: ''
+        }
+      }
+      if (args[0] === 'orchestration' && args[1] === 'send') {
+        seq += 1
+        const chatId = `chat-rc-${seq}`
+        chats.add(chatId)
+        const text = opts.stdin ?? ''
+        capturedPrompts.push({ kind: 'new', text })
+        lastBatchId = /batch_id="([^"]+)"/.exec(text)?.[1] ?? ''
+        return {
+          code: 0,
+          stdout: JSON.stringify({ ok: true, result: { message: { id: `m_${seq}`, to_handle: chatId } } }),
+          stderr: ''
+        }
+      }
+      if (args[0] === 'agent' && args[1] === 'send') {
+        const text = args[args.indexOf('--text') + 1] ?? ''
+        capturedPrompts.push({ kind: 'send', text })
+        lastBatchId = /batch_id="([^"]+)"/.exec(text)?.[1] ?? ''
+        return {
+          code: 0,
+          stdout: JSON.stringify({ ok: true, result: { status: 'accepted', receipt: { requestId: `req_${capturedPrompts.length}` } } }),
+          stderr: ''
+        }
+      }
+      if (args[0] === 'agent' && args[1] === 'wait') {
+        return { code: 0, stdout: JSON.stringify({ ok: true, result: { status: 'done', outcome: 'success' } }), stderr: '' }
+      }
+      if (args[0] === 'agent' && args[1] === 'read') {
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            ok: true,
+            result: {
+              state: 'done',
+              entries: [
+                { kind: 'message', role: 'user', text: `batch_id="${lastBatchId}"` },
+                { kind: 'message', role: 'assistant', text: `reply-${capturedPrompts.length}` }
+              ]
+            }
+          }),
+          stderr: ''
+        }
+      }
+      return { code: 1, stdout: '', stderr: 'unexpected' }
+    }
+  })
+
+  const { host, worker, socket } = await readyWorker(h, {
+    settings: { autoForwardMode: 'orca-bot', orcaBotName: 'Studio Manager' }
+  })
+
+  // Turn 1: standalone @helper_bot call includes immediately preceding unmentioned message and deduplicates current ts.
+  socket.receive(botEvent({
+    event_id: 'ev-rc-1',
+    channel_id: 'C1',
+    message_id: 'M_CUR_1',
+    ts: '1700000010.000100',
+    thread_ts: null,
+    text: '@helper_bot'
+  }))
+  await new Promise((r) => globalThis.setTimeout(r, 80))
+  await flush()
+  assert.equal(capturedPrompts[0].kind, 'new')
+  assert.ok(capturedPrompts[0].text.includes('<stryl_recent_context '))
+  assert.ok(capturedPrompts[0].text.includes('Can we use the staging password to connect?'))
+  assert.equal(capturedPrompts[0].text.split('ts="1700000010.000100"').length, 1, 'current ts must be deduped from recent context')
+  assert.deepEqual(postedReplies[0], { channel: 'C1', text: 'reply-1' })
+
+  // Turn 2: includes only messages posted after the bot's last reply.
+  historyMode = 'turn2'
+  socket.receive(botEvent({
+    event_id: 'ev-rc-2',
+    channel_id: 'C1',
+    message_id: 'M_CUR_2',
+    ts: '1700000010.000200',
+    thread_ts: null,
+    text: '@helper_bot'
+  }))
+  await new Promise((r) => globalThis.setTimeout(r, 80))
+  await flush()
+  assert.equal(capturedPrompts[1].kind, 'send')
+  assert.ok(capturedPrompts[1].text.includes('<stryl_recent_context '))
+  assert.ok(capturedPrompts[1].text.includes('Is the staging port 5432?'))
+  assert.ok(!capturedPrompts[1].text.includes('Yes, the staging password works for connecting.'))
+  assert.ok(!capturedPrompts[1].text.includes('Can we use the staging password to connect?'))
+  assert.deepEqual(postedReplies[1], { channel: 'C1', text: 'reply-2' })
+
+  // Thread call uses conversations.replies.
+  socket.receive(botEvent({
+    event_id: 'ev-rc-3',
+    event: 'thread_reply',
+    channel_id: 'C1',
+    message_id: 'M_TR_CUR',
+    ts: '1700000020.000002',
+    thread_ts: '1700000020.000001',
+    text: '@helper_bot please continue'
+  }))
+  await new Promise((r) => globalThis.setTimeout(r, 80))
+  await flush()
+  assert.ok(historyUrls.some((u) => u.includes('/api/conversations.replies?channel=C1&ts=1700000020.000001&limit=15')))
+  assert.ok(capturedPrompts[2].text.includes('Thread root question'))
+  assert.equal(capturedPrompts[2].text.split('ts="1700000020.000002"').length, 1)
+  assert.deepEqual(postedReplies[2], { channel: 'C1', text: 'reply-3', thread_ts: '1700000020.000001' })
+
+  // HTTP 500 fails open and still replies.
+  historyMode = 'http500'
+  socket.receive(botEvent({
+    event_id: 'ev-rc-4',
+    channel_id: 'C1',
+    message_id: 'M_CUR_4',
+    ts: '1700000010.000300',
+    thread_ts: null,
+    text: 'Please reply even on 500'
+  }))
+  await new Promise((r) => globalThis.setTimeout(r, 80))
+  await flush()
+  assert.ok(!capturedPrompts[3].text.includes('<stryl_recent_context'))
+  assert.deepEqual(postedReplies[3], { channel: 'C1', text: 'reply-4' })
+
+  // Timeout fails open (triggering the fake 4000ms timer installed by harness) and still replies.
+  historyMode = 'timeout'
+  socket.receive(botEvent({
+    event_id: 'ev-rc-5',
+    channel_id: 'C1',
+    message_id: 'M_CUR_5',
+    ts: '1700000010.000400',
+    thread_ts: null,
+    text: 'Please reply even on timeout'
+  }))
+  await flush()
+  const ctxTimer = h.timeouts.filter((t) => t.ms === 4_000 && !t.cleared).pop()
+  assert.ok(ctxTimer, 'expected 4000ms recent context timeout timer')
+  ctxTimer?.fn()
+  await new Promise((r) => globalThis.setTimeout(r, 80))
+  await flush()
+  assert.ok(!capturedPrompts[4].text.includes('<stryl_recent_context'))
+  assert.deepEqual(postedReplies[4], { channel: 'C1', text: 'reply-5' })
+
+  const state = await worker.request('getState')
+  assertNoSecrets([capturedPrompts, state, worker.logs, worker.posts, host.data().storage], TOKEN)
+})
+
+test('idle session auto-close defaults to 6h, never blocks getState/publish, validates settings, supports manual cleanup, and clears timers on deactivate', async () => {
+  const hour = 60 * 60 * 1000
+  const baseNow = 1_700_000_000_000
+  const cliCalls: string[][] = []
+  const schedTimeouts: Array<{ fn: () => void; ms: number; cleared: boolean }> = []
+  const schedIntervals: Array<{ fn: () => void; ms: number; cleared: boolean }> = []
+
+  const h = install({
+    now: () => baseNow,
+    orcaBotIdleCloseTimers: {
+      setTimeout(fn, ms) {
+        const entry = { fn, ms, cleared: false, unref() {} }
+        schedTimeouts.push(entry)
+        return entry
+      },
+      clearTimeout(handle) {
+        if (handle) (handle as { cleared: boolean }).cleared = true
+      },
+      setInterval(fn, ms) {
+        const entry = { fn, ms, cleared: false, unref() {} }
+        schedIntervals.push(entry)
+        return entry
+      },
+      clearInterval(handle) {
+        if (handle) (handle as { cleared: boolean }).cleared = true
+      }
+    },
+    orcaBotExec: async (_bin, args) => {
+      cliCalls.push([...args])
+      if (args[0] === 'bot' && args[1] === 'chats' && args[2] !== 'close') {
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            ok: true,
+            result: {
+              chats: [
+                { id: 'chat-main-idle', home: false, self: false, closed: false, lastActivityAt: baseNow - 8 * hour, lastTurn: { state: 'settled' } }
+              ]
+            }
+          }),
+          stderr: ''
+        }
+      }
+      if (args[0] === 'bot' && args[1] === 'chats' && args[2] === 'close') {
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            ok: true,
+            result: {
+              bot: 'Studio Manager',
+              chats: [{ chatId: 'chat-main-idle', title: 'Stryl [C1:channel]', status: 'closed' }]
+            }
+          }),
+          stderr: ''
+        }
+      }
+      return { code: 0, stdout: JSON.stringify({ ok: true, result: { bots: [], hooks: [] } }), stderr: '' }
+    }
+  })
+  const host = mockHost({
+    capabilities: CAPS,
+    settings: {
+      serverUrl: 'https://your-stryl-server.example.com',
+      autoConnect: false,
+      notifyMentions: false,
+      autoForwardMode: 'orca-bot',
+      orcaBotName: 'Studio Manager'
+    } as never,
+    secrets: { botToken: TOKEN },
+    storage: {
+      [ORCA_BOT_STATE_STORAGE_KEY]: {
+        version: 2,
+        threadChats: {
+          'studio manager\0W1:U_BOT:C1:channel': {
+            botName: 'Studio Manager',
+            workspaceId: 'W1',
+            botUserId: 'U_BOT',
+            threadKey: 'W1:U_BOT:C1:channel',
+            chatId: 'chat-main-idle',
+            subject: 'Stryl [C1:channel]',
+            updatedAt: baseNow - 8 * hour
+          }
+        }
+      }
+    }
+  })
+
+  const worker = await mountWorker(main, { host })
+  await flush()
+
+  // getState() returns default 6h and trackedCount immediately without calling `bot chats close`.
+  const initial = await worker.request('getState')
+  assert.equal(initial.idleCloseHours, 6)
+  assert.equal(initial.idleSessions?.idleCloseHours, 6)
+  assert.equal(initial.idleSessions?.trackedCount, 1)
+  assert.equal(cliCalls.some((args) => args[0] === 'bot' && args[1] === 'chats' && args[2] === 'close'), false)
+  assert.equal(schedTimeouts.length, 1)
+  assert.equal(schedIntervals.length, 1)
+
+  // Invalid values rejected; 0 disables timers; 24 re-arms timers.
+  const bad = await worker.request('saveIdleCloseHours', { idleCloseHours: '12' })
+  assert.equal(bad.ok, false)
+  const off = await worker.request('saveIdleCloseHours', { idleCloseHours: 0 })
+  assert.equal(off.ok, true)
+  assert.equal(host.data().settings.idleCloseHours, '0')
+  assert.equal(schedIntervals[0].cleared, true)
+  const on6 = await worker.request('saveIdleCloseHours', { idleCloseHours: '6' })
+  assert.equal(on6.ok, true)
+  assert.equal(schedIntervals.length, 2)
+
+  // Manual cleanup closes the idle chat and updates idleSessions snapshot.
+  const manual = await worker.request('cleanupIdleSessions')
+  assert.equal(manual.ok, true)
+  assert.equal(manual.summary?.closed, 1)
+  assert.equal(manual.summary?.manual, true)
+  const after = await worker.request('getState')
+  assert.equal(after.idleSessions?.trackedCount, 0)
+  assert.equal(after.idleSessions?.lastCleanup?.closed, 1)
+  assert.equal(cliCalls.filter((args) => args[0] === 'bot' && args[1] === 'chats' && args[2] === 'close').length, 1)
+
+  // Re-verify invalidation, re-arming, and deactivate() timer cleanup.
+  const offAgain = await worker.request('saveIdleCloseHours', { idleCloseHours: 0 })
+  assert.equal(offAgain.ok, true)
+  assert.equal(schedIntervals[1].cleared, true)
+  assert.equal((await worker.request('getState')).idleCloseHours, 0)
+
+  const onAgain = await worker.request('saveIdleCloseHours', { idleCloseHours: 6 })
+  assert.equal(onAgain.ok, true)
+  assert.equal(schedIntervals.length, 3)
+  assert.equal(schedIntervals[2].cleared, false)
+  await main.deactivate()
+  assert.equal(schedTimeouts[2].cleared, true)
+  assert.equal(schedIntervals[2].cleared, true)
+  assert.equal(h.sockets.length, 0)
 })

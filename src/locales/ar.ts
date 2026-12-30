@@ -169,5 +169,21 @@ export default {
   onboardingPickOrcaBotHint: "اختر بوت Orca محلياً أولاً لملء الملف الشخصي وربط الردود تلقائياً. اتركه غير محدد للإعداد اليدوي.",
   onboardingSelectedBotHint: "سيتم اقتراح اسم وصورة {bot} في Stryl، وسيتم ربط الرد التلقائي فور الموافقة.",
   onboardingNoOrcaBotsFallback: "لم يتم العثور على بوتات Orca محلية. يمكنك الاتصال بـ Stryl الآن وضبط التوجيه يدوياً لاحقاً.",
-  pendingBindingBot: "ربط تلقائي ببوت Orca المحلي: {bot}"
+  pendingBindingBot: "ربط تلقائي ببوت Orca المحلي: {bot}",
+  idleCloseTitle: "تنظيف الجلسات الخاملة",
+  idleCloseLabel: "إغلاق الجلسات الخاملة تلقائيًا",
+  idleClose1h: "ساعة واحدة",
+  idleClose6hDefault: "6 ساعات (افتراضي)",
+  idleClose24h: "24 ساعة",
+  idleClose72h: "72 ساعة",
+  idleCloseOffHint: "الإغلاق التلقائي معطّل. تبقى محادثات بوت Orca المتتبّعة مفتوحة حتى تُغلق يدويًا.",
+  idleCloseActiveHint: "يُغلق محادثات Stryl الخاملة بعد {n} ساعة ({tracked} متتبّعة). لا تُغلق المحادثات النشطة أو المنتظرة أبدًا.",
+  idleCloseNowBtn: "تنظيف الجلسات الخاملة الآن",
+  idleCloseRunning: "جارٍ التنظيف…",
+  idleCloseCleanedNotice: "تم إغلاق {n} جلسة خاملة.",
+  idleCloseNoneNotice: "لا توجد جلسات خاملة لإغلاقها.",
+  idleCloseFailed: "فشل تنظيف الجلسات الخاملة.",
+  idleCloseLastCleaned: "أغلق آخر تنظيف {n} جلسة.",
+  idleCloseLastNone: "لم يجد آخر تنظيف جلسات خاملة.",
+  idleCloseLastFailed: "فشل آخر تنظيف في {n} جلسة."
 } satisfies Messages

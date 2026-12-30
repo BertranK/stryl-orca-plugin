@@ -169,5 +169,21 @@ export default {
   onboardingPickOrcaBotHint: "Wybierz najpierw lokalnego bota Orca, aby wstępnie uzupełnić profil i automatycznie powiązać odpowiedzi. Zostaw puste dla konfiguracji ręcznej.",
   onboardingSelectedBotHint: "Nazwa i awatar {bot} zostaną zaproponowane w Stryl, a automatyczne odpowiedzi powiążą się natychmiast po zatwierdzeniu.",
   onboardingNoOrcaBotsFallback: "Nie znaleziono lokalnych botów Orca. Możesz mimo to połączyć się ze Stryl teraz i skonfigurować przekazywanie ręcznie później.",
-  pendingBindingBot: "Automatyczne powiązanie z lokalnym botem Orca: {bot}"
+  pendingBindingBot: "Automatyczne powiązanie z lokalnym botem Orca: {bot}",
+  idleCloseTitle: "Czyszczenie bezczynnych sesji",
+  idleCloseLabel: "Automatycznie zamykaj bezczynne sesje",
+  idleClose1h: "1 godzina",
+  idleClose6hDefault: "6 godzin (domyślnie)",
+  idleClose24h: "24 godziny",
+  idleClose72h: "72 godziny",
+  idleCloseOffHint: "Automatyczne zamykanie jest wyłączone. Śledzone czaty botów Orca pozostaną otwarte do ręcznego zamknięcia.",
+  idleCloseActiveHint: "Zamyka bezczynne czaty Stryl po {n} godz. (śledzone: {tracked}). Aktywne i oczekujące czaty nigdy nie są zamykane.",
+  idleCloseNowBtn: "Wyczyść bezczynne sesje teraz",
+  idleCloseRunning: "Czyszczenie…",
+  idleCloseCleanedNotice: "Zamknięto {n} bezczynnych sesji.",
+  idleCloseNoneNotice: "Brak bezczynnych sesji do zamknięcia.",
+  idleCloseFailed: "Nie udało się wyczyścić bezczynnych sesji.",
+  idleCloseLastCleaned: "Ostatnie czyszczenie: zamknięto {n}.",
+  idleCloseLastNone: "Ostatnie czyszczenie: brak bezczynnych sesji.",
+  idleCloseLastFailed: "Ostatnie czyszczenie: błędy ({n})."
 } satisfies Messages

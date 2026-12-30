@@ -169,5 +169,21 @@ export default {
   onboardingPickOrcaBotHint: "Profili önceden doldurmak ve yanıtları otomatik bağlamak için önce yerel bir Orca botu seçin. Manuel kurulum için boş bırakın.",
   onboardingSelectedBotHint: "Stryl'de {bot} adı ve avatarı önerilecek ve onaylandığında otomatik yanıt hemen bağlanacaktır.",
   onboardingNoOrcaBotsFallback: "Yerel Orca botu bulunamadı. Yine de şimdi Stryl'e bağlanıp yönlendirmeyi daha sonra manuel olarak ayarlayabilirsiniz.",
-  pendingBindingBot: "Yerel Orca botuna otomatik bağlanacak: {bot}"
+  pendingBindingBot: "Yerel Orca botuna otomatik bağlanacak: {bot}",
+  idleCloseTitle: "Boşta kalan oturum temizliği",
+  idleCloseLabel: "Boşta kalan oturumları otomatik kapat",
+  idleClose1h: "1 saat",
+  idleClose6hDefault: "6 saat (varsayılan)",
+  idleClose24h: "24 saat",
+  idleClose72h: "72 saat",
+  idleCloseOffHint: "Otomatik kapatma devre dışı. İzlenen Orca bot sohbetleri elle kapatılana kadar açık kalır.",
+  idleCloseActiveHint: "{n} saat boşta kalan Stryl sohbetlerini kapatır ({tracked} izleniyor). Etkin veya bekleyen sohbetler asla kapatılmaz.",
+  idleCloseNowBtn: "Boşta kalan oturumları şimdi temizle",
+  idleCloseRunning: "Temizleniyor…",
+  idleCloseCleanedNotice: "{n} boşta kalan oturum kapatıldı.",
+  idleCloseNoneNotice: "Kapatılacak boşta oturum yok.",
+  idleCloseFailed: "Boşta kalan oturum temizliği başarısız oldu.",
+  idleCloseLastCleaned: "Son temizlikte {n} oturum kapatıldı.",
+  idleCloseLastNone: "Son temizlikte boşta oturum bulunamadı.",
+  idleCloseLastFailed: "Son temizlikte {n} oturum başarısız oldu."
 } satisfies Messages

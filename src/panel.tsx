@@ -31,15 +31,19 @@ import {
   AGENT_SELECTION_KINDS,
   AUTO_AGENT,
   buildAvatarInitials,
+  DEFAULT_IDLE_CLOSE_HOURS,
+  IDLE_CLOSE_HOURS_OPTIONS,
   isRawUserId,
   parseChannelList,
+  parseIdleCloseHours,
   parseServerUrl,
   parseWebhookUrl,
   resolveBotDisplayName,
   resolveEventThreadTs,
   sanitizeDisplayLabel,
   type AgentSelectionKind,
-  type AutoForwardMode
+  type AutoForwardMode,
+  type IdleCloseHours
 } from './config'
 import { isLanguage, nativeNames, resolveLocale, translate, type MessageKey } from './i18n'
 import type {
@@ -64,6 +68,7 @@ const orcaBotsLoading = atom(false)
 const webhookProvisioning = atom(false)
 const webhookProvisionError = atom<string | null>(null)
 const webhookProvisionErrorsByBot = atom<Record<string, string | null>>({})
+const idleCleanupRunning = atom(false)
 const replyTo = atom<string | null>(null)
 const replyDraft = atom('')
 const notice = atom<{ tone: 'success' | 'danger'; text: string } | null>(null)
@@ -554,11 +559,102 @@ function BotAvatar({ name, status }: { name: string; status: ConnectionStatus })
   )
 }
 
+async function runIdleCleanup(): Promise<void> {
+  if (read(idleCleanupRunning) || isPanelDisposed()) return
+  set(idleCleanupRunning, true)
+  try {
+    const result = await plugin.request('cleanupIdleSessions')
+    if (isPanelDisposed()) return
+    if (!result.ok) {
+      set(notice, { tone: 'danger', text: result.error ?? t('idleCloseFailed') })
+    } else {
+      const removed = (result.summary?.closed ?? 0) + (result.summary?.alreadyClosed ?? 0)
+      if ((result.summary?.failed ?? 0) > 0 && removed === 0) {
+        set(notice, { tone: 'danger', text: t('idleCloseLastFailed', { n: result.summary!.failed }) })
+      } else if (removed > 0) {
+        set(notice, { tone: 'success', text: t('idleCloseCleanedNotice', { n: removed }) })
+      } else {
+        set(notice, { tone: 'success', text: t('idleCloseNoneNotice') })
+      }
+    }
+    await refresh()
+  } catch {
+    if (!isPanelDisposed()) set(notice, { tone: 'danger', text: t('idleCloseFailed') })
+  } finally {
+    if (!isPanelDisposed()) set(idleCleanupRunning, false)
+  }
+}
+
+function idleCloseOptionLabel(hours: IdleCloseHours): string {
+  if (hours === 0) return t('off')
+  if (hours === 1) return t('idleClose1h')
+  if (hours === 6) return t('idleClose6hDefault')
+  if (hours === 24) return t('idleClose24h')
+  return t('idleClose72h')
+}
+
+function IdleSessionsCard({ current, isBusy }: { current: BotState; isBusy: boolean }) {
+  const idleHours: IdleCloseHours =
+    current.idleCloseHours ?? current.idleSessions?.idleCloseHours ?? DEFAULT_IDLE_CLOSE_HOURS
+  const trackedCount = current.idleSessions?.trackedCount ?? 0
+  const running = read(idleCleanupRunning) || current.idleSessions?.running === true
+  const lastCleanup = current.idleSessions?.lastCleanup ?? null
+  const removedLast = lastCleanup ? lastCleanup.closed + lastCleanup.alreadyClosed : 0
+
+  return (
+    <Card title={t('idleCloseTitle')}>
+      <Stack gap="sm">
+        <Select
+          label={t('idleCloseLabel')}
+          value={String(idleHours)}
+          options={IDLE_CLOSE_HOURS_OPTIONS.map((hours) => ({
+            value: String(hours),
+            label: idleCloseOptionLabel(hours)
+          }))}
+          disabled={isBusy}
+          onChange={(value) => {
+            const parsed = parseIdleCloseHours(value)
+            if (parsed === null) return
+            return run(() => plugin.request('saveIdleCloseHours', { idleCloseHours: parsed }), t('saved'))
+          }}
+        />
+        <Text muted size="xs">
+          {idleHours === 0
+            ? t('idleCloseOffHint')
+            : t('idleCloseActiveHint', { n: idleHours, tracked: trackedCount })}
+        </Text>
+        {lastCleanup ? (
+          <Text muted size="xs">
+            {lastCleanup.failed > 0 && removedLast === 0
+              ? t('idleCloseLastFailed', { n: lastCleanup.failed })
+              : removedLast > 0
+                ? t('idleCloseLastCleaned', { n: removedLast })
+                : t('idleCloseLastNone')}{' '}
+            <RelativeTime at={lastCleanup.at} muted />
+          </Text>
+        ) : null}
+        <Row gap="xs" wrap>
+          <Button
+            size="sm"
+            variant="outline"
+            icon="close"
+            disabled={isBusy || running || idleHours === 0}
+            onPress={() => runIdleCleanup()}
+          >
+            {running ? t('idleCloseRunning') : t('idleCloseNowBtn')}
+          </Button>
+        </Row>
+      </Stack>
+    </Card>
+  )
+}
+
 export function setup(ctx: PanelContext): void {
   panelSignal = ctx.signal
   refreshInFlight = null
   stateSeq = 0
   addBotAuthPending = false
+  set(idleCleanupRunning, false)
   set(showAddBot, false)
   set(addOrcaBotName, '')
   set(addServerDraft, null)
@@ -1664,6 +1760,7 @@ function MultiBotPanel({ current }: { current: BotState }) {
           ) : null}
         </Stack>
       </Card>
+      <IdleSessionsCard current={current} isBusy={isBusy} />
       <Card title={t('feed')}>
         <FeedList feed={current.feed} bots={bots} />
       </Card>
@@ -1790,6 +1887,7 @@ export default function Panel() {
         </Stack>
       </Collapsible>
       <BridgeCard bridge={current.autoForward} isBusy={isBusy} />
+      <IdleSessionsCard current={current} isBusy={isBusy} />
       <Card title={t('feed')}>
         <FeedList feed={current.feed} />
       </Card>

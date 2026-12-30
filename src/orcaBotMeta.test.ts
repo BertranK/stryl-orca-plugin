@@ -50,7 +50,7 @@ async function withTempDir(fn: (dir: string) => Promise<void>): Promise<void> {
 test('sanitizeBotName strips control chars, trims, truncates to 64 code points and falls back', () => {
   assert.equal(sanitizeBotName(null), DEFAULT_ORCA_BOT_NAME)
   assert.equal(sanitizeBotName('  \n\t\u0007  '), DEFAULT_ORCA_BOT_NAME)
-  assert.equal(sanitizeBotName('  Stryl\u0000 매니저 \u001b '), 'Stryl 매니저')
+  assert.equal(sanitizeBotName('  중립\u0000 매니저 \u001b '), '중립 매니저')
   const seventy = '가'.repeat(70)
   assert.equal(Array.from(sanitizeBotName(seventy)).length, 64)
   const emojis = '🤖'.repeat(65)

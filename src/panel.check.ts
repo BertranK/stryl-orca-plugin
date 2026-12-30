@@ -39,16 +39,16 @@ export default defineCheck({
         language: 'en',
         status: 'connected',
         hasToken: true,
-        botDisplayName: 'Stryl Manager',
+        botDisplayName: 'Studio Manager',
         workspaceName: 'Alpha',
         deviceAuth: null,
         autoForward: {
           ...pending.autoForward,
           mode: 'webhook',
-          orcaBotName: 'Stryl Manager',
+          orcaBotName: 'Studio Manager',
           hasWebhookUrl: false,
           webhookAutomation: {
-            botName: 'Stryl Manager',
+            botName: 'Studio Manager',
             automationId: 'auto_1',
             hookId: 'hook_1',
             automationName: 'Stryl Bot (Alpha)',
@@ -61,7 +61,7 @@ export default defineCheck({
       listOrcaBots: {
         ok: true,
         bots: [
-          { name: 'Stryl Manager', agent: 'claude', paused: false, specialty: 'Workspace manager' }
+          { name: 'Studio Manager', agent: 'claude', paused: false, specialty: 'Workspace manager' }
         ]
       }
     }
@@ -73,19 +73,19 @@ export default defineCheck({
         language: 'en',
         status: 'connected',
         hasToken: true,
-        botDisplayName: 'Stryl Manager',
+        botDisplayName: 'Studio Manager',
         workspaceName: 'Alpha',
         deviceAuth: null,
         autoForward: {
           ...pending.autoForward,
           mode: 'orca-bot',
-          orcaBotName: 'Stryl Manager'
+          orcaBotName: 'Studio Manager'
         }
       },
       listOrcaBots: {
         ok: true,
         bots: [
-          { name: 'Stryl Manager', agent: 'claude', paused: false, specialty: 'Workspace manager' }
+          { name: 'Studio Manager', agent: 'claude', paused: false, specialty: 'Workspace manager' }
         ]
       }
     }
@@ -97,13 +97,13 @@ export default defineCheck({
         language: 'en',
         status: 'connected',
         hasToken: true,
-        botDisplayName: 'Stryl Manager',
+        botDisplayName: 'Studio Manager',
         workspaceName: 'Alpha',
         deviceAuth: null,
         autoForward: {
           ...pending.autoForward,
           mode: 'orca-bot',
-          orcaBotName: 'Stryl Manager',
+          orcaBotName: 'Studio Manager',
           overlappingWebhooks: [
             {
               hookId: 'wh_demo',
@@ -117,7 +117,7 @@ export default defineCheck({
       listOrcaBots: {
         ok: true,
         bots: [
-          { name: 'Stryl Manager', agent: 'claude', paused: false, specialty: 'Workspace manager' }
+          { name: 'Studio Manager', agent: 'claude', paused: false, specialty: 'Workspace manager' }
         ]
       }
     }
@@ -171,7 +171,7 @@ export default defineCheck({
         ...pending,
         status: 'connected',
         hasToken: true,
-        botDisplayName: 'Stryl Manager',
+        botDisplayName: 'Studio Manager',
         workspaceName: 'Alpha',
         deviceAuth: null,
         autoForward: {
@@ -219,7 +219,7 @@ export default defineCheck({
             autoForward: {
               ...pending.autoForward,
               mode: 'orca-bot',
-              orcaBotName: 'Stryl Manager',
+              orcaBotName: 'Studio Manager',
               reuseThreadSession: true,
               overlappingWebhooks: [
                 {
@@ -276,7 +276,7 @@ export default defineCheck({
       listOrcaBots: {
         ok: true,
         bots: [
-          { name: 'Stryl Manager', agent: 'claude', paused: false, specialty: 'Main' },
+          { name: 'Studio Manager', agent: 'claude', paused: false, specialty: 'Main' },
           { name: 'Ops Bot', agent: 'codex', paused: false, specialty: 'Ops' }
         ]
       }
@@ -311,7 +311,7 @@ export default defineCheck({
             autoForward: {
               ...pending.autoForward,
               mode: 'orca-bot',
-              orcaBotName: 'Stryl Manager',
+              orcaBotName: 'Studio Manager',
               reuseThreadSession: false
             }
           },
@@ -339,7 +339,7 @@ export default defineCheck({
       },
       listOrcaBots: {
         ok: true,
-        bots: [{ name: 'Stryl Manager', agent: 'claude', paused: false, specialty: null }]
+        bots: [{ name: 'Studio Manager', agent: 'claude', paused: false, specialty: null }]
       }
     }
   },
@@ -350,7 +350,7 @@ export default defineCheck({
         language: 'ko',
         status: 'connected',
         hasToken: true,
-        botDisplayName: '캐드봇',
+        botDisplayName: '중립 테스트봇',
         workspaceName: 'CAD Team',
         deviceAuth: null,
         activeBotId: 'bot_7d9ef83b362f4ac3',
@@ -372,15 +372,15 @@ export default defineCheck({
             autoForward: {
               ...pending.autoForward,
               mode: 'orca-bot',
-              orcaBotName: 'Stryl Manager',
+              orcaBotName: 'Studio Manager',
               reuseThreadSession: true
             }
           },
           {
             id: 'bot_7d9ef83b362f4ac3',
             label: '',
-            displayName: '캐드봇',
-            botDisplayName: '캐드봇',
+            displayName: '중립 테스트봇',
+            botDisplayName: '중립 테스트봇',
             workspaceName: 'CAD Team',
             avatarUrl: null,
             enabled: true,
@@ -401,7 +401,7 @@ export default defineCheck({
       },
       listOrcaBots: {
         ok: true,
-        bots: [{ name: 'Stryl Manager', agent: 'claude', paused: false, specialty: 'Main' }]
+        bots: [{ name: 'Studio Manager', agent: 'claude', paused: false, specialty: 'Main' }]
       }
     }
   },
@@ -441,6 +441,46 @@ export default defineCheck({
         ok: true,
         bots: [
           { id: 'ob-cad', name: '테스트봇', agent: 'codex', paused: false, specialty: 'CAD' }
+        ]
+      }
+    }
+  },
+  idleSessionCleanup: {
+    requests: {
+      getState: {
+        ...pending,
+        language: 'en',
+        status: 'connected',
+        hasToken: true,
+        botDisplayName: 'Studio Manager',
+        workspaceName: 'Alpha',
+        deviceAuth: null,
+        idleCloseHours: 6,
+        idleSessions: {
+          idleCloseHours: 6,
+          trackedCount: 4,
+          running: false,
+          lastCleanup: {
+            at: 1765757200000,
+            manual: true,
+            scanned: 6,
+            closed: 2,
+            alreadyClosed: 0,
+            skippedActive: 1,
+            skippedRecent: 3,
+            failed: 0
+          }
+        },
+        autoForward: {
+          ...pending.autoForward,
+          mode: 'orca-bot',
+          orcaBotName: 'Studio Manager'
+        }
+      },
+      listOrcaBots: {
+        ok: true,
+        bots: [
+          { name: 'Studio Manager', agent: 'claude', paused: false, specialty: 'Workspace manager' }
         ]
       }
     }

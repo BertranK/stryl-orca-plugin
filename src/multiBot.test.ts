@@ -198,7 +198,7 @@ test('config multi-bot helpers normalize orca-agent alias, sanitize avatar URLs,
   assert.equal(sanitizeAvatarUrl('javascript:alert(1)'), null)
   assert.equal(sanitizeAvatarUrl('https://cdn.example.com/a.png#frag'), null)
 
-  assert.equal(buildAvatarInitials('Stryl Manager'), 'SM')
+  assert.equal(buildAvatarInitials('Studio Manager'), 'SM')
   assert.equal(buildAvatarInitials('Helper'), 'HE')
   assert.equal(buildAvatarInitials('알파봇'), '알파')
   assert.equal(buildAvatarInitials('   '), 'SB')
@@ -213,7 +213,7 @@ test('1) single-to-multi lossless auto-migration is idempotent and preserves tok
       autoConnect: true,
       notifyMentions: false,
       autoForwardMode: 'orca-bot',
-      orcaBotName: 'Stryl Manager',
+      orcaBotName: 'Studio Manager',
       agentWorkspaceId: 'ws-main',
       agentKind: 'codex',
       autoForwardChannels: 'C1, C2'
@@ -232,8 +232,8 @@ test('1) single-to-multi lossless auto-migration is idempotent and preserves tok
       [ORCA_BOT_STATE_STORAGE_KEY]: {
         version: 2,
         threadChats: {
-          'stryl manager\0W1:U_A:C1:channel': {
-            botName: 'Stryl Manager',
+          'studio manager\0W1:U_A:C1:channel': {
+            botName: 'Studio Manager',
             workspaceId: 'W1',
             botUserId: 'U_A',
             threadKey: 'W1:U_A:C1:channel',
@@ -270,7 +270,7 @@ test('1) single-to-multi lossless auto-migration is idempotent and preserves tok
   const botId = store1.bots[0].id
   assert.equal(store1.activeBotId, botId)
   assert.equal(store1.bots[0].serverUrl, SERVER_A)
-  assert.equal(store1.bots[0].orcaBotName, 'Stryl Manager')
+  assert.equal(store1.bots[0].orcaBotName, 'Studio Manager')
   assert.equal(store1.bots[0].autoForwardMode, 'orca-bot')
   assert.equal(store1.bots[0].agentWorkspaceId, 'ws-main')
   assert.equal(store1.bots[0].agentKind, 'codex')
@@ -284,8 +284,8 @@ test('1) single-to-multi lossless auto-migration is idempotent and preserves tok
   const bridgeState = host.data().storage[ORCA_BOT_STATE_STORAGE_KEY] as {
     threadChats: Record<string, { botProfileId?: string; chatId: string }>
   }
-  assert.equal(bridgeState.threadChats[`${botId}\0stryl manager\0W1:U_A:C1:channel`]?.chatId, 'chat-legacy-a')
-  assert.equal(bridgeState.threadChats[`${botId}\0stryl manager\0W1:U_A:C1:channel`]?.botProfileId, botId)
+  assert.equal(bridgeState.threadChats[`${botId}\0studio manager\0W1:U_A:C1:channel`]?.chatId, 'chat-legacy-a')
+  assert.equal(bridgeState.threadChats[`${botId}\0studio manager\0W1:U_A:C1:channel`]?.botProfileId, botId)
   const feed1 = (await worker.request('getState')).feed
   assert.equal(feed1[0]?.botProfileId, botId)
 
@@ -582,7 +582,7 @@ test('4) orca-bot isolates thread_key namespaces per bot, respects reuseThreadSe
     token: TOKEN_A,
     label: 'Alpha',
     autoForwardMode: 'orca-bot',
-    orcaBotName: 'Stryl Manager',
+    orcaBotName: 'Studio Manager',
     reuseThreadSession: true
   })
   const addB = await worker.request('addBot', {
@@ -590,7 +590,7 @@ test('4) orca-bot isolates thread_key namespaces per bot, respects reuseThreadSe
     token: TOKEN_B,
     label: 'Beta',
     autoForwardMode: 'orca-bot',
-    orcaBotName: 'Stryl Manager',
+    orcaBotName: 'Studio Manager',
     reuseThreadSession: true
   })
   const sockA = latestSocketFor(h, TOKEN_A)
@@ -609,8 +609,8 @@ test('4) orca-bot isolates thread_key namespaces per bot, respects reuseThreadSe
   const bridgeStored = host.data().storage[ORCA_BOT_STATE_STORAGE_KEY] as {
     threadChats: Record<string, { chatId: string; botProfileId?: string }>
   }
-  const keyA = `${addA.botId}\0stryl manager\0W1:U_A:C1:t:1700000000.000010`
-  const keyB = `${addB.botId}\0stryl manager\0W1:U_B:C1:t:1700000000.000010`
+  const keyA = `${addA.botId}\0studio manager\0W1:U_A:C1:t:1700000000.000010`
+  const keyB = `${addB.botId}\0studio manager\0W1:U_B:C1:t:1700000000.000010`
   assert.ok(bridgeStored.threadChats[keyA], 'bot A session entry must exist')
   assert.ok(bridgeStored.threadChats[keyB], 'bot B session entry must exist')
   assert.notEqual(bridgeStored.threadChats[keyA].chatId, bridgeStored.threadChats[keyB].chatId)
@@ -667,7 +667,7 @@ test('5) enable/pause toggle and deleteBot clean up only the target bot secrets,
   })
   const host = mockHost({
     capabilities: CAPS,
-    settings: { serverUrl: SERVER_A, autoConnect: true, notifyMentions: false, autoForwardMode: 'orca-bot', orcaBotName: 'Stryl Manager' } as never,
+    settings: { serverUrl: SERVER_A, autoConnect: true, notifyMentions: false, autoForwardMode: 'orca-bot', orcaBotName: 'Studio Manager' } as never,
     secrets: { [TOKEN_SECRET_KEY]: TOKEN_A, [WEBHOOK_SECRET_KEY]: WEBHOOK_A }
   })
   const worker = await mountWorker(main, { host })
@@ -680,7 +680,7 @@ test('5) enable/pause toggle and deleteBot clean up only the target bot secrets,
     token: TOKEN_B,
     label: 'Beta',
     autoForwardMode: 'orca-bot',
-    orcaBotName: 'Stryl Manager'
+    orcaBotName: 'Studio Manager'
   })
   const botBId = addB.botId!
   await worker.request('saveWebhookUrl', { botId: botBId, url: WEBHOOK_B })
@@ -698,8 +698,8 @@ test('5) enable/pause toggle and deleteBot clean up only the target bot secrets,
   await flush(25)
 
   const preChats = host.data().storage[ORCA_BOT_STATE_STORAGE_KEY] as { threadChats: Record<string, { chatId: string }> }
-  const keyA = `${botAId}\0stryl manager\0W1:U_A:C1:channel`
-  const keyB = `${botBId}\0stryl manager\0W2:U_B:C2:channel`
+  const keyA = `${botAId}\0studio manager\0W1:U_A:C1:channel`
+  const keyB = `${botBId}\0studio manager\0W2:U_B:C2:channel`
   assert.ok(preChats.threadChats[keyA], 'expected bot A persisted session')
   assert.ok(preChats.threadChats[keyB], 'expected bot B persisted session')
   const chatBId = preChats.threadChats[keyB].chatId
@@ -1498,7 +1498,7 @@ test('13) unchanged device-auth polls emit zero extra publishes and publish burs
   assert.equal(latestPost.bots?.find((b) => b.id === b2.botId)?.label, 'Two-A')
 })
 
-test('14) device-auth adding 2nd bot (캐드봇, orcaBotName empty) succeeds cleanly and slims oversized mindmap.trigger feed payloads', async () => {
+test('14) device-auth adding 2nd bot (중립 테스트봇, orcaBotName empty) succeeds cleanly and slims oversized mindmap.trigger feed payloads', async () => {
   const h = install()
   const deviceCode = 'c'.repeat(43)
   h.fetchHandler = async (url) => {
@@ -1526,7 +1526,7 @@ test('14) device-auth adding 2nd bot (캐드봇, orcaBotName empty) succeeds cle
           status: 'approved',
           bot_token: TOKEN_B,
           server_url: SERVER_A,
-          bot: { id: 'U_CADBOT', username: 'cadbot', display_name: '캐드봇' },
+          bot: { id: 'U_CADBOT', username: 'cadbot', display_name: '중립 테스트봇' },
           workspace: { id: 'W_CAD', name: 'CAD WS' }
         })
       }
@@ -1541,7 +1541,7 @@ test('14) device-auth adding 2nd bot (캐드봇, orcaBotName empty) succeeds cle
       autoConnect: true,
       notifyMentions: false,
       autoForwardMode: 'orca-bot',
-      orcaBotName: 'Stryl Manager'
+      orcaBotName: 'Studio Manager'
     } as never,
     secrets: { [TOKEN_SECRET_KEY]: TOKEN_A }
   })
@@ -1554,7 +1554,7 @@ test('14) device-auth adding 2nd bot (캐드봇, orcaBotName empty) succeeds cle
   sockA.receive(readyFrame('U_A', 'W1', 'Alpha', 'WS Alpha'))
   await flush()
 
-  // Approve 2nd bot '캐드봇' with unassigned orcaBotName: "".
+  // Approve 2nd bot '중립 테스트봇' with unassigned orcaBotName: "".
   assert.equal((await worker.request('startDeviceAuth', { serverUrl: SERVER_A, mode: 'add' })).ok, true)
   const pollTimer = h.timeouts.filter((t) => !t.cleared && t.ms === 3000).pop()
   assert.ok(pollTimer)
@@ -1563,7 +1563,7 @@ test('14) device-auth adding 2nd bot (캐드봇, orcaBotName empty) succeeds cle
 
   const sockCad = latestSocketFor(h, TOKEN_B)
   sockCad.open()
-  sockCad.receive(readyFrame('U_CADBOT', 'W_CAD', '캐드봇', 'CAD WS'))
+  sockCad.receive(readyFrame('U_CADBOT', 'W_CAD', '중립 테스트봇', 'CAD WS'))
   await flush(16)
 
   // Oversized mindmap.trigger event with 200 x 1000-char recent_messages.
@@ -1592,7 +1592,7 @@ test('14) device-auth adding 2nd bot (캐드봇, orcaBotName empty) succeeds cle
 
   const state = await worker.request('getState')
   assert.equal(state.bots?.length, 2)
-  const cad = state.bots?.find((b) => b.botDisplayName === '캐드봇')
+  const cad = state.bots?.find((b) => b.botDisplayName === '중립 테스트봇')
   assert.ok(cad)
   assert.equal(cad?.status, 'connected')
   assert.equal(cad?.autoForward.orcaBotName, '')

@@ -54,7 +54,7 @@ function createFakeOrcaCli(options: {
   failOn?: (args: string[]) => { code: number; stdout?: string; stderr?: string } | Error | null
 } = {}) {
   const bots = options.bots ?? [
-    { id: 'bot-1', name: 'Stryl Manager', agent: 'claude' },
+    { id: 'bot-1', name: 'Studio Manager', agent: 'claude' },
     { id: 'bot-2', name: 'Ops Bot', agent: 'codex' }
   ]
   const automations: FakeAutomation[] = [...(options.automations ?? [])]
@@ -159,7 +159,7 @@ test('creates webhook.call automation with exact CLI flags, persists state witho
   })
 
   const created = await provisioner.provision({
-    botName: 'Stryl Manager',
+    botName: 'Studio Manager',
     workspaceId: 'W1',
     botUserId: 'U_BOT',
     workspaceName: 'Alpha',
@@ -175,7 +175,7 @@ test('creates webhook.call automation with exact CLI flags, persists state witho
 
   const createCall = cli.calls.find((c) => c[0] === 'automations' && c[1] === 'create')
   assert.ok(createCall)
-  assert.equal(createCall?.[createCall.indexOf('--bot') + 1], 'Stryl Manager')
+  assert.equal(createCall?.[createCall.indexOf('--bot') + 1], 'Studio Manager')
   assert.equal(createCall?.[createCall.indexOf('--name') + 1], 'Stryl Bot (Alpha)')
   assert.equal(createCall?.[createCall.indexOf('--on') + 1], WEBHOOK_TRIGGER_RULE)
   assert.equal(createCall?.[createCall.indexOf('--environment') + 1], 'local')
@@ -189,7 +189,7 @@ test('creates webhook.call automation with exact CLI flags, persists state witho
   // Second run with identical inputs reuses without create or edit.
   now += 500
   const reused = await provisioner.provision({
-    botName: 'Stryl Manager',
+    botName: 'Studio Manager',
     workspaceId: 'W1',
     botUserId: 'U_BOT',
     workspaceName: 'Alpha',
@@ -206,7 +206,7 @@ test('creates webhook.call automation with exact CLI flags, persists state witho
   now += 500
   cli.automations[0].prompt = 'stale prompt'
   const updated = await provisioner.provision({
-    botName: 'Stryl Manager',
+    botName: 'Studio Manager',
     workspaceId: 'W1',
     botUserId: 'U_BOT',
     workspaceName: 'Alpha',
@@ -255,7 +255,7 @@ test('recovers matching webhook.call automation after storage loss or deleted st
 
   // Empty storage discovers existing automation and reuses it.
   const recovered = await provisioner.provision({
-    botName: 'Stryl Manager',
+    botName: 'Studio Manager',
     workspaceId: 'W2',
     botUserId: 'U_B2',
     workspaceName: 'Beta'
@@ -272,7 +272,7 @@ test('recovers matching webhook.call automation after storage loss or deleted st
   cli.automations.length = 0
   cli.hooks.length = 0
   const recreated = await provisioner.provision({
-    botName: 'Stryl Manager',
+    botName: 'Studio Manager',
     workspaceId: 'W2',
     botUserId: 'U_B2',
     workspaceName: 'Beta'
@@ -288,7 +288,7 @@ test('recovers matching webhook.call automation after storage loss or deleted st
   cli.automations[0].prompt = `old instructions ${buildWebhookProvisionMarker({ workspaceId: 'W2', botUserId: 'U_B2' })}`
   const provisioner2 = new WebhookProvisioner({ storage: storage2, runExec: cli.runExec })
   const updated = await provisioner2.provision({
-    botName: 'Stryl Manager',
+    botName: 'Studio Manager',
     workspaceId: 'W2',
     botUserId: 'U_B2',
     workspaceName: 'Beta'
@@ -331,7 +331,7 @@ test('preserves same-name automation belonging to a different marker and recover
   })
   const pOther = new WebhookProvisioner({ storage: createMemoryStorage(), runExec: cliOther.runExec })
   const created = await pOther.provision({
-    botName: 'Stryl Manager',
+    botName: 'Studio Manager',
     workspaceId: 'W_NEW',
     botUserId: 'U_NEW',
     workspaceName: 'Shared'
@@ -370,7 +370,7 @@ test('preserves same-name automation belonging to a different marker and recover
   })
   const pLegacy = new WebhookProvisioner({ storage: createMemoryStorage(), runExec: cliLegacy.runExec })
   const recovered = await pLegacy.provision({
-    botName: 'Stryl Manager',
+    botName: 'Studio Manager',
     workspaceId: 'W_NEW',
     botUserId: 'U_NEW',
     workspaceName: 'Shared'
@@ -416,7 +416,7 @@ test('classifies CLI missing, bot missing, group-room denial, invalid bot name, 
     storage: createMemoryStorage(),
     runExec: createFakeOrcaCli({ failOn: () => new Error('Command not found: orca') }).runExec
   })
-  const noCli = await pNoCli.provision({ botName: 'Stryl Manager' })
+  const noCli = await pNoCli.provision({ botName: 'Studio Manager' })
   assert.equal(noCli.ok, false)
   if (!noCli.ok) assert.equal(noCli.errorCode, 'cli_not_found')
 
@@ -439,7 +439,7 @@ test('classifies CLI missing, bot missing, group-room denial, invalid bot name, 
           : null
     }).runExec
   })
-  const grp = await pGroup.provision({ botName: 'Stryl Manager' })
+  const grp = await pGroup.provision({ botName: 'Studio Manager' })
   assert.equal(grp.ok, false)
   if (!grp.ok) assert.equal(grp.errorCode, 'group_room_denied')
 
@@ -454,7 +454,7 @@ test('classifies CLI missing, bot missing, group-room denial, invalid bot name, 
           : null
     }).runExec
   })
-  const failed = await pFail.provision({ botName: 'Stryl Manager' })
+  const failed = await pFail.provision({ botName: 'Studio Manager' })
   assert.equal(failed.ok, false)
   if (!failed.ok) {
     assert.equal(failed.errorCode, 'cli_failed')
@@ -468,8 +468,8 @@ test('serializes concurrent provision calls and ignores outer RPC envelope id', 
   const cli = createFakeOrcaCli()
   const provisioner = new WebhookProvisioner({ storage: createMemoryStorage(), runExec: cli.runExec })
   const [first, second] = await Promise.all([
-    provisioner.provision({ botName: 'Stryl Manager', workspaceId: 'W1', botUserId: 'U_BOT' }),
-    provisioner.provision({ botName: 'Stryl Manager', workspaceId: 'W1', botUserId: 'U_BOT' })
+    provisioner.provision({ botName: 'Studio Manager', workspaceId: 'W1', botUserId: 'U_BOT' }),
+    provisioner.provision({ botName: 'Studio Manager', workspaceId: 'W1', botUserId: 'U_BOT' })
   ])
   assert.equal(first.ok, true)
   assert.equal(second.ok, true)
@@ -484,7 +484,7 @@ test('serializes concurrent provision calls and ignores outer RPC envelope id', 
     storage: createMemoryStorage(),
     runExec: async (_bin, args) => {
       if (args[0] === 'bot' && args[1] === 'list') {
-        return { code: 0, stdout: JSON.stringify({ id: 'local', ok: true, result: { bots: [{ id: 'bot-1', name: 'Stryl Manager' }] } }), stderr: '' }
+        return { code: 0, stdout: JSON.stringify({ id: 'local', ok: true, result: { bots: [{ id: 'bot-1', name: 'Studio Manager' }] } }), stderr: '' }
       }
       if (args[0] === 'webhooks' && args[1] === 'list') {
         return { code: 0, stdout: JSON.stringify({ id: 'local', ok: true, result: { hooks: [] } }), stderr: '' }
@@ -495,7 +495,7 @@ test('serializes concurrent provision calls and ignores outer RPC envelope id', 
       return { code: 0, stdout: JSON.stringify({ id: 'local', ok: true, result: {} }), stderr: '' }
     }
   })
-  const badRes = await badEnvelope.provision({ botName: 'Stryl Manager' })
+  const badRes = await badEnvelope.provision({ botName: 'Studio Manager' })
   assert.equal(badRes.ok, false)
   if (!badRes.ok) assert.equal(badRes.errorCode, 'cli_failed')
 
@@ -539,8 +539,8 @@ test('cleanupForDeletedBot deletes only exact webhook.call marker matches and pr
     [WEBHOOK_PROVISION_STORAGE_KEY]: {
       version: 1,
       records: {
-        'stryl manager\0W1\0U_DEL': {
-          botName: 'Stryl Manager',
+        'studio manager\0W1\0U_DEL': {
+          botName: 'Studio Manager',
           workspaceId: 'W1',
           botUserId: 'U_DEL',
           automationId: 'auto_target_stored',
@@ -626,7 +626,7 @@ test('cleanupForDeletedBot deletes only exact webhook.call marker matches and pr
     ['auto_drifted', 'auto_manual', 'auto_non_webhook_with_marker', 'auto_other_marker']
   )
   const storedRecords = (storage.data[WEBHOOK_PROVISION_STORAGE_KEY] as { records: Record<string, unknown> }).records
-  assert.equal('stryl manager\0W1\0U_DEL' in storedRecords, false)
+  assert.equal('studio manager\0W1\0U_DEL' in storedRecords, false)
   assert.equal('ops bot\0W1\0U_DEL' in storedRecords, true)
   const removeCalls = cli.calls.filter((c) => c[0] === 'automations' && c[1] === 'remove')
   for (const call of removeCalls) {
@@ -638,12 +638,12 @@ test('cleanupForDeletedBot deletes only exact webhook.call marker matches and pr
 
 test('cleanupForDeletedBot treats already-deleted as idempotent but preserves state on CLI missing or failure', async () => {
   const marker = buildWebhookProvisionMarker({ workspaceId: 'W1', botUserId: 'U_RETRY' })
-  const recordKey = 'stryl manager\0W1\0U_RETRY'
+  const recordKey = 'studio manager\0W1\0U_RETRY'
   const baseRecord = {
     version: 1,
     records: {
       [recordKey]: {
-        botName: 'Stryl Manager',
+        botName: 'Studio Manager',
         workspaceId: 'W1',
         botUserId: 'U_RETRY',
         automationId: 'auto_gone',
@@ -776,7 +776,7 @@ test('provision uses persisted lastConnectedIdentity only when origin and tokenF
 
   // Matching origin & fingerprint recovers persisted concrete scope.
   const matched = await provisioner.provision({
-    botName: 'Stryl Manager',
+    botName: 'Studio Manager',
     workspaceId: null,
     botUserId: null,
     serverOrigin: 'https://app.stryl.dev',
@@ -883,7 +883,7 @@ test('buildWebhookAutomationPrompt defaults channel mentions and DMs to top-leve
   })
   const provisioner = new WebhookProvisioner({ storage: createMemoryStorage(), runExec: cli.runExec })
   const outcome = await provisioner.provision({
-    botName: 'Stryl Manager',
+    botName: 'Studio Manager',
     workspaceId: 'W_RULE',
     botUserId: 'U_RULE',
     workspaceName: 'Gamma',

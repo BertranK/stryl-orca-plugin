@@ -169,5 +169,21 @@ export default {
   onboardingPickOrcaBotHint: "먼저 로컬 Orca 봇을 선택하면 이름과 프로필이 자동 전달되고 승인 즉시 자동 답장이 연결돼요. 비워 두면 수동으로 연결할 수 있어요.",
   onboardingSelectedBotHint: "Stryl 승인 화면에 {bot}의 이름과 아바타를 전달하고, 승인 완료 즉시 자동 답장을 연결해요.",
   onboardingNoOrcaBotsFallback: "로컬 Orca 봇을 찾지 못했어요. 지금 먼저 Stryl에 연결한 뒤 나중에 자동 전달을 수동으로 설정할 수 있어요.",
-  pendingBindingBot: "승인 완료 시 자동 연결될 Orca 봇: {bot}"
+  pendingBindingBot: "승인 완료 시 자동 연결될 Orca 봇: {bot}",
+  idleCloseTitle: "유휴 세션 정리",
+  idleCloseLabel: "유휴 세션 자동 닫기",
+  idleClose1h: "1시간",
+  idleClose6hDefault: "6시간 (기본)",
+  idleClose24h: "24시간",
+  idleClose72h: "72시간",
+  idleCloseOffHint: "자동 닫기가 꺼져 있어요. 추적 중인 Orca 봇 세션은 직접 닫을 때까지 유지돼요.",
+  idleCloseActiveHint: "{n}시간 동안 유휴 상태인 Stryl 세션을 자동으로 닫아요 (추적 중 {tracked}개). 실행·대기 중인 세션은 닫지 않아요.",
+  idleCloseNowBtn: "유휴 세션 지금 정리",
+  idleCloseRunning: "정리 중…",
+  idleCloseCleanedNotice: "유휴 세션 {n}개를 정리했어요.",
+  idleCloseNoneNotice: "정리할 유휴 세션이 없어요.",
+  idleCloseFailed: "유휴 세션 정리에 실패했어요.",
+  idleCloseLastCleaned: "최근 정리에서 {n}개 닫음.",
+  idleCloseLastNone: "최근 정리에서 닫을 세션 없음.",
+  idleCloseLastFailed: "최근 정리에서 {n}개 실패."
 } satisfies Messages

@@ -169,5 +169,21 @@ export default {
   onboardingPickOrcaBotHint: "Sélectionnez d'abord un bot Orca local pour préremplir son profil et lier automatiquement les réponses. Laissez vide pour une configuration manuelle.",
   onboardingSelectedBotHint: "Le nom et l'avatar de {bot} seront proposés dans Stryl, et la réponse automatique sera liée dès l'approbation.",
   onboardingNoOrcaBotsFallback: "Aucun bot Orca local trouvé. Vous pouvez quand même connecter Stryl maintenant et configurer le routage manuellement plus tard.",
-  pendingBindingBot: "Liaison automatique au bot Orca local : {bot}"
+  pendingBindingBot: "Liaison automatique au bot Orca local : {bot}",
+  idleCloseTitle: "Nettoyage des sessions inactives",
+  idleCloseLabel: "Fermer automatiquement les sessions inactives",
+  idleClose1h: "1 heure",
+  idleClose6hDefault: "6 heures (par défaut)",
+  idleClose24h: "24 heures",
+  idleClose72h: "72 heures",
+  idleCloseOffHint: "La fermeture automatique est désactivée. Les discussions Orca suivies restent ouvertes jusqu'à leur fermeture manuelle.",
+  idleCloseActiveHint: "Ferme les discussions Stryl inactives après {n} h ({tracked} suivie(s)). Les discussions actives ou en attente ne sont jamais fermées.",
+  idleCloseNowBtn: "Nettoyer les sessions inactives",
+  idleCloseRunning: "Nettoyage…",
+  idleCloseCleanedNotice: "{n} session(s) inactive(s) fermée(s).",
+  idleCloseNoneNotice: "Aucune session inactive à fermer.",
+  idleCloseFailed: "Échec du nettoyage des sessions inactives.",
+  idleCloseLastCleaned: "Dernier nettoyage : {n} session(s) fermée(s).",
+  idleCloseLastNone: "Dernier nettoyage : aucune session inactive.",
+  idleCloseLastFailed: "Dernier nettoyage : {n} échec(s)."
 } satisfies Messages

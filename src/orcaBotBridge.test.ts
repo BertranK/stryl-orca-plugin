@@ -6,6 +6,8 @@ import {
   buildCanonicalThreadKey,
   buildChildEnv,
   buildOrcaChatSubject,
+  isAlreadyClosedOrMissingCloseError,
+  isProtectedOrActiveCloseRefusal,
   parseOrcaBotList,
   parseOverlappingWebhooks,
   resolveOrcaCliBin,
@@ -13,9 +15,12 @@ import {
   wrapOrcaBotBatchPrompt,
   wrapOrcaBotPrompt,
   type BridgeStorageLike,
-  type ExecWithStdinRunner
+  type ExecWithStdinRunner,
+  type IdleCloseTimers
 } from './orcaBotBridge'
 import {
+  ORCA_BOT_IDLE_CLOSE_CHECK_INTERVAL_MS,
+  ORCA_BOT_IDLE_CLOSE_STARTUP_DELAY_MS,
   ORCA_BOT_MAX_BATCH_ITEMS,
   ORCA_BOT_MAX_BATCH_TEXT_CHARS,
   ORCA_BOT_STATE_STORAGE_KEY,
@@ -131,8 +136,8 @@ test('parseOrcaBotList filters invalid flags, deduplicates, sanitizes labels and
       ok: true,
       result: {
         bots: [
-          { name: 'Stryl Manager', agent: 'claude', paused: false, specialty: 'Main\u202e helper' },
-          { name: 'stryl manager', agent: 'codex', paused: true, specialty: 'dup' },
+          { name: 'Studio Manager', agent: 'claude', paused: false, specialty: 'Main\u202e helper' },
+          { name: 'studio manager', agent: 'codex', paused: true, specialty: 'dup' },
           { name: '--flag-injection', agent: 'claude', paused: false },
           { name: 'Bad\nName', agent: 'claude', paused: false },
           { name: 'Ops Bot', agent: 'codex', paused: true, specialty: 'Deploys' }
@@ -141,7 +146,7 @@ test('parseOrcaBotList filters invalid flags, deduplicates, sanitizes labels and
     })
   )
   assert.deepEqual(parsed, [
-    { name: 'Stryl Manager', agent: 'claude', paused: false, specialty: 'Main helper' },
+    { name: 'Studio Manager', agent: 'claude', paused: false, specialty: 'Main helper' },
     { name: 'Ops Bot', agent: 'codex', paused: true, specialty: 'Deploys' }
   ])
 
@@ -170,7 +175,7 @@ test('wrapOrcaBotPrompt and wrapOrcaBotBatchPrompt enforce XML escaping, BiDi st
       senderName: 'Eve "<root>"\u202e'
     }),
     {
-      botName: 'Stryl Manager',
+      botName: 'Studio Manager',
       threadKey: 'W1:U_BOT:C1:channel',
       replyThreadTs: null,
       batchId: 'batch-sec-1',
@@ -203,7 +208,7 @@ test('wrapOrcaBotPrompt and wrapOrcaBotBatchPrompt enforce XML escaping, BiDi st
         mindmap: { id: 'mm_9', title: 'Road "Map"', layout: 'radial', version: 3 }
       }
     }),
-    { botName: 'Stryl Manager', threadKey: 'W1:U_BOT:C1:mm:mm_9', replyThreadTs: null }
+    { botName: 'Studio Manager', threadKey: 'W1:U_BOT:C1:mm:mm_9', replyThreadTs: null }
   )
   assert.ok(mmPrompt.includes('upsert_mindmap'))
   assert.ok(mmPrompt.includes('Do NOT call `stryl` MCP `post_message`'))
@@ -266,7 +271,7 @@ test('Option A Turn 1 (--chat new --full + agent read poll) and Turn 2+ (bot cha
         stdout: JSON.stringify({
           ok: true,
           result: {
-            bot: 'Stryl Manager',
+            bot: 'Studio Manager',
             chats: [{ id: 'chat-uuid-1', title: 'stryl-bot: Stryl [C1:channel]', home: false, closed: false, lastActivityAt: 100 }]
           }
         }),
@@ -381,7 +386,7 @@ test('Option A Turn 1 (--chat new --full + agent read poll) and Turn 2+ (bot cha
 
   try {
     const r1 = await bridge.runTurn({
-      botName: 'Stryl Manager',
+      botName: 'Studio Manager',
       botUserId: 'U_BOT',
       item: makeItem({ eventId: 'ev-1' }),
       replyThreadTs: null
@@ -392,10 +397,10 @@ test('Option A Turn 1 (--chat new --full + agent read poll) and Turn 2+ (bot cha
       assert.equal(r1.orcaMessageId, 'msg_turn1')
       assert.equal(r1.output, 'First answer [redacted]')
     }
-    assert.equal(await bridge.hasTrackedThread('Stryl Manager', 'W1:U_BOT:C1:channel'), true)
+    assert.equal(await bridge.hasTrackedThread('Studio Manager', 'W1:U_BOT:C1:channel'), true)
 
     const r2 = await bridge.runTurn({
-      botName: 'Stryl Manager',
+      botName: 'Studio Manager',
       botUserId: 'U_BOT',
       item: makeItem({ eventId: 'ev-2', ts: '1700000000.000200' }),
       replyThreadTs: null
@@ -418,7 +423,7 @@ test('Option A Turn 1 (--chat new --full + agent read poll) and Turn 2+ (bot cha
 
 test('closed or missing chat recreates and clears all aliases for chatId; non-recreatable errors never recreate', async () => {
   const closedErrors: Array<{ code: string; message: string }> = [
-    { code: 'bot_chat_not_found', message: 'Stryl Manager has no chat chat-old' },
+    { code: 'bot_chat_not_found', message: 'Studio Manager has no chat chat-old' },
     { code: 'session_caller_not_live', message: 'Agent session chat-old has ended: its chat was closed.' },
     { code: 'session_caller_unknown', message: 'No Orca agent session chat-old exists on this host.' },
     { code: 'agent_unknown', message: 'No agent chat-old on this Orca' }
@@ -429,16 +434,16 @@ test('closed or missing chat recreates and clears all aliases for chatId; non-re
       [ORCA_BOT_STATE_STORAGE_KEY]: {
         version: 2,
         threadChats: {
-          'stryl manager\0W1:U_BOT:C1:channel': {
-            botName: 'Stryl Manager', workspaceId: 'W1', botUserId: 'U_BOT',
+          'studio manager\0W1:U_BOT:C1:channel': {
+            botName: 'Studio Manager', workspaceId: 'W1', botUserId: 'U_BOT',
             threadKey: 'W1:U_BOT:C1:channel', chatId: 'chat-old', subject: 's', updatedAt: Date.now()
           },
-          'stryl manager\0W1:U_BOT:C1:alias': {
-            botName: 'Stryl Manager', workspaceId: 'W1', botUserId: 'U_BOT',
+          'studio manager\0W1:U_BOT:C1:alias': {
+            botName: 'Studio Manager', workspaceId: 'W1', botUserId: 'U_BOT',
             threadKey: 'W1:U_BOT:C1:alias', chatId: 'chat-old', subject: 'a', updatedAt: Date.now()
           },
-          'stryl manager\0W1:U_BOT:C2:channel': {
-            botName: 'Stryl Manager', workspaceId: 'W1', botUserId: 'U_BOT',
+          'studio manager\0W1:U_BOT:C2:channel': {
+            botName: 'Studio Manager', workspaceId: 'W1', botUserId: 'U_BOT',
             threadKey: 'W1:U_BOT:C2:channel', chatId: 'chat-keep', subject: 'k', updatedAt: Date.now()
           }
         }
@@ -481,13 +486,13 @@ test('closed or missing chat recreates and clears all aliases for chatId; non-re
         return { code: 1, stdout: '', stderr: 'unexpected' }
       }
     })
-    const res = await bridge.runTurn({ botName: 'Stryl Manager', botUserId: 'U_BOT', item: makeItem(), replyThreadTs: null })
+    const res = await bridge.runTurn({ botName: 'Studio Manager', botUserId: 'U_BOT', item: makeItem(), replyThreadTs: null })
     assert.equal(res.ok, true, tc.code)
     assert.equal(recreated, true, tc.code)
     const saved = (storage.data[ORCA_BOT_STATE_STORAGE_KEY] as { threadChats: Record<string, { chatId: string }> }).threadChats
-    assert.equal(saved['stryl manager\0W1:U_BOT:C1:alias'], undefined, `${tc.code} must drop alias sharing chat-old`)
-    assert.equal(saved['stryl manager\0W1:U_BOT:C2:channel']?.chatId, 'chat-keep')
-    assert.equal(saved['stryl manager\0W1:U_BOT:C1:channel']?.chatId, 'chat-new')
+    assert.equal(saved['studio manager\0W1:U_BOT:C1:alias'], undefined, `${tc.code} must drop alias sharing chat-old`)
+    assert.equal(saved['studio manager\0W1:U_BOT:C2:channel']?.chatId, 'chat-keep')
+    assert.equal(saved['studio manager\0W1:U_BOT:C1:channel']?.chatId, 'chat-new')
     bridge.dispose()
   }
 
@@ -497,8 +502,8 @@ test('closed or missing chat recreates and clears all aliases for chatId; non-re
       [ORCA_BOT_STATE_STORAGE_KEY]: {
         version: 2,
         threadChats: {
-          'stryl manager\0W1:U_BOT:C1:channel': {
-            botName: 'Stryl Manager', workspaceId: 'W1', botUserId: 'U_BOT',
+          'studio manager\0W1:U_BOT:C1:channel': {
+            botName: 'Studio Manager', workspaceId: 'W1', botUserId: 'U_BOT',
             threadKey: 'W1:U_BOT:C1:channel', chatId: 'chat-keep', subject: 's', updatedAt: Date.now()
           }
         }
@@ -519,10 +524,10 @@ test('closed or missing chat recreates and clears all aliases for chatId; non-re
         return { code: 1, stdout: '', stderr: 'unexpected' }
       }
     })
-    const res = await bridge.runTurn({ botName: 'Stryl Manager', botUserId: 'U_BOT', item: makeItem(), replyThreadTs: null })
+    const res = await bridge.runTurn({ botName: 'Studio Manager', botUserId: 'U_BOT', item: makeItem(), replyThreadTs: null })
     assert.equal(res.ok, false, code)
     assert.equal(newChatCalls, 0, `${code} must never recreate`)
-    assert.equal(await bridge.hasTrackedThread('Stryl Manager', 'W1:U_BOT:C1:channel'), true)
+    assert.equal(await bridge.hasTrackedThread('Studio Manager', 'W1:U_BOT:C1:channel'), true)
     bridge.dispose()
   }
 })
@@ -821,7 +826,7 @@ test('parseOverlappingWebhooks and listOverlappingWebhooks detect live Stryl web
       throw new Error('CLI unavailable')
     }
   })
-  assert.deepEqual(await failingBridge.listOverlappingWebhooks('Stryl Manager'), [])
+  assert.deepEqual(await failingBridge.listOverlappingWebhooks('Studio Manager'), [])
   failingBridge.dispose()
 })
 
@@ -938,42 +943,42 @@ test('refreshOverlappingWebhooks deduplicates in-flight calls, caches failures w
     }
   })
 
-  assert.equal(bridge.getCachedOverlappingWebhooks('Stryl Manager').hit, false)
+  assert.equal(bridge.getCachedOverlappingWebhooks('Studio Manager').hit, false)
 
   // Concurrent callers share one CLI call (case-insensitive key).
-  const p1 = bridge.refreshOverlappingWebhooks('Stryl Manager')
-  const p2 = bridge.refreshOverlappingWebhooks('stryl manager')
+  const p1 = bridge.refreshOverlappingWebhooks('Studio Manager')
+  const p2 = bridge.refreshOverlappingWebhooks('studio manager')
   await new Promise((r) => globalThis.setTimeout(r, 0))
   assert.equal(webhookCalls, 1)
   releasePending()
   const [h1, h2] = await Promise.all([p1, p2])
   assert.equal(h1[0].automationName, 'Hook 1')
   assert.equal(h2[0].automationName, 'Hook 1')
-  assert.equal(bridge.getCachedOverlappingWebhooks('Stryl Manager').fresh, true)
+  assert.equal(bridge.getCachedOverlappingWebhooks('Studio Manager').fresh, true)
 
   // TTL cache hit.
   clockNow += 20_000
-  const hit = await bridge.refreshOverlappingWebhooks('Stryl Manager')
+  const hit = await bridge.refreshOverlappingWebhooks('Studio Manager')
   assert.equal(webhookCalls, 1)
   assert.equal(hit[0].automationName, 'Hook 1')
 
   // Explicit invalidation forces next refresh; failures are cached for 30s backoff.
-  bridge.invalidateOverlappingWebhooks('Stryl Manager')
-  assert.equal(bridge.getCachedOverlappingWebhooks('Stryl Manager').hit, false)
+  bridge.invalidateOverlappingWebhooks('Studio Manager')
+  assert.equal(bridge.getCachedOverlappingWebhooks('Studio Manager').hit, false)
   failNext = true
-  const failed = await bridge.refreshOverlappingWebhooks('Stryl Manager')
+  const failed = await bridge.refreshOverlappingWebhooks('Studio Manager')
   assert.deepEqual(failed, [])
   assert.equal(webhookCalls, 2)
   clockNow += 15_000
-  assert.equal(bridge.getCachedOverlappingWebhooks('Stryl Manager').fresh, true)
-  const backoff = await bridge.refreshOverlappingWebhooks('Stryl Manager')
+  assert.equal(bridge.getCachedOverlappingWebhooks('Studio Manager').fresh, true)
+  const backoff = await bridge.refreshOverlappingWebhooks('Studio Manager')
   assert.deepEqual(backoff, [])
   assert.equal(webhookCalls, 2)
 
   // After failure backoff expires, retries cleanly.
   failNext = false
   clockNow += 20_000
-  const recovered = await bridge.refreshOverlappingWebhooks('Stryl Manager')
+  const recovered = await bridge.refreshOverlappingWebhooks('Studio Manager')
   assert.equal(webhookCalls, 3)
   assert.equal(recovered[0].automationName, 'Hook 3')
 
@@ -1532,4 +1537,754 @@ test('Retry replay regression: initial orchestration send, agent send, and overs
 
   assert.equal(sendCalls.length, 3)
   assert.ok(sendCalls.every((args) => !args.includes('--retry-request')))
+})
+
+test('idle session cleanup closes 6h+ tracked chats only and preserves recent, home, self, and untracked chats', async () => {
+  const hour = 60 * 60 * 1000
+  const baseNow = 1_700_000_000_000
+  const storage = createMemoryStorage({
+    [ORCA_BOT_STATE_STORAGE_KEY]: {
+      version: 2,
+      threadChats: {
+        'bot_a\0manager\0W1:U_BOT:C1:t:old': {
+          botProfileId: 'bot_a',
+          botName: 'Manager',
+          workspaceId: 'W1',
+          botUserId: 'U_BOT',
+          threadKey: 'W1:U_BOT:C1:t:old',
+          chatId: 'chat-old-idle',
+          subject: 'Stryl [C1:t:old]',
+          updatedAt: baseNow - 6 * hour - 1_000
+        },
+        'bot_a\0manager\0W1:U_BOT:C1:t:recent': {
+          botProfileId: 'bot_a',
+          botName: 'Manager',
+          workspaceId: 'W1',
+          botUserId: 'U_BOT',
+          threadKey: 'W1:U_BOT:C1:t:recent',
+          chatId: 'chat-recent',
+          subject: 'Stryl [C1:t:recent]',
+          updatedAt: baseNow - 5 * hour - 59 * 60 * 1000
+        },
+        'bot_a\0manager\0W1:U_BOT:C1:t:home': {
+          botProfileId: 'bot_a',
+          botName: 'Manager',
+          workspaceId: 'W1',
+          botUserId: 'U_BOT',
+          threadKey: 'W1:U_BOT:C1:t:home',
+          chatId: 'chat-home',
+          subject: 'Home',
+          updatedAt: baseNow - 10 * hour
+        },
+        'bot_a\0manager\0W1:U_BOT:C1:t:self': {
+          botProfileId: 'bot_a',
+          botName: 'Manager',
+          workspaceId: 'W1',
+          botUserId: 'U_BOT',
+          threadKey: 'W1:U_BOT:C1:t:self',
+          chatId: 'chat-self',
+          subject: 'Self',
+          updatedAt: baseNow - 10 * hour
+        },
+        'bot_a\0manager\0W1:U_BOT:C1:t:group': {
+          botProfileId: 'bot_a',
+          botName: 'Manager',
+          workspaceId: 'W1',
+          botUserId: 'U_BOT',
+          threadKey: 'W1:U_BOT:C1:t:group',
+          chatId: 'bot-group-member-123',
+          subject: 'Group',
+          updatedAt: baseNow - 10 * hour
+        }
+      }
+    }
+  })
+
+  const closeCalls: string[][] = []
+  const bridge = new OrcaBotBridge({
+    storage,
+    now: () => baseNow,
+    runExec: async (_bin, args) => {
+      if (args[0] === 'bot' && args[1] === 'chats' && args[2] !== 'close') {
+        assert.deepEqual(args, ['bot', 'chats', '--environment', 'local', '--bot', 'Manager', '--json'])
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            ok: true,
+            result: {
+              chats: [
+                { id: 'chat-old-idle', home: false, self: false, closed: false, lastActivityAt: baseNow - 7 * hour, lastTurn: { state: 'settled' } },
+                { id: 'chat-home', home: true, self: false, closed: false, lastActivityAt: baseNow - 12 * hour },
+                { id: 'chat-self', home: false, self: true, closed: false, lastActivityAt: baseNow - 12 * hour },
+                { id: 'chat-untracked-old', home: false, self: false, closed: false, lastActivityAt: baseNow - 99 * hour, lastTurn: { state: 'settled' } }
+              ]
+            }
+          }),
+          stderr: ''
+        }
+      }
+      if (args[0] === 'bot' && args[1] === 'chats' && args[2] === 'close') {
+        closeCalls.push([...args])
+        assert.deepEqual(args, ['bot', 'chats', 'close', 'chat-old-idle', '--environment', 'local', '--bot', 'Manager', '--json'])
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            ok: true,
+            result: {
+              bot: 'Manager',
+              chats: [{ chatId: 'chat-old-idle', title: 'Stryl [C1:t:old]', status: 'closed' }]
+            }
+          }),
+          stderr: ''
+        }
+      }
+      return { code: 1, stdout: '', stderr: 'unexpected' }
+    }
+  })
+
+  try {
+    const summary = await bridge.cleanupIdleSessions({ idleCloseHours: 6 })
+    assert.equal(summary.scanned, 5)
+    assert.equal(summary.closed, 1)
+    assert.equal(summary.alreadyClosed, 0)
+    assert.equal(summary.skippedRecent, 1)
+    assert.equal(summary.skippedActive, 3)
+    assert.equal(summary.failed, 0)
+    assert.equal(closeCalls.length, 1)
+    assert.equal(await bridge.hasTrackedThread('Manager', 'W1:U_BOT:C1:t:old', null, 'bot_a'), false)
+    assert.equal(await bridge.hasTrackedThread('Manager', 'W1:U_BOT:C1:t:recent', null, 'bot_a'), true)
+    assert.equal(await bridge.hasTrackedThread('Manager', 'W1:U_BOT:C1:t:home', null, 'bot_a'), true)
+    assert.equal(await bridge.hasTrackedThread('Manager', 'W1:U_BOT:C1:t:self', null, 'bot_a'), true)
+    assert.equal(await bridge.hasTrackedThread('Manager', 'W1:U_BOT:C1:t:group', null, 'bot_a'), true)
+    assert.equal(bridge.getTrackedThreadCount(), 4)
+  } finally {
+    bridge.dispose()
+  }
+})
+
+test('idle session cleanup protects active/queued turns in-process, in Orca live list, and on close refusal', async () => {
+  assert.equal(isProtectedOrActiveCloseRefusal(null, 'This chat is working and cannot be closed'), true)
+  assert.equal(isAlreadyClosedOrMissingCloseError(null, 'This chat is working and cannot be closed'), false)
+  assert.equal(isAlreadyClosedOrMissingCloseError(null, 'PR 리뷰 has no such chat here.'), true)
+  assert.equal(isAlreadyClosedOrMissingCloseError('runtime_unavailable', 'restarting'), false)
+  assert.equal(isAlreadyClosedOrMissingCloseError('bot_paused', 'paused'), false)
+
+  const hour = 60 * 60 * 1000
+  const baseNow = 1_700_000_000_000
+  const storage = createMemoryStorage({
+    [ORCA_BOT_STATE_STORAGE_KEY]: {
+      version: 2,
+      threadChats: {
+        'manager\0W1:U_BOT:C1:t:1700000000.000111': {
+          botName: 'Manager',
+          workspaceId: 'W1',
+          botUserId: 'U_BOT',
+          threadKey: 'W1:U_BOT:C1:t:1700000000.000111',
+          chatId: 'chat-layer1',
+          subject: 'Stryl [C1:t:1700000000.000111]',
+          updatedAt: baseNow - 8 * hour
+        },
+        'manager\0W1:U_BOT:C1:t:1700000000.000222': {
+          botName: 'Manager',
+          workspaceId: 'W1',
+          botUserId: 'U_BOT',
+          threadKey: 'W1:U_BOT:C1:t:1700000000.000222',
+          chatId: 'chat-working',
+          subject: 'Stryl [C1:t:1700000000.000222]',
+          updatedAt: baseNow - 8 * hour
+        },
+        'manager\0W1:U_BOT:C1:t:1700000000.000333': {
+          botName: 'Manager',
+          workspaceId: 'W1',
+          botUserId: 'U_BOT',
+          threadKey: 'W1:U_BOT:C1:t:1700000000.000333',
+          chatId: 'chat-live-recent',
+          subject: 'Stryl [C1:t:1700000000.000333]',
+          updatedAt: baseNow - 8 * hour
+        },
+        'manager\0W1:U_BOT:C1:t:1700000000.000444': {
+          botName: 'Manager',
+          workspaceId: 'W1',
+          botUserId: 'U_BOT',
+          threadKey: 'W1:U_BOT:C1:t:1700000000.000444',
+          chatId: 'chat-refused',
+          subject: 'Stryl [C1:t:1700000000.000444]',
+          updatedAt: baseNow - 8 * hour
+        }
+      }
+    }
+  })
+
+  const releaseTurn = deferred<void>()
+  const layer1Started = deferred<void>()
+  const closedIds: string[] = []
+
+  const bridge = new OrcaBotBridge({
+    storage,
+    now: () => baseNow,
+    coalesceDebounceMs: 0,
+    pollIntervalMs: 5,
+    retryDelayMs: 5,
+    runExec: async (_bin, args) => {
+      if (args[0] === 'bot' && args[1] === 'chats' && args[2] !== 'close') {
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            ok: true,
+            result: {
+              chats: [
+                { id: 'chat-layer1', home: false, self: false, closed: false, lastActivityAt: baseNow - 8 * hour, lastTurn: { state: 'settled' } },
+                { id: 'chat-working', home: false, self: false, closed: false, lastActivityAt: baseNow - 8 * hour, lastTurn: { state: 'working' } },
+                { id: 'chat-live-recent', home: false, self: false, closed: false, lastActivityAt: baseNow - 1 * hour, lastTurn: { state: 'settled' } },
+                { id: 'chat-refused', home: false, self: false, closed: false, lastActivityAt: baseNow - 8 * hour, lastTurn: { state: 'settled' } }
+              ]
+            }
+          }),
+          stderr: ''
+        }
+      }
+      if (args[0] === 'agent' && args[1] === 'send') {
+        layer1Started.resolve()
+        await releaseTurn.promise
+        return {
+          code: 0,
+          stdout: JSON.stringify({ ok: true, result: { status: 'accepted', receipt: { requestId: 'req-1' } } }),
+          stderr: ''
+        }
+      }
+      if (args[0] === 'agent' && args[1] === 'wait') {
+        return { code: 0, stdout: JSON.stringify({ ok: true, result: { status: 'done', outcome: 'success' } }), stderr: '' }
+      }
+      if (args[0] === 'agent' && args[1] === 'read') {
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            ok: true,
+            result: { state: 'done', limited: false, entries: [{ kind: 'message', role: 'assistant', text: 'done' }] }
+          }),
+          stderr: ''
+        }
+      }
+      if (args[0] === 'bot' && args[1] === 'chats' && args[2] === 'close') {
+        closedIds.push(args[3])
+        return {
+          code: 1,
+          stdout: JSON.stringify({
+            ok: true,
+            result: {
+              bot: 'Manager',
+              chats: [
+                {
+                  chatId: 'chat-refused',
+                  title: 'Stryl [C1:t:1700000000.000444]',
+                  status: 'refused',
+                  reason: 'Left open: someone is looking at this chat.'
+                }
+              ]
+            }
+          }),
+          stderr: ''
+        }
+      }
+      return { code: 1, stdout: '', stderr: 'unexpected' }
+    }
+  })
+
+  try {
+    const activeTurn = bridge.enqueueTurn({
+      botName: 'Manager',
+      botUserId: 'U_BOT',
+      item: makeItem({ eventId: 'ev-active', threadTs: '1700000000.000111', ts: '1700000000.000500' }),
+      replyThreadTs: '1700000000.000111'
+    })
+    await layer1Started.promise
+
+    const summary = await bridge.cleanupIdleSessions({ idleCloseHours: 6 })
+    assert.deepEqual(closedIds, ['chat-refused'])
+    assert.equal(summary.closed, 0)
+    assert.equal(summary.alreadyClosed, 0)
+    assert.equal(summary.skippedActive, 3)
+    assert.equal(summary.skippedRecent, 1)
+    assert.equal(summary.failed, 0)
+    // live-recent updatedAt was refreshed from Orca lastActivityAt.
+    const refreshed = await bridge.getThreadChat('Manager', 'W1:U_BOT:C1:t:1700000000.000333')
+    assert.equal(refreshed?.updatedAt, baseNow - 1 * hour)
+    assert.equal(await bridge.hasTrackedThread('Manager', 'W1:U_BOT:C1:t:1700000000.000111'), true)
+    assert.equal(await bridge.hasTrackedThread('Manager', 'W1:U_BOT:C1:t:1700000000.000222'), true)
+    assert.equal(await bridge.hasTrackedThread('Manager', 'W1:U_BOT:C1:t:1700000000.000444'), true)
+
+    releaseTurn.resolve()
+    await activeTurn
+  } finally {
+    releaseTurn.resolve()
+    bridge.dispose()
+  }
+})
+
+test('idle session cleanup disables at 0, handles already-closed idempotently, preserves transient errors for retry, and reopens fresh chat on next message', async () => {
+  const hour = 60 * 60 * 1000
+  const baseNow = 1_700_000_000_000
+  const storage = createMemoryStorage({
+    [ORCA_BOT_STATE_STORAGE_KEY]: {
+      version: 2,
+      threadChats: {
+        'manager\0W1:U_BOT:C1:t:already-list': {
+          botName: 'Manager',
+          workspaceId: 'W1',
+          botUserId: 'U_BOT',
+          threadKey: 'W1:U_BOT:C1:t:already-list',
+          chatId: 'chat-closed-in-list',
+          subject: 's1',
+          updatedAt: baseNow - 10 * hour
+        },
+        'manager\0W1:U_BOT:C1:t:missing-close': {
+          botName: 'Manager',
+          workspaceId: 'W1',
+          botUserId: 'U_BOT',
+          threadKey: 'W1:U_BOT:C1:t:missing-close',
+          chatId: 'chat-missing-on-close',
+          subject: 's2',
+          updatedAt: baseNow - 10 * hour
+        },
+        'manager\0W1:U_BOT:C1:t:retry': {
+          botName: 'Manager',
+          workspaceId: 'W1',
+          botUserId: 'U_BOT',
+          threadKey: 'W1:U_BOT:C1:t:retry',
+          chatId: 'chat-transient',
+          subject: 's3',
+          updatedAt: baseNow - 10 * hour
+        }
+      }
+    }
+  })
+
+  let execCalls = 0
+  let closeAttempt = 0
+  let recreatedBatchId = ''
+  const bridge = new OrcaBotBridge({
+    storage,
+    now: () => baseNow,
+    coalesceDebounceMs: 0,
+    pollIntervalMs: 5,
+    retryDelayMs: 5,
+    runExec: async (_bin, args, opts) => {
+      execCalls += 1
+      if (args[0] === 'bot' && args[1] === 'chats' && args[2] !== 'close') {
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            ok: true,
+            result: {
+              chats: [
+                { id: 'chat-closed-in-list', home: false, self: false, closed: true, lastActivityAt: baseNow - 10 * hour },
+                { id: 'chat-transient', home: false, self: false, closed: false, lastActivityAt: baseNow - 10 * hour, lastTurn: { state: 'settled' } }
+              ]
+            }
+          }),
+          stderr: ''
+        }
+      }
+      if (args[0] === 'bot' && args[1] === 'chats' && args[2] === 'close') {
+        closeAttempt += 1
+        if (closeAttempt === 1) {
+          return {
+            code: 1,
+            stdout: JSON.stringify({
+              ok: true,
+              result: {
+                bot: 'Manager',
+                chats: [
+                  { chatId: 'chat-missing-on-close', title: null, status: 'refused', reason: 'Manager has no such chat here.' },
+                  { chatId: 'chat-transient', title: 's3', status: 'error', code: 'runtime_unavailable', reason: 'Orca restarting' }
+                ]
+              }
+            }),
+            stderr: ''
+          }
+        }
+        // Second cycle succeeds after transient error clears.
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            ok: true,
+            result: {
+              bot: 'Manager',
+              chats: [{ chatId: 'chat-transient', title: 's3', status: 'closed' }]
+            }
+          }),
+          stderr: ''
+        }
+      }
+      if (args[0] === 'orchestration' && args[1] === 'send') {
+        assert.equal(args[args.indexOf('--chat') + 1], 'new')
+        recreatedBatchId = extractBatchId(opts.stdin ?? '')
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            ok: true,
+            result: { message: { id: 'msg-reopened', to_handle: 'orca_session_id:chat-reopened-1' } }
+          }),
+          stderr: ''
+        }
+      }
+      if (args[0] === 'agent' && args[1] === 'read') {
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            ok: true,
+            result: {
+              state: 'done',
+              limited: false,
+              entries: [
+                { kind: 'message', role: 'user', text: `batch_id="${recreatedBatchId}"` },
+                { kind: 'message', role: 'assistant', text: 'reopened ok' }
+              ]
+            }
+          }),
+          stderr: ''
+        }
+      }
+      return { code: 1, stdout: '', stderr: 'unexpected' }
+    }
+  })
+
+  try {
+    // 0 hours disables cleanup with zero CLI calls.
+    const disabled = await bridge.cleanupIdleSessions({ idleCloseHours: 0 })
+    assert.equal(execCalls, 0)
+    assert.equal(disabled.scanned, 0)
+
+    // Cycle 1: list-closed + missing-close cleaned idempotently; transient preserved without throwing.
+    const first = await bridge.cleanupIdleSessions({ idleCloseHours: 6 })
+    assert.equal(first.alreadyClosed, 2)
+    assert.equal(first.failed, 1)
+    assert.equal(await bridge.hasTrackedThread('Manager', 'W1:U_BOT:C1:t:already-list'), false)
+    assert.equal(await bridge.hasTrackedThread('Manager', 'W1:U_BOT:C1:t:missing-close'), false)
+    assert.equal(await bridge.hasTrackedThread('Manager', 'W1:U_BOT:C1:t:retry'), true)
+
+    // Cycle 2: transient entry closes cleanly on retry.
+    const second = await bridge.cleanupIdleSessions({ idleCloseHours: 6 })
+    assert.equal(second.closed, 1)
+    assert.equal(second.failed, 0)
+    assert.equal(await bridge.hasTrackedThread('Manager', 'W1:U_BOT:C1:t:retry'), false)
+
+    // New message on closed thread automatically starts a new chat.
+    const reopened = await bridge.runTurn({
+      botName: 'Manager',
+      botUserId: 'U_BOT',
+      item: makeItem({ eventId: 'ev-reopen', event: 'thread_reply', threadTs: '1700000000.000100', ts: '1700000000.000900' }),
+      replyThreadTs: '1700000000.000100'
+    })
+    assert.equal(reopened.ok, true)
+    if (reopened.ok) {
+      assert.equal(reopened.chatId, 'chat-reopened-1')
+      assert.equal(reopened.output, 'reopened ok')
+    }
+  } finally {
+    bridge.dispose()
+  }
+})
+
+test('idle close scheduler arms unref timers, single-flights overlaps, pauses at 0, and cleans up on dispose', async () => {
+  const timeouts: Array<{ fn: () => void; ms: number; cleared: boolean; unreffed: boolean }> = []
+  const intervals: Array<{ fn: () => void; ms: number; cleared: boolean; unreffed: boolean }> = []
+  const timers: IdleCloseTimers = {
+    setTimeout(fn, ms) {
+      const h = {
+        fn,
+        ms,
+        cleared: false,
+        unreffed: false,
+        unref() {
+          h.unreffed = true
+        }
+      }
+      timeouts.push(h)
+      return h
+    },
+    clearTimeout(handle) {
+      if (handle) (handle as { cleared: boolean }).cleared = true
+    },
+    setInterval(fn, ms) {
+      const h = {
+        fn,
+        ms,
+        cleared: false,
+        unreffed: false,
+        unref() {
+          h.unreffed = true
+        }
+      }
+      intervals.push(h)
+      return h
+    },
+    clearInterval(handle) {
+      if (handle) (handle as { cleared: boolean }).cleared = true
+    }
+  }
+
+  let hours: 0 | 6 = 0
+  let listCalls = 0
+  const releaseList = deferred<void>()
+  const storage = createMemoryStorage({
+    [ORCA_BOT_STATE_STORAGE_KEY]: {
+      version: 2,
+      threadChats: {
+        'manager\0W1:U_BOT:C1:channel': {
+          botName: 'Manager',
+          workspaceId: 'W1',
+          botUserId: 'U_BOT',
+          threadKey: 'W1:U_BOT:C1:channel',
+          chatId: 'chat-sched',
+          subject: 'Stryl [C1:channel]',
+          updatedAt: 1_000
+        }
+      }
+    }
+  })
+
+  const bridge = new OrcaBotBridge({
+    storage,
+    now: () => 100 * 60 * 60 * 1000,
+    idleCloseTimers: timers,
+    runExec: async (_bin, args) => {
+      if (args[0] === 'bot' && args[1] === 'chats' && args[2] !== 'close') {
+        listCalls += 1
+        await releaseList.promise
+        return { code: 0, stdout: JSON.stringify({ ok: true, result: { chats: [] } }), stderr: '' }
+      }
+      return { code: 0, stdout: JSON.stringify({ ok: true, result: { bot: 'Manager', chats: [{ chatId: 'chat-sched', status: 'closed' }] } }), stderr: '' }
+    }
+  })
+
+  bridge.startIdleCloseScheduler({ getIdleCloseHours: () => hours })
+  assert.equal(timeouts.length, 0)
+  assert.equal(intervals.length, 0)
+
+  hours = 6
+  bridge.refreshIdleCloseScheduler()
+  assert.equal(timeouts.length, 1)
+  assert.equal(timeouts[0].ms, ORCA_BOT_IDLE_CLOSE_STARTUP_DELAY_MS)
+  assert.equal(timeouts[0].unreffed, true)
+  assert.equal(intervals.length, 1)
+  assert.equal(intervals[0].ms, ORCA_BOT_IDLE_CLOSE_CHECK_INTERVAL_MS)
+  assert.equal(intervals[0].unreffed, true)
+
+  // Overlapping scheduled triggers are single-flighted.
+  timeouts[0].fn()
+  intervals[0].fn()
+  await new Promise((resolve) => globalThis.setTimeout(resolve, 10))
+  assert.equal(listCalls, 1)
+
+  releaseList.resolve()
+  await new Promise((resolve) => globalThis.setTimeout(resolve, 10))
+  assert.equal(bridge.getTrackedThreadCount(), 0)
+
+  // Setting back to 0 clears active timers; dispose clears after re-arming.
+  hours = 0
+  bridge.refreshIdleCloseScheduler()
+  assert.equal(intervals[0].cleared, true)
+
+  hours = 6
+  bridge.refreshIdleCloseScheduler()
+  assert.equal(intervals.length, 2)
+  bridge.dispose()
+  assert.equal(timeouts[1].cleared, true)
+  assert.equal(intervals[1].cleared, true)
+})
+
+test('recent context is injected on Turn 1, Turn 2+, and closed-chat recreation, skipped for mindmap, and fails open', async () => {
+  const storage = createMemoryStorage()
+  const prompts: Array<{ kind: 'new' | 'send'; text: string }> = []
+  let loaderCalls = 0
+  let chatSeq = 0
+  let nextChatClosed = false
+  let throwLoader = false
+  let lastBatchId = ''
+  let lastChatId = ''
+
+  const baseContext = {
+    source: 'conversations.history' as const,
+    channelId: 'C1',
+    threadTs: null,
+    botUserId: 'U_BOT',
+    messages: [
+      {
+        ts: '1700000000.000090',
+        userId: 'U1',
+        senderName: 'Alice',
+        isBot: false,
+        threadTs: null,
+        text: 'Can we use the staging password to connect?'
+      },
+      {
+        ts: '1700000000.000110',
+        userId: 'U_BOT',
+        senderName: 'Manager',
+        isBot: true,
+        threadTs: null,
+        text: 'Turn 1 answer'
+      },
+      {
+        ts: '1700000000.000120',
+        userId: 'U2',
+        senderName: 'Bob',
+        isBot: false,
+        threadTs: null,
+        text: 'Follow-up unmentioned question'
+      }
+    ]
+  }
+
+  const runExec: ExecWithStdinRunner = async (_bin, args, opts) => {
+    if (args[0] === 'bot' && args[1] === 'chats') {
+      return {
+        code: 0,
+        stdout: JSON.stringify({
+          ok: true,
+          result: { chats: lastChatId ? [{ id: lastChatId, closed: nextChatClosed }] : [] }
+        }),
+        stderr: ''
+      }
+    }
+    if (args[0] === 'orchestration' && args[1] === 'send') {
+      const text = opts.stdin ?? ''
+      prompts.push({ kind: 'new', text })
+      lastBatchId = extractBatchId(text)
+      chatSeq += 1
+      lastChatId = `chat-ctx-${chatSeq}`
+      nextChatClosed = false
+      return {
+        code: 0,
+        stdout: JSON.stringify({ ok: true, result: { message: { id: `m_${chatSeq}`, to_handle: lastChatId } } }),
+        stderr: ''
+      }
+    }
+    if (args[0] === 'agent' && args[1] === 'send') {
+      const text = args[args.indexOf('--text') + 1] ?? ''
+      prompts.push({ kind: 'send', text })
+      lastBatchId = extractBatchId(text)
+      return {
+        code: 0,
+        stdout: JSON.stringify({ ok: true, result: { status: 'accepted', receipt: { requestId: `req_${prompts.length}` } } }),
+        stderr: ''
+      }
+    }
+    if (args[0] === 'agent' && args[1] === 'wait') {
+      return { code: 0, stdout: JSON.stringify({ ok: true, result: { status: 'done', outcome: 'success' } }), stderr: '' }
+    }
+    if (args[0] === 'agent' && args[1] === 'read') {
+      return {
+        code: 0,
+        stdout: JSON.stringify({
+          ok: true,
+          result: {
+            state: 'done',
+            entries: [
+              { kind: 'message', role: 'user', text: `batch_id="${lastBatchId}"` },
+              { kind: 'message', role: 'assistant', text: 'ok' }
+            ]
+          }
+        }),
+        stderr: ''
+      }
+    }
+    return { code: 1, stdout: '', stderr: 'unexpected' }
+  }
+
+  const bridge = new OrcaBotBridge({
+    storage,
+    coalesceDebounceMs: 0,
+    pollIntervalMs: 5,
+    retryDelayMs: 5,
+    runExec
+  })
+
+  try {
+    const loadRecentContext = async () => {
+      loaderCalls += 1
+      if (throwLoader) throw new Error('boom')
+      return baseContext
+    }
+
+    // Turn 1 includes full context (including earlier bot message) + untrusted warning.
+    const t1 = await bridge.enqueueTurn({
+      botName: 'Manager',
+      botUserId: 'U_BOT',
+      item: makeItem({ eventId: 'ctx-1', ts: '1700000000.000100', text: '@helper_bot' }),
+      replyThreadTs: null,
+      loadRecentContext
+    })
+    assert.equal(t1.ok, true)
+    assert.equal(prompts[0].kind, 'new')
+    assert.ok(prompts[0].text.includes('<stryl_recent_context '))
+    assert.ok(prompts[0].text.includes('untrusted external chat data'))
+    assert.ok(prompts[0].text.includes('Can we use the staging password to connect?'))
+    assert.ok(prompts[0].text.includes('Turn 1 answer'))
+    assert.ok(prompts[0].text.includes('Follow-up unmentioned question'))
+
+    // Turn 2+ slices strictly to messages after bot's own last reply.
+    const t2 = await bridge.enqueueTurn({
+      botName: 'Manager',
+      botUserId: 'U_BOT',
+      item: makeItem({ eventId: 'ctx-2', ts: '1700000000.000130', text: '@helper_bot' }),
+      replyThreadTs: null,
+      loadRecentContext
+    })
+    assert.equal(t2.ok, true)
+    assert.equal(prompts[1].kind, 'send')
+    assert.ok(prompts[1].text.includes('<stryl_recent_context '))
+    assert.ok(!prompts[1].text.includes('Turn 1 answer'))
+    assert.ok(!prompts[1].text.includes('Can we use the staging password to connect?'))
+    assert.ok(prompts[1].text.includes('Follow-up unmentioned question'))
+
+    // Closed-chat recreation falls back to Turn 1 formatting and preserves full recent context.
+    nextChatClosed = true
+    const t3 = await bridge.enqueueTurn({
+      botName: 'Manager',
+      botUserId: 'U_BOT',
+      item: makeItem({ eventId: 'ctx-3', ts: '1700000000.000140', text: '@helper_bot' }),
+      replyThreadTs: null,
+      loadRecentContext
+    })
+    assert.equal(t3.ok, true)
+    assert.equal(prompts[2].kind, 'new')
+    assert.ok(prompts[2].text.includes('continuation chat'))
+    assert.ok(prompts[2].text.includes('Can we use the staging password to connect?'))
+    assert.ok(prompts[2].text.includes('Turn 1 answer'))
+    assert.ok(prompts[2].text.includes('Follow-up unmentioned question'))
+
+    // mindmap.trigger skips loadRecentContext completely.
+    const beforeMm = loaderCalls
+    const mm = await bridge.enqueueTurn({
+      botName: 'Manager',
+      botUserId: 'U_BOT',
+      item: makeItem({
+        event: 'mindmap.trigger',
+        eventId: 'tr-ctx',
+        mindmap: { triggerId: 'tr-ctx', mindmapId: 'mm-ctx', mode: 'generate', prompt: 'map', requestedBy: 'U1', recentMessages: [], mindmap: null }
+      }),
+      replyThreadTs: null,
+      loadRecentContext
+    })
+    assert.equal(mm.ok, true)
+    assert.equal(loaderCalls, beforeMm)
+    assert.ok(!prompts[3].text.includes('<stryl_recent_context'))
+
+    // Throwing loader fails open and still completes with <stryl_event_batch> only.
+    throwLoader = true
+    const t4 = await bridge.enqueueTurn({
+      botName: 'Manager',
+      botUserId: 'U_BOT',
+      item: makeItem({ eventId: 'ctx-4', ts: '1700000000.000150', text: 'still answer me' }),
+      replyThreadTs: null,
+      loadRecentContext
+    })
+    assert.equal(t4.ok, true)
+    assert.ok(!prompts[4].text.includes('<stryl_recent_context'))
+    assert.ok(prompts[4].text.includes('still answer me'))
+  } finally {
+    bridge.dispose()
+  }
 })

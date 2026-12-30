@@ -169,5 +169,21 @@ export default {
   onboardingPickOrcaBotHint: "先にローカルの Orca ボットを選ぶとプロフィールが自動で引き継がれ、承認直後に自動返信が紐付けられます。未選択のまま手動設定も可能です。",
   onboardingSelectedBotHint: "{bot} の名前とアバターを Stryl に提案し、承認完了と同時に自動返信を接続します。",
   onboardingNoOrcaBotsFallback: "ローカルの Orca ボットが見つかりません。先に Stryl へ接続し、あとで手動設定することもできます。",
-  pendingBindingBot: "承認完了時に自動接続する Orca ボット: {bot}"
+  pendingBindingBot: "承認完了時に自動接続する Orca ボット: {bot}",
+  idleCloseTitle: "アイドルセッション整理",
+  idleCloseLabel: "アイドルセッションを自動で閉じる",
+  idleClose1h: "1時間",
+  idleClose6hDefault: "6時間（既定）",
+  idleClose24h: "24時間",
+  idleClose72h: "72時間",
+  idleCloseOffHint: "自動クローズは無効です。追跡中の Orca ボットチャットは手動で閉じるまで開いたままになります。",
+  idleCloseActiveHint: "{n}時間アイドル状態の Stryl チャットを自動で閉じます（追跡中 {tracked} 件）。実行中・待機中のチャットは閉じません。",
+  idleCloseNowBtn: "アイドルセッションを今すぐ整理",
+  idleCloseRunning: "整理中…",
+  idleCloseCleanedNotice: "アイドルセッション {n} 件を閉じました。",
+  idleCloseNoneNotice: "閉じる対象のアイドルセッションはありません。",
+  idleCloseFailed: "アイドルセッションの整理に失敗しました。",
+  idleCloseLastCleaned: "前回の整理で {n} 件を閉じました。",
+  idleCloseLastNone: "前回の整理では対象がありませんでした。",
+  idleCloseLastFailed: "前回の整理で {n} 件失敗しました。"
 } satisfies Messages

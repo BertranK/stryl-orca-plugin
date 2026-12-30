@@ -169,5 +169,21 @@ export default {
   onboardingPickOrcaBotHint: "Selecteer eerst een lokale Orca-bot om het profiel in te vullen en antwoorden automatisch te koppelen. Laat leeg voor handmatige instelling.",
   onboardingSelectedBotHint: "Naam en avatar van {bot} worden in Stryl voorgesteld en automatisch antwoorden wordt direct na goedkeuring gekoppeld.",
   onboardingNoOrcaBotsFallback: "Geen lokale Orca-bots gevonden. Je kunt nu toch verbinden met Stryl en de routering later handmatig instellen.",
-  pendingBindingBot: "Automatisch koppelen aan lokale Orca-bot: {bot}"
+  pendingBindingBot: "Automatisch koppelen aan lokale Orca-bot: {bot}",
+  idleCloseTitle: "Inactieve sessies opruimen",
+  idleCloseLabel: "Inactieve sessies automatisch sluiten",
+  idleClose1h: "1 uur",
+  idleClose6hDefault: "6 uur (standaard)",
+  idleClose24h: "24 uur",
+  idleClose72h: "72 uur",
+  idleCloseOffHint: "Automatisch sluiten is uitgeschakeld. Gevolgde Orca-botchats blijven open tot ze handmatig worden gesloten.",
+  idleCloseActiveHint: "Sluit inactieve Stryl-chats na {n} u ({tracked} gevolgd). Actieve of wachtende chats worden nooit gesloten.",
+  idleCloseNowBtn: "Inactieve sessies nu opruimen",
+  idleCloseRunning: "Opruimen…",
+  idleCloseCleanedNotice: "{n} inactieve sessie(s) gesloten.",
+  idleCloseNoneNotice: "Geen inactieve sessies om te sluiten.",
+  idleCloseFailed: "Opruimen van inactieve sessies mislukt.",
+  idleCloseLastCleaned: "Laatste opschoning: {n} sessie(s) gesloten.",
+  idleCloseLastNone: "Laatste opschoning: geen inactieve sessies.",
+  idleCloseLastFailed: "Laatste opschoning: {n} mislukt."
 } satisfies Messages

@@ -169,5 +169,21 @@ export default {
   onboardingPickOrcaBotHint: "เลือกบอท Orca ในเครื่องก่อนเพื่อกรอกโปรไฟล์ล่วงหน้าและผูกการตอบกลับอัตโนมัติ เว้นว่างไว้เพื่อตั้งค่าด้วยตนเอง",
   onboardingSelectedBotHint: "ระบบจะแนะนำชื่อและรูปโปรไฟล์ของ {bot} ใน Stryl และผูกการตอบกลับอัตโนมัติทันทีเมื่ออนุมัติ",
   onboardingNoOrcaBotsFallback: "ไม่พบบอท Orca ในเครื่อง คุณยังสามารถเชื่อมต่อ Stryl ได้ตอนนี้และตั้งค่าการส่งต่อด้วยตนเองภายหลัง",
-  pendingBindingBot: "ผูกอัตโนมัติกับบอท Orca ในเครื่อง: {bot}"
+  pendingBindingBot: "ผูกอัตโนมัติกับบอท Orca ในเครื่อง: {bot}",
+  idleCloseTitle: "ล้างเซสชันที่ไม่ได้ใช้งาน",
+  idleCloseLabel: "ปิดเซสชันที่ไม่ได้ใช้งานอัตโนมัติ",
+  idleClose1h: "1 ชั่วโมง",
+  idleClose6hDefault: "6 ชั่วโมง (ค่าเริ่มต้น)",
+  idleClose24h: "24 ชั่วโมง",
+  idleClose72h: "72 ชั่วโมง",
+  idleCloseOffHint: "ปิดการปิดอัตโนมัติแล้ว แชทบอท Orca ที่ติดตามจะเปิดอยู่จนกว่าจะปิดด้วยตนเอง",
+  idleCloseActiveHint: "ปิดแชท Stryl ที่ว่างเกิน {n} ชม. (ติดตาม {tracked} รายการ) จะไม่ปิดแชทที่กำลังทำงานหรือรอคิว",
+  idleCloseNowBtn: "ล้างเซสชันที่ไม่ได้ใช้งานตอนนี้",
+  idleCloseRunning: "กำลังล้าง…",
+  idleCloseCleanedNotice: "ปิดเซสชันที่ไม่ได้ใช้งานแล้ว {n} รายการ",
+  idleCloseNoneNotice: "ไม่มีเซสชันที่ไม่ได้ใช้งานให้ปิด",
+  idleCloseFailed: "ล้างเซสชันที่ไม่ได้ใช้งานไม่สำเร็จ",
+  idleCloseLastCleaned: "การล้างล่าสุดปิดไป {n} รายการ",
+  idleCloseLastNone: "การล้างล่าสุดไม่พบเซสชันที่ว่าง",
+  idleCloseLastFailed: "การล้างล่าสุดล้มเหลว {n} รายการ"
 } satisfies Messages

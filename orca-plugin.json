@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "stryl-bot",
   "name": "Stryl Bot",
-  "version": "0.6.3",
+  "version": "0.6.4",
   "description": "Connects Orca to Stryl with a live @mention and DM feed, desktop notifications, quick replies and the Stryl MCP server. Local Orca bots reply automatically by default. Switch to Orca agent, Webhook (with one-click webhook.call setup), or Off anytime.",
   "license": "Apache-2.0",
   "engines": {
@@ -102,6 +102,15 @@
         "type": "string",
         "default": "",
         "maxLength": 4096
+      },
+      {
+        "key": "idleCloseHours",
+        "title": "Auto-close idle sessions",
+        "description": "Automatically close idle Stryl bot chats in Orca after this many hours of inactivity. Set to Off to disable. New messages in a closed Stryl thread automatically open a fresh chat.",
+        "type": "string",
+        "default": "6",
+        "enum": ["0", "1", "6", "24", "72"],
+        "enumLabels": ["Off", "1 hour", "6 hours (default)", "24 hours", "72 hours"]
       }
     ],
     "statusBarItems": [

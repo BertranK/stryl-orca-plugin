@@ -412,3 +412,29 @@ export function resolveBotDisplayName(config: BotIdentityConfig | null | undefin
   if (!config) return null
   return sanitizeDisplayLabel(config.botDisplayName) ?? sanitizeDisplayLabel(config.botUsername)
 }
+
+export const IDLE_CLOSE_HOURS_OPTIONS = [0, 1, 6, 24, 72] as const
+export type IdleCloseHours = (typeof IDLE_CLOSE_HOURS_OPTIONS)[number]
+export const DEFAULT_IDLE_CLOSE_HOURS: IdleCloseHours = 6
+
+const IDLE_CLOSE_HOURS_SET = new Set<number>(IDLE_CLOSE_HOURS_OPTIONS)
+const IDLE_CLOSE_HOURS_STRING_PATTERN = /^(?:0|1|6|24|72)$/
+
+export function isIdleCloseHours(value: unknown): value is IdleCloseHours {
+  return typeof value === 'number' && Number.isInteger(value) && IDLE_CLOSE_HOURS_SET.has(value)
+}
+
+export function parseIdleCloseHours(value: unknown): IdleCloseHours | null {
+  if (isIdleCloseHours(value)) return value
+  if (typeof value === 'string') {
+    const trimmed = value.trim()
+    if (IDLE_CLOSE_HOURS_STRING_PATTERN.test(trimmed)) {
+      return Number(trimmed) as IdleCloseHours
+    }
+  }
+  return null
+}
+
+export function toIdleCloseHours(value: unknown): IdleCloseHours {
+  return parseIdleCloseHours(value) ?? DEFAULT_IDLE_CLOSE_HOURS
+}

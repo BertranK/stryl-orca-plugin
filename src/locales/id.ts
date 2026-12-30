@@ -169,5 +169,21 @@ export default {
   onboardingPickOrcaBotHint: "Pilih bot Orca lokal terlebih dahulu untuk mengisi profil dan menautkan balasan secara otomatis. Biarkan kosong untuk pengaturan manual.",
   onboardingSelectedBotHint: "Nama dan avatar {bot} akan disarankan di Stryl, dan balasan otomatis akan langsung terhubung setelah disetujui.",
   onboardingNoOrcaBotsFallback: "Tidak ada bot Orca lokal yang ditemukan. Anda tetap dapat terhubung ke Stryl sekarang dan mengatur rute secara manual nanti.",
-  pendingBindingBot: "Menautkan otomatis ke bot Orca lokal: {bot}"
+  pendingBindingBot: "Menautkan otomatis ke bot Orca lokal: {bot}",
+  idleCloseTitle: "Pembersihan sesi tidak aktif",
+  idleCloseLabel: "Tutup otomatis sesi tidak aktif",
+  idleClose1h: "1 jam",
+  idleClose6hDefault: "6 jam (bawaan)",
+  idleClose24h: "24 jam",
+  idleClose72h: "72 jam",
+  idleCloseOffHint: "Penutupan otomatis dinonaktifkan. Obrolan bot Orca yang dilacak tetap terbuka sampai ditutup manual.",
+  idleCloseActiveHint: "Menutup obrolan Stryl yang diam selama {n} jam ({tracked} dilacak). Obrolan aktif atau antrean tidak pernah ditutup.",
+  idleCloseNowBtn: "Bersihkan sesi tidak aktif sekarang",
+  idleCloseRunning: "Membersihkan…",
+  idleCloseCleanedNotice: "Menutup {n} sesi tidak aktif.",
+  idleCloseNoneNotice: "Tidak ada sesi tidak aktif untuk ditutup.",
+  idleCloseFailed: "Gagal membersihkan sesi tidak aktif.",
+  idleCloseLastCleaned: "Pembersihan terakhir menutup {n} sesi.",
+  idleCloseLastNone: "Pembersihan terakhir tidak menemukan sesi diam.",
+  idleCloseLastFailed: "Pembersihan terakhir gagal pada {n} sesi."
 } satisfies Messages

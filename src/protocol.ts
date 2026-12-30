@@ -2,7 +2,7 @@
 // Nothing here ever carries the bot token: the panel hands it to the worker once (saveToken)
 // and the worker keeps it in orca.secrets only. The same goes for the auto-forward webhook URL.
 import type { Language } from './i18n'
-import type { AgentKind, AgentSelectionKind, AutoForwardMode } from './config'
+import type { AgentKind, AgentSelectionKind, AutoForwardMode, IdleCloseHours } from './config'
 
 export type ConnectionStatus =
   | 'not_configured'
@@ -216,6 +216,28 @@ export interface BotProfileState {
   autoForward: AutoForwardState
 }
 
+export interface IdleSessionCleanupSummary {
+  at: number
+  manual: boolean
+  scanned: number
+  closed: number
+  alreadyClosed: number
+  skippedActive: number
+  skippedRecent: number
+  failed: number
+}
+
+export interface IdleSessionState {
+  idleCloseHours: IdleCloseHours
+  trackedCount: number
+  running: boolean
+  lastCleanup: IdleSessionCleanupSummary | null
+}
+
+export interface CleanupIdleSessionsResult extends ActionResult {
+  summary?: IdleSessionCleanupSummary
+}
+
 /** Everything the panel draws. `hasToken` is a flag, never the token. */
 export interface BotState {
   language: Language
@@ -234,6 +256,10 @@ export interface BotState {
   workspaceId: string | null
   feed: FeedItem[]
   autoForward: AutoForwardState
+  /** Configured idle-session auto-close threshold in hours (`0` = disabled). */
+  idleCloseHours?: IdleCloseHours
+  /** Background idle-session cleanup snapshot; never triggers blocking CLI calls. */
+  idleSessions?: IdleSessionState
   /** All configured bot profiles; omitted only in legacy single-bot test fixtures. */
   bots?: BotProfileState[]
   /** Currently selected/active bot profile ID. */
@@ -360,6 +386,9 @@ export const ORCA_BOT_MAX_BATCH_TEXT_CHARS = 6_000
 export const ORCA_BOT_MAX_CONCURRENT_TURNS = 4
 export const ORCA_BOT_POLL_INTERVAL_MS = 1_500
 export const ORCA_BOT_AGENT_WAIT_MAX_SECONDS = 600
+export const ORCA_BOT_IDLE_CLOSE_DEFAULT_HOURS = 6
+export const ORCA_BOT_IDLE_CLOSE_CHECK_INTERVAL_MS = 15 * 60 * 1000
+export const ORCA_BOT_IDLE_CLOSE_STARTUP_DELAY_MS = 30 * 1000
 /** Default device-auth waiting TTL matching the Stryl server's 1-hour expiry. */
 export const DEFAULT_DEVICE_AUTH_EXPIRES_IN_SECONDS = 3_600
 
@@ -393,6 +422,8 @@ declare module 'orca' {
     reconnectBot: { input: { botId: string }; output: ActionResult }
     deleteBot: { input: { botId: string }; output: ActionResult }
     selectBot: { input: { botId: string }; output: ActionResult }
+    saveIdleCloseHours: { input: { idleCloseHours: IdleCloseHours | string }; output: ActionResult }
+    cleanupIdleSessions: { input: { botId?: string } | undefined; output: CleanupIdleSessionsResult }
   }
   interface PluginPanelEvents {
     /** Posted to every open panel whenever the connection or the feed changes. */
