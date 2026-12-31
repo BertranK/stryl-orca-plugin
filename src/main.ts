@@ -51,8 +51,10 @@ import {
 } from './config'
 import {
   OrcaBotBridge,
+  isNoReplyMarker,
   type ExecWithStdinRunner,
-  type IdleCloseTimers
+  type IdleCloseTimers,
+  type OrcaBotTurnResult
 } from './orcaBotBridge'
 import { resolveLocalOrcaBotMeta, resolveWorkspaceDefaultAgent, type WorkspaceContextLike } from './orcaBotMeta'
 import { fetchRecentContext } from './recentContext'
@@ -64,6 +66,8 @@ import {
   FORWARD_TEXT_LIMIT,
   LAST_CONNECTED_IDENTITY_STORAGE_KEY,
   MAX_REPLY_LENGTH,
+  ORCA_BOT_BACKGROUND_TRACK_TIMEOUT_MS,
+  ORCA_BOT_TURN_TIMEOUT_MS,
   TOKEN_SECRET_KEY,
   TYPING_KEEPALIVE_MS,
   WEBHOOK_SECRET_KEY,
@@ -149,6 +153,8 @@ export interface Dependencies {
   random(): number
   orcaBotExec?: ExecWithStdinRunner
   orcaBotTurnTimeoutMs?: number
+  orcaBotBackgroundTrackTimeoutMs?: number
+  orcaBotBackgroundPollIntervalMs?: number
   orcaBotPollSliceMs?: number
   orcaBotRetryDelayMs?: number
   orcaBotCoalesceDebounceMs?: number
@@ -188,7 +194,7 @@ export function setDependencies(next: Partial<Dependencies> | null): void {
   overrides = next
 }
 
-export const CLIENT_VERSION = '0.6.5'
+export const CLIENT_VERSION = '0.6.6'
 export const DEFAULT_HEARTBEAT_MS = 25_000
 export const BACKOFF_BASE_MS = 1_000
 export const BACKOFF_MAX_MS = 60_000
@@ -1265,6 +1271,100 @@ class BotInstance {
     else await this.forwardToAgent(item)
   }
 
+  private async handleOrcaBotTurnOutcome(params: {
+    batchItems: FeedItem[]
+    fallbackItem: FeedItem
+    botName: string
+    replyThreadTs: string | null
+    token: string | null
+    turn: OrcaBotTurnResult
+    keepalive?: { pause(): void; stop(): void } | null
+  }): Promise<void> {
+    const { batchItems, fallbackItem, botName, replyThreadTs, token, turn, keepalive } = params
+    if (this.disposed || this.host.isStopped() || (!turn.ok && turn.rateLimited)) return
+    const primary = batchItems[batchItems.length - 1] ?? fallbackItem
+    const activeToken = this.cachedToken ?? token
+    if (!turn.ok) {
+      if (turn.aborted && (this.disposed || this.host.isStopped())) return
+      const timeoutSeconds =
+        turn.timeoutSeconds ??
+        Math.max(1, Math.round((this.host.deps.orcaBotTurnTimeoutMs ?? ORCA_BOT_TURN_TIMEOUT_MS) / 1000))
+      this.recordForward(
+        'orca-bot',
+        primary,
+        'failed',
+        turn.timedOut ? 'timeout' : 'orcaBotError',
+        turn.timedOut ? timeoutSeconds : `${botName} · ${turn.error}`,
+        activeToken
+      )
+      await this.host.publish()
+      return
+    }
+    if (turn.deferred) {
+      const maxMin = Math.max(
+        1,
+        Math.round((turn.backgroundTrackTimeoutMs ?? ORCA_BOT_BACKGROUND_TRACK_TIMEOUT_MS) / 60_000)
+      )
+      this.host.log(
+        `[${this.profile.id}] orca-bot ${primary.eventId}: turn still running after foreground wait; handed off to background tracking (${turn.chatId ?? 'unknown'}, up to ${maxMin}m)`,
+        activeToken
+      )
+      this.recordForward('orca-bot', primary, 'pending', 'orcaBotPending', botName, activeToken)
+      await this.host.publish()
+      return
+    }
+    if (batchItems.every((entry) => entry.event === 'mindmap.trigger')) {
+      this.recordForward('orca-bot', primary, 'ok', 'orcaBot', botName, activeToken)
+      await this.host.publish()
+      return
+    }
+    if (turn.suppressedNoReply || isNoReplyMarker(turn.output)) {
+      this.host.log(`[${this.profile.id}] orca-bot ${primary.eventId}: reply skipped (NO_REPLY)`, activeToken)
+      this.recordForward('orca-bot', primary, 'ok', 'orcaBot', botName, activeToken)
+      await this.host.publish()
+      return
+    }
+    if (turn.duplicateSuppressed) {
+      this.host.log(`[${this.profile.id}] orca-bot ${primary.eventId}: duplicate reply suppressed`, activeToken)
+      this.recordForward('orca-bot', primary, 'ok', 'orcaBot', botName, activeToken)
+      await this.host.publish()
+      return
+    }
+    const trimmed = turn.output.trim()
+    const replyText =
+      trimmed.length > MAX_REPLY_LENGTH
+        ? `${trimmed.slice(0, MAX_REPLY_LENGTH - 1).trimEnd()}…`
+        : trimmed
+    if (!replyText) {
+      this.recordForward('orca-bot', primary, 'failed', 'orcaBotError', `${botName} · empty reply`, activeToken)
+      await this.host.publish()
+      return
+    }
+    keepalive?.pause()
+    const sent = await this.sendReply({
+      channelId: primary.channelId,
+      text: replyText,
+      ...(replyThreadTs ? { threadTs: replyThreadTs } : {})
+    })
+    if (!sent.ok) {
+      if (turn.chatId && turn.replyFingerprint) {
+        this.host.orcaBotBridge.rollbackDeliveredReply(turn.chatId, turn.replyFingerprint, this.profile.id)
+      }
+      this.recordForward(
+        'orca-bot',
+        primary,
+        'failed',
+        'orcaBotError',
+        `${botName} · ${sent.error ?? 'send failed'}`,
+        activeToken
+      )
+      await this.host.publish()
+      return
+    }
+    this.recordForward('orca-bot', primary, 'ok', 'orcaBot', botName, activeToken)
+    await this.host.publish()
+  }
+
   private async forwardToOrcaBot(item: FeedItem): Promise<void> {
     if (!isValidOrcaBotName(this.profile.orcaBotName)) {
       this.recordForward('orca-bot', item, 'failed', 'needOrcaBot')
@@ -1317,61 +1417,29 @@ class BotInstance {
       },
       onTurnCompleted: async (batchItems, turn) => {
         try {
-          if (this.disposed || this.host.isStopped() || (!turn.ok && turn.rateLimited)) return
-          const primary = batchItems[batchItems.length - 1] ?? item
-          if (!turn.ok) {
-            this.recordForward(
-              'orca-bot',
-              primary,
-              'failed',
-              turn.timedOut ? 'timeout' : 'orcaBotError',
-              turn.timedOut
-                ? Math.max(1, Math.round((this.host.deps.orcaBotTurnTimeoutMs ?? 300_000) / 1000))
-                : `${botName} · ${turn.error}`,
-              token
-            )
-            await this.host.publish()
-            return
-          }
-          if (batchItems.every((entry) => entry.event === 'mindmap.trigger')) {
-            this.recordForward('orca-bot', primary, 'ok', 'orcaBot', botName, token)
-            await this.host.publish()
-            return
-          }
-          const trimmed = turn.output.trim()
-          const replyText =
-            trimmed.length > MAX_REPLY_LENGTH
-              ? `${trimmed.slice(0, MAX_REPLY_LENGTH - 1).trimEnd()}…`
-              : trimmed
-          if (!replyText) {
-            this.recordForward('orca-bot', primary, 'failed', 'orcaBotError', `${botName} · empty reply`, token)
-            await this.host.publish()
-            return
-          }
-          keepalive?.pause()
-          const sent = await this.sendReply({
-            channelId: primary.channelId,
-            text: replyText,
-            ...(replyThreadTs ? { threadTs: replyThreadTs } : {})
+          await this.handleOrcaBotTurnOutcome({
+            batchItems,
+            fallbackItem: item,
+            botName,
+            replyThreadTs,
+            token,
+            turn,
+            keepalive
           })
-          if (!sent.ok) {
-            this.recordForward(
-              'orca-bot',
-              primary,
-              'failed',
-              'orcaBotError',
-              `${botName} · ${sent.error ?? 'send failed'}`,
-              token
-            )
-            await this.host.publish()
-            return
-          }
-          this.recordForward('orca-bot', primary, 'ok', 'orcaBot', botName, token)
-          await this.host.publish()
         } finally {
           keepalive?.stop()
           keepalive = null
         }
+      },
+      onDeferredReply: async (batchItems, turn) => {
+        await this.handleOrcaBotTurnOutcome({
+          batchItems,
+          fallbackItem: item,
+          botName,
+          replyThreadTs,
+          token,
+          turn
+        })
       }
     })
   }
@@ -2166,6 +2234,8 @@ class StrylMultiBotManager {
       getSecrets: () => this.allSecrets(),
       log: (message) => this.log(message),
       turnTimeoutMs: this.deps.orcaBotTurnTimeoutMs,
+      backgroundTrackTimeoutMs: this.deps.orcaBotBackgroundTrackTimeoutMs,
+      backgroundPollIntervalMs: this.deps.orcaBotBackgroundPollIntervalMs,
       pollSliceMs: this.deps.orcaBotPollSliceMs,
       retryDelayMs: this.deps.orcaBotRetryDelayMs,
       coalesceDebounceMs: this.deps.orcaBotCoalesceDebounceMs,

@@ -6,7 +6,10 @@ import {
   buildCanonicalThreadKey,
   buildChildEnv,
   buildOrcaChatSubject,
+  computeAssistantReplyHash,
   isAlreadyClosedOrMissingCloseError,
+  isDuplicateAssistantReply,
+  isNoReplyMarker,
   isProtectedOrActiveCloseRefusal,
   parseOrcaBotList,
   parseOverlappingWebhooks,
@@ -16,7 +19,8 @@ import {
   wrapOrcaBotPrompt,
   type BridgeStorageLike,
   type ExecWithStdinRunner,
-  type IdleCloseTimers
+  type IdleCloseTimers,
+  type OrcaBotTurnResult
 } from './orcaBotBridge'
 import {
   ORCA_BOT_IDLE_CLOSE_CHECK_INTERVAL_MS,
@@ -75,6 +79,16 @@ function deferred<T = void>() {
     reject = rej
   })
   return { promise, resolve, reject }
+}
+
+/** Keeps the Node event loop alive while awaiting unref'd background tracker promises in tests. */
+async function awaitWithKeepalive<T>(promise: Promise<T>): Promise<T> {
+  const keepalive = globalThis.setInterval(() => undefined, 10)
+  try {
+    return await promise
+  } finally {
+    globalThis.clearInterval(keepalive)
+  }
 }
 
 test('Item 1917 buildCanonicalThreadKey and resolveOrcaBotReplyThreadTs normalize channel, thread, dm, and mindmap scopes', () => {
@@ -2287,4 +2301,534 @@ test('recent context is injected on Turn 1, Turn 2+, and closed-chat recreation,
   } finally {
     bridge.dispose()
   }
+})
+
+test('NO_REPLY marker detection and prompt guidance handle case, whitespace, and direct MCP instructions', async () => {
+  for (const marker of ['NO_REPLY', 'no_reply', '  No_Reply \n\t ', '\u200eNO_REPLY\u200f']) {
+    assert.equal(isNoReplyMarker(marker), true, JSON.stringify(marker))
+  }
+  for (const nonMarker of ['', '   ', 'Please reply NO_REPLY', 'NO_REPLY done', null, undefined]) {
+    assert.equal(isNoReplyMarker(nonMarker), false, JSON.stringify(nonMarker))
+  }
+
+  const prompt = wrapOrcaBotPrompt(makeItem({ text: 'attach a diagram' }), {
+    botName: 'Manager',
+    threadKey: 'W1:U_BOT:C1:channel',
+    replyThreadTs: '1700000000.000050'
+  })
+  assert.ok(prompt.includes('Do NOT call `stryl` MCP `post_message`'))
+  assert.ok(prompt.includes('orca orchestration reply'))
+  assert.ok(prompt.includes('attach files or images'))
+  assert.ok(prompt.includes('background worker finishes'))
+  assert.ok(prompt.includes('`channel_id`'))
+  assert.ok(prompt.includes('`thread_ts`'))
+  assert.ok(prompt.includes('`NO_REPLY`'))
+
+  let lastBatchId = ''
+  const bridge = new OrcaBotBridge({
+    storage: createMemoryStorage(),
+    coalesceDebounceMs: 0,
+    pollIntervalMs: 5,
+    runExec: async (_bin, args, opts) => {
+      if (args[0] === 'orchestration' && args[1] === 'send') {
+        lastBatchId = extractBatchId(opts.stdin ?? '')
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            ok: true,
+            result: { message: { id: 'm-noreply', to_handle: 'orca_session_id:chat-noreply' } }
+          }),
+          stderr: ''
+        }
+      }
+      return {
+        code: 0,
+        stdout: JSON.stringify({
+          ok: true,
+          result: {
+            state: 'done',
+            limited: false,
+            entries: [
+              { kind: 'message', role: 'user', text: `batch_id="${lastBatchId}"` },
+              { kind: 'message', role: 'assistant', text: '  No_Reply \n' }
+            ]
+          }
+        }),
+        stderr: ''
+      }
+    }
+  })
+
+  try {
+    const res = await bridge.runTurn({
+      botName: 'Manager',
+      botUserId: 'U_BOT',
+      item: makeItem({ eventId: 'ev-nr-1' }),
+      replyThreadTs: null
+    })
+    assert.equal(res.ok, true)
+    if (res.ok) {
+      assert.equal(res.output, '')
+      assert.equal(res.suppressedNoReply, true)
+    }
+  } finally {
+    bridge.dispose()
+  }
+})
+
+test('long-running Turn 1 and Turn 2+ hand off to background tracking, release concurrency slot, protect active chat from idle close, and deliver delayed reply', async () => {
+  const storage = createMemoryStorage()
+  let c1State: 'running' | 'done' = 'running'
+  let c1BatchId = ''
+  let c1ChatId = ''
+  let c2BatchId = ''
+  let c1Reads = 0
+  let c2FinishedWhileC1Running = false
+  const c1Deferred = deferred<OrcaBotTurnResult>()
+  const closeCalls: string[] = []
+
+  const runExec: ExecWithStdinRunner = async (_bin, args, opts) => {
+    if (args[0] === 'bot' && args[1] === 'chats' && args[2] === 'close') {
+      closeCalls.push(...args)
+      return { code: 0, stdout: JSON.stringify({ ok: true, result: { chats: [] } }), stderr: '' }
+    }
+    if (args[0] === 'bot' && args[1] === 'chats') {
+      return {
+        code: 0,
+        stdout: JSON.stringify({
+          ok: true,
+          result: {
+            chats: c1ChatId ? [{ id: c1ChatId, closed: false, lastActivityAt: 1_000 }] : []
+          }
+        }),
+        stderr: ''
+      }
+    }
+    if (args[0] === 'orchestration' && args[1] === 'send') {
+      const body = opts.stdin ?? ''
+      const batchId = extractBatchId(body)
+      if (body.includes('channel_id="C1"')) {
+        c1BatchId = batchId
+        c1ChatId = 'chat-long-1'
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            ok: true,
+            result: { message: { id: 'm-long-1', to_handle: `orca_session_id:${c1ChatId}` } }
+          }),
+          stderr: ''
+        }
+      }
+      c2BatchId = batchId
+      return {
+        code: 0,
+        stdout: JSON.stringify({
+          ok: true,
+          result: { message: { id: 'm-short-2', to_handle: 'orca_session_id:chat-short-2' } }
+        }),
+        stderr: ''
+      }
+    }
+    if (args[0] === 'agent' && args[1] === 'read') {
+      const target = args.find((a) => a.startsWith('orca_session_id:')) ?? ''
+      if (target === `orca_session_id:${c1ChatId}`) {
+        c1Reads += 1
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            ok: true,
+            result: {
+              state: c1State,
+              limited: false,
+              entries:
+                c1State === 'done'
+                  ? [
+                      { kind: 'message', role: 'user', text: `batch_id="${c1BatchId}"` },
+                      { kind: 'message', role: 'assistant', text: 'Delayed Turn 1 final report' }
+                    ]
+                  : [{ kind: 'message', role: 'user', text: `batch_id="${c1BatchId}"` }]
+            }
+          }),
+          stderr: ''
+        }
+      }
+      return {
+        code: 0,
+        stdout: JSON.stringify({
+          ok: true,
+          result: {
+            state: 'done',
+            limited: false,
+            entries: [
+              { kind: 'message', role: 'user', text: `batch_id="${c2BatchId}"` },
+              { kind: 'message', role: 'assistant', text: 'Short Turn 2 reply' }
+            ]
+          }
+        }),
+        stderr: ''
+      }
+    }
+    return { code: 1, stdout: '', stderr: 'unexpected' }
+  }
+
+  const bridge = new OrcaBotBridge({
+    storage,
+    coalesceDebounceMs: 0,
+    maxConcurrentTurns: 1,
+    turnTimeoutMs: 100,
+    pollIntervalMs: 15,
+    backgroundPollIntervalMs: 15,
+    backgroundTrackTimeoutMs: 5_000,
+    runExec
+  })
+
+  try {
+    const first = await bridge.enqueueTurn({
+      botName: 'Manager',
+      botUserId: 'U_BOT',
+      item: makeItem({ eventId: 'long-1', channelId: 'C1' }),
+      replyThreadTs: null,
+      onDeferredReply: async (_items, result) => {
+        c1Deferred.resolve(result)
+      }
+    })
+    assert.equal(first.ok, true)
+    if (first.ok) {
+      assert.equal(first.deferred, true)
+      assert.equal(first.chatId, 'chat-long-1')
+    }
+    assert.equal(bridge.getActiveBackgroundTrackerCount(), 1)
+
+    // With maxConcurrentTurns=1, a short turn on C2 must finish while C1 stays running in background.
+    const shortRes = await bridge.enqueueTurn({
+      botName: 'Manager',
+      botUserId: 'U_BOT',
+      item: makeItem({ eventId: 'short-2', channelId: 'C2' }),
+      replyThreadTs: null
+    })
+    assert.equal(shortRes.ok, true)
+    if (shortRes.ok) {
+      assert.equal(shortRes.output, 'Short Turn 2 reply')
+      c2FinishedWhileC1Running = c1State === 'running'
+    }
+    assert.equal(c2FinishedWhileC1Running, true)
+
+    // Idle cleanup must skip chat-long-1 while background tracking is active.
+    const cleanup = await bridge.cleanupIdleSessions({ idleCloseHours: 1 })
+    assert.equal(closeCalls.length, 0)
+    assert.ok(cleanup.skippedActive >= 1)
+
+    // Finish C1 and verify delayed reply arrives via onDeferredReply.
+    c1State = 'done'
+    const deferredResult = await awaitWithKeepalive(c1Deferred.promise)
+    assert.equal(deferredResult.ok, true)
+    if (deferredResult.ok) {
+      assert.equal(deferredResult.output, 'Delayed Turn 1 final report')
+      assert.equal(deferredResult.chatId, 'chat-long-1')
+    }
+    assert.ok(c1Reads >= 2)
+    await new Promise((r) => globalThis.setTimeout(r, 20))
+    assert.equal(bridge.getActiveBackgroundTrackerCount(), 0)
+  } finally {
+    bridge.dispose()
+  }
+
+  // Turn 2+ (`agent wait` timed_out with stage='running') also hands off and completes later,
+  // and background tracker timeout reports timedOut=true when chat never finishes.
+  let t2BatchId = ''
+  let t2State: 'running' | 'done' = 'running'
+  let t2DoneText = '  no_reply \n'
+  const t2Deferred = deferred<OrcaBotTurnResult>()
+  const t2Storage = createMemoryStorage({
+    [ORCA_BOT_STATE_STORAGE_KEY]: {
+      version: 2,
+      threadChats: {
+        'manager\0W1:U_BOT:C3:channel': {
+          botName: 'Manager',
+          workspaceId: 'W1',
+          botUserId: 'U_BOT',
+          threadKey: 'W1:U_BOT:C3:channel',
+          chatId: 'chat-t2-bg',
+          subject: 'Stryl [C3:channel]',
+          updatedAt: Date.now()
+        }
+      }
+    }
+  })
+  const t2Bridge = new OrcaBotBridge({
+    storage: t2Storage,
+    coalesceDebounceMs: 0,
+    turnTimeoutMs: 100,
+    backgroundPollIntervalMs: 15,
+    backgroundTrackTimeoutMs: 5_000,
+    runExec: async (_bin, args) => {
+      if (args[0] === 'bot' && args[1] === 'chats') {
+        return { code: 0, stdout: JSON.stringify({ ok: true, result: { chats: [{ id: 'chat-t2-bg', closed: false }] } }), stderr: '' }
+      }
+      if (args[0] === 'agent' && args[1] === 'send') {
+        t2BatchId = extractBatchId(args[args.indexOf('--text') + 1] ?? '')
+        return { code: 0, stdout: JSON.stringify({ ok: true, result: { status: 'accepted', receipt: { requestId: 'req-t2-bg' } } }), stderr: '' }
+      }
+      if (args[0] === 'agent' && args[1] === 'wait') {
+        await new Promise((r) => globalThis.setTimeout(r, 120))
+        return { code: 2, stdout: JSON.stringify({ ok: true, result: { status: 'timed_out', stage: 'running' } }), stderr: '' }
+      }
+      return {
+        code: 0,
+        stdout: JSON.stringify({
+          ok: true,
+          result: {
+            state: t2State,
+            limited: false,
+            entries:
+              t2State === 'done'
+                ? [
+                    { kind: 'message', role: 'user', text: `batch_id="${t2BatchId}"` },
+                    { kind: 'message', role: 'assistant', text: t2DoneText }
+                  ]
+                : [{ kind: 'message', role: 'user', text: `batch_id="${t2BatchId}"` }]
+          }
+        }),
+        stderr: ''
+      }
+    }
+  })
+
+  try {
+    const res = await t2Bridge.enqueueTurn({
+      botName: 'Manager',
+      botUserId: 'U_BOT',
+      item: makeItem({ eventId: 'long-t2', channelId: 'C3' }),
+      replyThreadTs: null,
+      onDeferredReply: async (_items, deferredRes) => {
+        t2Deferred.resolve(deferredRes)
+      }
+    })
+    assert.equal(res.ok, true)
+    if (res.ok) assert.equal(res.deferred, true)
+    t2State = 'done'
+    const doneRes = await awaitWithKeepalive(t2Deferred.promise)
+    assert.equal(doneRes.ok, true)
+    if (doneRes.ok) {
+      assert.equal(doneRes.suppressedNoReply, true)
+      assert.equal(doneRes.output, '')
+    }
+  } finally {
+    t2Bridge.dispose()
+  }
+
+  // Background tracker deadline timeout emits timedOut=true.
+  const timeoutDeferred = deferred<OrcaBotTurnResult>()
+  const timeoutBridge = new OrcaBotBridge({
+    storage: createMemoryStorage(),
+    coalesceDebounceMs: 0,
+    turnTimeoutMs: 100,
+    pollIntervalMs: 15,
+    backgroundPollIntervalMs: 15,
+    backgroundTrackTimeoutMs: 120,
+    runExec: async (_bin, args) => {
+      if (args[0] === 'orchestration' && args[1] === 'send') {
+        return {
+          code: 0,
+          stdout: JSON.stringify({ ok: true, result: { message: { id: 'm-bg-to', to_handle: 'orca_session_id:chat-bg-to' } } }),
+          stderr: ''
+        }
+      }
+      return {
+        code: 0,
+        stdout: JSON.stringify({ ok: true, result: { state: 'running', limited: false, entries: [] } }),
+        stderr: ''
+      }
+    }
+  })
+  try {
+    const res = await timeoutBridge.enqueueTurn({
+      botName: 'Manager',
+      botUserId: 'U_BOT',
+      item: makeItem({ eventId: 'bg-to', channelId: 'C4' }),
+      replyThreadTs: null,
+      onDeferredReply: async (_items, deferredRes) => {
+        timeoutDeferred.resolve(deferredRes)
+      }
+    })
+    assert.equal(res.ok, true)
+    if (res.ok) assert.equal(res.deferred, true)
+    const expired = await awaitWithKeepalive(timeoutDeferred.promise)
+    assert.equal(expired.ok, false)
+    if (!expired.ok) assert.equal(expired.timedOut, true)
+  } finally {
+    timeoutBridge.dispose()
+  }
+})
+
+test('duplicate assistant reply suppression blocks repeats per chatId, allows advanced assistantCount, and supports rollback', async () => {
+  const hash = computeAssistantReplyHash('ok')
+  const prev = { textHash: hash, assistantCount: 1, assistantEntryId: 'entry-1', batchId: 'b1', sentAt: 100 }
+  assert.equal(
+    isDuplicateAssistantReply(prev, { textHash: hash, assistantCount: 1, assistantEntryId: 'entry-1', batchId: 'b2', hasUserAnchor: true, limited: false }),
+    true
+  )
+  assert.equal(
+    isDuplicateAssistantReply(prev, { textHash: hash, assistantCount: 1, assistantEntryId: 'entry-2', batchId: 'b2', hasUserAnchor: true, limited: false }),
+    true
+  )
+  assert.equal(
+    isDuplicateAssistantReply(prev, { textHash: hash, assistantCount: 2, assistantEntryId: 'entry-2', batchId: 'b2', hasUserAnchor: false, limited: true }),
+    true
+  )
+  assert.equal(
+    isDuplicateAssistantReply(prev, { textHash: hash, assistantCount: 2, assistantEntryId: 'entry-2', batchId: 'b2', hasUserAnchor: true, limited: false }),
+    false
+  )
+
+  const storage = createMemoryStorage()
+  let lastBatchId = ''
+  let turn = 0
+  let readMode: 'first' | 'same-count' | 'limited-unanchored' | 'advanced' = 'first'
+  const bridge = new OrcaBotBridge({
+    storage,
+    coalesceDebounceMs: 0,
+    pollIntervalMs: 5,
+    retryDelayMs: 5,
+    runExec: async (_bin, args, opts) => {
+      if (args[0] === 'bot' && args[1] === 'chats') {
+        return { code: 0, stdout: JSON.stringify({ ok: true, result: { chats: [{ id: 'chat-dup', closed: false }] } }), stderr: '' }
+      }
+      if (args[0] === 'orchestration' && args[1] === 'send') {
+        lastBatchId = extractBatchId(opts.stdin ?? '')
+        turn += 1
+        return { code: 0, stdout: JSON.stringify({ ok: true, result: { message: { id: 'm-dup-1', to_handle: 'orca_session_id:chat-dup' } } }), stderr: '' }
+      }
+      if (args[0] === 'agent' && args[1] === 'send') {
+        lastBatchId = extractBatchId(args[args.indexOf('--text') + 1] ?? '')
+        turn += 1
+        return { code: 0, stdout: JSON.stringify({ ok: true, result: { status: 'accepted', receipt: { requestId: `req-dup-${turn}` } } }), stderr: '' }
+      }
+      if (args[0] === 'agent' && args[1] === 'wait') {
+        return { code: 0, stdout: JSON.stringify({ ok: true, result: { status: 'done', outcome: 'success' } }), stderr: '' }
+      }
+      if (readMode === 'limited-unanchored') {
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            ok: true,
+            result: {
+              state: 'done',
+              limited: true,
+              entries: [{ kind: 'message', role: 'assistant', text: 'ok' }]
+            }
+          }),
+          stderr: ''
+        }
+      }
+      const entries =
+        readMode === 'advanced'
+          ? [
+              { kind: 'message', role: 'assistant', text: 'ok' },
+              { kind: 'message', role: 'user', text: `batch_id="${lastBatchId}"` },
+              { kind: 'message', role: 'assistant', text: 'ok' }
+            ]
+          : [
+              { kind: 'message', role: 'user', text: `batch_id="${lastBatchId}"` },
+              { kind: 'message', role: 'assistant', text: 'ok' }
+            ]
+      return {
+        code: 0,
+        stdout: JSON.stringify({ ok: true, result: { state: 'done', limited: false, entries } }),
+        stderr: ''
+      }
+    }
+  })
+
+  try {
+    const r1 = await bridge.runTurn({ botName: 'Manager', botUserId: 'U_BOT', item: makeItem({ eventId: 'dup-1' }), replyThreadTs: null })
+    assert.equal(r1.ok, true)
+    assert.equal(r1.ok && r1.output, 'ok')
+
+    // Same text + same assistantCount -> suppressed.
+    readMode = 'same-count'
+    const r2 = await bridge.runTurn({ botName: 'Manager', botUserId: 'U_BOT', item: makeItem({ eventId: 'dup-2' }), replyThreadTs: null })
+    assert.equal(r2.ok, true)
+    if (r2.ok) assert.equal(r2.duplicateSuppressed, true)
+
+    // Same text + unanchored limited read -> suppressed.
+    readMode = 'limited-unanchored'
+    const r3 = await bridge.runTurn({ botName: 'Manager', botUserId: 'U_BOT', item: makeItem({ eventId: 'dup-3' }), replyThreadTs: null })
+    assert.equal(r3.ok, true)
+    if (r3.ok) assert.equal(r3.duplicateSuppressed, true)
+
+    // Same text + incremented assistantCount -> allowed.
+    readMode = 'advanced'
+    const r4 = await bridge.runTurn({ botName: 'Manager', botUserId: 'U_BOT', item: makeItem({ eventId: 'dup-4' }), replyThreadTs: null })
+    assert.equal(r4.ok, true)
+    if (r4.ok) {
+      assert.equal(r4.output, 'ok')
+      assert.equal(r4.duplicateSuppressed, undefined)
+      // Rollback after simulated Stryl send failure lets a subsequent retry pass.
+      bridge.rollbackDeliveredReply('chat-dup', r4.replyFingerprint)
+    }
+    readMode = 'same-count'
+    const r5 = await bridge.runTurn({ botName: 'Manager', botUserId: 'U_BOT', item: makeItem({ eventId: 'dup-5' }), replyThreadTs: null })
+    assert.equal(r5.ok, true)
+    if (r5.ok) assert.equal(r5.output, 'ok')
+  } finally {
+    bridge.dispose()
+  }
+})
+
+test('dispose aborts active background trackers and prevents late deferred callbacks', async () => {
+  let lastReadSignal: AbortSignal | null = null
+  let deferredCalls = 0
+  let bgReadStarted = deferred<void>()
+  let reads = 0
+  const bridge = new OrcaBotBridge({
+    storage: createMemoryStorage(),
+    coalesceDebounceMs: 0,
+    turnTimeoutMs: 100,
+    pollIntervalMs: 15,
+    backgroundPollIntervalMs: 15,
+    backgroundTrackTimeoutMs: 60_000,
+    runExec: async (_bin, args, opts) => {
+      if (args[0] === 'orchestration' && args[1] === 'send') {
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            ok: true,
+            result: { message: { id: 'm-disp', to_handle: 'orca_session_id:chat-disp' } }
+          }),
+          stderr: ''
+        }
+      }
+      reads += 1
+      lastReadSignal = opts.signal
+      if (reads >= 2) bgReadStarted.resolve()
+      return {
+        code: 0,
+        stdout: JSON.stringify({ ok: true, result: { state: 'running', limited: false, entries: [] } }),
+        stderr: ''
+      }
+    }
+  })
+
+  const res = await bridge.enqueueTurn({
+    botName: 'Manager',
+    botUserId: 'U_BOT',
+    item: makeItem({ eventId: 'disp-1', channelId: 'C_DISP' }),
+    replyThreadTs: null,
+    onDeferredReply: () => {
+      deferredCalls += 1
+    }
+  })
+  assert.equal(res.ok, true)
+  if (res.ok) assert.equal(res.deferred, true)
+  assert.equal(bridge.getActiveBackgroundTrackerCount(), 1)
+
+  await awaitWithKeepalive(bgReadStarted.promise)
+  assert.ok(lastReadSignal)
+  bridge.dispose()
+
+  assert.equal((lastReadSignal as AbortSignal).aborted, true)
+  assert.equal(bridge.getActiveBackgroundTrackerCount(), 0)
+  await new Promise((r) => globalThis.setTimeout(r, 40))
+  assert.equal(deferredCalls, 0)
 })

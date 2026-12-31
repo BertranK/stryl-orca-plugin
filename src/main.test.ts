@@ -3364,3 +3364,243 @@ test('idle session auto-close defaults to 6h, never blocks getState/publish, val
   assert.equal(schedIntervals[2].cleared, true)
   assert.equal(h.sockets.length, 0)
 })
+
+test('long-running orca-bot turn stops typing, frees slot for short mentions, and posts delayed reply to original thread', async () => {
+  let c1State: 'running' | 'done' = 'running'
+  let c1BatchId = ''
+  let c2BatchId = ''
+  const posted: Array<{ channel: string; text: string; thread_ts?: string }> = []
+
+  const h = install({
+    orcaBotTurnTimeoutMs: 120,
+    orcaBotPollSliceMs: 15,
+    orcaBotBackgroundPollIntervalMs: 15,
+    orcaBotBackgroundTrackTimeoutMs: 5_000,
+    orcaBotMaxConcurrentTurns: 1,
+    orcaBotCoalesceDebounceMs: 0,
+    orcaBotRetryDelayMs: 5,
+    async fetch(url, init) {
+      h.fetches.push({ url, init })
+      if (url.endsWith('/api/chat.postMessage')) {
+        posted.push(JSON.parse(init.body ?? '{}'))
+        return { ok: true, status: 200, json: async () => ({ ok: true, ts: '1700000099.000001' }) }
+      }
+      return { ok: true, status: 200, json: async () => ({ ok: true, has_more: false, messages: [] }) }
+    },
+    orcaBotExec: async (_bin, args, opts) => {
+      if (args[0] === 'webhooks' && args[1] === 'list') {
+        return { code: 0, stdout: JSON.stringify({ ok: true, result: { hooks: [] } }), stderr: '' }
+      }
+      if (args[0] === 'orchestration' && args[1] === 'send') {
+        const body = opts.stdin ?? ''
+        const batchId = /batch_id="([^"]+)"/.exec(body)?.[1] ?? ''
+        if (body.includes('channel_id="C1"')) {
+          c1BatchId = batchId
+          return {
+            code: 0,
+            stdout: JSON.stringify({ ok: true, result: { message: { id: 'm-c1', to_handle: 'orca_session_id:chat-c1-long' } } }),
+            stderr: ''
+          }
+        }
+        c2BatchId = batchId
+        return {
+          code: 0,
+          stdout: JSON.stringify({ ok: true, result: { message: { id: 'm-c2', to_handle: 'orca_session_id:chat-c2-short' } } }),
+          stderr: ''
+        }
+      }
+      if (args[0] === 'agent' && args[1] === 'read') {
+        const target = args.find((a) => a.startsWith('orca_session_id:')) ?? ''
+        if (target === 'orca_session_id:chat-c1-long') {
+          return {
+            code: 0,
+            stdout: JSON.stringify({
+              ok: true,
+              result: {
+                state: c1State,
+                limited: false,
+                entries:
+                  c1State === 'done'
+                    ? [
+                        { kind: 'message', role: 'user', text: `batch_id="${c1BatchId}"` },
+                        { kind: 'message', role: 'assistant', text: 'Delayed final report' }
+                      ]
+                    : [{ kind: 'message', role: 'user', text: `batch_id="${c1BatchId}"` }]
+              }
+            }),
+            stderr: ''
+          }
+        }
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            ok: true,
+            result: {
+              state: 'done',
+              limited: false,
+              entries: [
+                { kind: 'message', role: 'user', text: `batch_id="${c2BatchId}"` },
+                { kind: 'message', role: 'assistant', text: 'Quick answer' }
+              ]
+            }
+          }),
+          stderr: ''
+        }
+      }
+      return { code: 1, stdout: '', stderr: 'unexpected' }
+    }
+  })
+
+  const { worker, socket } = await readyWorker(h, {
+    settings: { autoForwardMode: 'orca-bot', orcaBotName: 'Studio Manager' }
+  })
+
+  // Start long-running in-thread mention on C1.
+  socket.receive(botEvent({
+    event_id: 'ev-long-c1',
+    channel_id: 'C1',
+    ts: '1700000000.000051',
+    thread_ts: '1700000000.000050',
+    text: 'run long job'
+  }))
+  await new Promise((r) => globalThis.setTimeout(r, 200))
+  await flush()
+
+  // Typing keepalive stopped cleanly on handoff to background tracker.
+  assert.equal(h.intervals.filter((t) => t.ms === TYPING_KEEPALIVE_MS && !t.cleared).length, 0)
+  assert.ok(socket.sent.some((frame) => {
+    const parsed = JSON.parse(frame)
+    return parsed.type === 'typing.stop' && parsed.channel_id === 'C1' && parsed.thread_ts === '1700000000.000050'
+  }))
+  assert.equal(posted.length, 0)
+
+  // Short mention on C2 executes immediately without being blocked by C1.
+  socket.receive(botEvent({
+    event_id: 'ev-short-c2',
+    channel_id: 'C2',
+    ts: '1700000000.000060',
+    thread_ts: null,
+    text: 'quick ping'
+  }))
+  await new Promise((r) => globalThis.setTimeout(r, 100))
+  await flush()
+  assert.deepEqual(posted, [{ channel: 'C2', text: 'Quick answer' }])
+
+  // C1 finishes later in background and posts back to original (C1, thread_ts).
+  c1State = 'done'
+  await new Promise((r) => globalThis.setTimeout(r, 120))
+  await flush()
+  assert.deepEqual(posted, [
+    { channel: 'C2', text: 'Quick answer' },
+    { channel: 'C1', text: 'Delayed final report', thread_ts: '1700000000.000050' }
+  ])
+  const state = await worker.request('getState')
+  assert.equal(state.autoForward.last?.ok, true)
+  assert.equal(state.autoForward.last?.eventId, 'ev-long-c1')
+})
+
+test('orca-bot mode skips NO_REPLY silently, suppresses duplicate chatId replies, and stops background trackers on deactivate', async () => {
+  let replyMode: 'noreply' | 'first' | 'dup' | 'bg-running' | 'bg-done' = 'noreply'
+  let lastBatchId = ''
+  const posted: Array<{ channel: string; text: string; thread_ts?: string }> = []
+
+  const h = install({
+    orcaBotTurnTimeoutMs: 120,
+    orcaBotPollSliceMs: 15,
+    orcaBotBackgroundPollIntervalMs: 15,
+    orcaBotBackgroundTrackTimeoutMs: 5_000,
+    orcaBotCoalesceDebounceMs: 0,
+    orcaBotRetryDelayMs: 5,
+    async fetch(url, init) {
+      h.fetches.push({ url, init })
+      if (url.endsWith('/api/chat.postMessage')) {
+        posted.push(JSON.parse(init.body ?? '{}'))
+        return { ok: true, status: 200, json: async () => ({ ok: true, ts: '1700000099.000002' }) }
+      }
+      return { ok: true, status: 200, json: async () => ({ ok: true, has_more: false, messages: [] }) }
+    },
+    orcaBotExec: async (_bin, args, opts) => {
+      if (args[0] === 'webhooks' && args[1] === 'list') {
+        return { code: 0, stdout: JSON.stringify({ ok: true, result: { hooks: [] } }), stderr: '' }
+      }
+      if (args[0] === 'bot' && args[1] === 'chats') {
+        return { code: 0, stdout: JSON.stringify({ ok: true, result: { chats: [{ id: 'chat-hygiene', closed: false }] } }), stderr: '' }
+      }
+      if (args[0] === 'orchestration' && args[1] === 'send') {
+        lastBatchId = /batch_id="([^"]+)"/.exec(opts.stdin ?? '')?.[1] ?? ''
+        return {
+          code: 0,
+          stdout: JSON.stringify({ ok: true, result: { message: { id: 'm-hyg', to_handle: 'orca_session_id:chat-hygiene' } } }),
+          stderr: ''
+        }
+      }
+      if (args[0] === 'agent' && args[1] === 'send') {
+        lastBatchId = /batch_id="([^"]+)"/.exec(args[args.indexOf('--text') + 1] ?? '')?.[1] ?? ''
+        return { code: 0, stdout: JSON.stringify({ ok: true, result: { status: 'accepted', receipt: { requestId: 'req-hyg' } } }), stderr: '' }
+      }
+      if (args[0] === 'agent' && args[1] === 'wait') {
+        if (replyMode === 'bg-running') {
+          await new Promise((r) => globalThis.setTimeout(r, 150))
+          return { code: 2, stdout: JSON.stringify({ ok: true, result: { status: 'timed_out', stage: 'running' } }), stderr: '' }
+        }
+        return { code: 0, stdout: JSON.stringify({ ok: true, result: { status: 'done', outcome: 'success' } }), stderr: '' }
+      }
+      if (replyMode === 'bg-running') {
+        return { code: 0, stdout: JSON.stringify({ ok: true, result: { state: 'running', limited: false, entries: [] } }), stderr: '' }
+      }
+      const text = replyMode === 'noreply' ? '  No_Reply \n' : replyMode === 'bg-done' ? 'Should never post' : 'Same text'
+      return {
+        code: 0,
+        stdout: JSON.stringify({
+          ok: true,
+          result: {
+            state: 'done',
+            limited: false,
+            entries: [
+              { kind: 'message', role: 'user', text: `batch_id="${lastBatchId}"` },
+              { kind: 'message', role: 'assistant', text }
+            ]
+          }
+        }),
+        stderr: ''
+      }
+    }
+  })
+
+  const { worker, socket } = await readyWorker(h, {
+    settings: { autoForwardMode: 'orca-bot', orcaBotName: 'Studio Manager' }
+  })
+
+  // 1. NO_REPLY skipped silently without calling chat.postMessage.
+  socket.receive(botEvent({ event_id: 'ev-nr', channel_id: 'C1', ts: '1700000001.000001', thread_ts: null }))
+  await new Promise((r) => globalThis.setTimeout(r, 80))
+  await flush()
+  assert.equal(posted.length, 0)
+  assert.equal((await worker.request('getState')).autoForward.last?.ok, true)
+  assert.equal(h.intervals.filter((t) => t.ms === TYPING_KEEPALIVE_MS && !t.cleared).length, 0)
+
+  // 2. First normal reply posts once; duplicate with unchanged assistantCount is suppressed.
+  replyMode = 'first'
+  socket.receive(botEvent({ event_id: 'ev-d1', channel_id: 'C1', ts: '1700000001.000002', thread_ts: null }))
+  await new Promise((r) => globalThis.setTimeout(r, 80))
+  await flush()
+  assert.deepEqual(posted, [{ channel: 'C1', text: 'Same text' }])
+
+  replyMode = 'dup'
+  socket.receive(botEvent({ event_id: 'ev-d2', channel_id: 'C1', ts: '1700000001.000003', thread_ts: null }))
+  await new Promise((r) => globalThis.setTimeout(r, 80))
+  await flush()
+  assert.equal(posted.length, 1)
+
+  // 3. Background tracker started then stopped by deactivate(): zero late replies.
+  replyMode = 'bg-running'
+  socket.receive(botEvent({ event_id: 'ev-bg-stop', channel_id: 'C1', ts: '1700000001.000004', thread_ts: null }))
+  await new Promise((r) => globalThis.setTimeout(r, 200))
+  await flush()
+  await main.deactivate()
+  replyMode = 'bg-done'
+  await new Promise((r) => globalThis.setTimeout(r, 120))
+  await flush()
+  assert.equal(posted.length, 1)
+  assert.equal(h.intervals.filter((t) => t.ms === TYPING_KEEPALIVE_MS && !t.cleared).length, 0)
+})

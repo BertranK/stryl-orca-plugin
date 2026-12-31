@@ -4,7 +4,7 @@
 // - Turn 2+: `orca bot chats` open check + `orca agent send` + `orca agent wait` + `orca agent read`.
 // Keeps persistent per-thread/channel/DM/mindmap session mappings (schema v2) in `orca.storage`.
 import { spawn } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import * as path from 'node:path'
 import {
@@ -21,9 +21,12 @@ import {
   FORWARD_TEXT_LIMIT,
   MAX_REPLY_LENGTH,
   ORCA_BOT_AGENT_WAIT_MAX_SECONDS,
+  ORCA_BOT_BACKGROUND_POLL_INTERVAL_MS,
+  ORCA_BOT_BACKGROUND_TRACK_TIMEOUT_MS,
   ORCA_BOT_COALESCE_DEBOUNCE_MS,
   ORCA_BOT_IDLE_CLOSE_CHECK_INTERVAL_MS,
   ORCA_BOT_IDLE_CLOSE_STARTUP_DELAY_MS,
+  ORCA_BOT_MAX_BACKGROUND_TRACKERS,
   ORCA_BOT_MAX_BATCH_ITEMS,
   ORCA_BOT_MAX_BATCH_TEXT_CHARS,
   ORCA_BOT_MAX_CONCURRENT_TURNS,
@@ -62,6 +65,23 @@ export interface BridgeStorageLike {
   set(key: string, value: never): Promise<void>
 }
 
+export interface DeliveredReplyFingerprint {
+  textHash: string
+  assistantCount: number
+  assistantEntryId: string | null
+  batchId: string | null
+  sentAt: number
+}
+
+export interface AssistantReplyFingerprint {
+  textHash: string
+  assistantCount: number
+  assistantEntryId: string | null
+  batchId: string | null
+  hasUserAnchor: boolean
+  limited: boolean
+}
+
 export interface PersistedThreadChat {
   botProfileId?: string
   botName: string
@@ -71,6 +91,7 @@ export interface PersistedThreadChat {
   chatId: string
   subject: string
   updatedAt: number
+  lastDeliveredReply?: DeliveredReplyFingerprint
 }
 
 interface PersistedBridgeState {
@@ -110,6 +131,9 @@ export interface OrcaBotBridgeOptions {
   pollSliceMs?: number
   retryDelayMs?: number
   turnTimeoutMs?: number
+  backgroundTrackTimeoutMs?: number
+  backgroundPollIntervalMs?: number
+  maxBackgroundTrackers?: number
   coalesceDebounceMs?: number
   maxConcurrentTurns?: number
   threadChatTtlMs?: number
@@ -138,11 +162,30 @@ export interface OrcaBotTurnInput {
   onTurnStarted?: (batchItems: FeedItem[]) => void
   /** Invoked after the turn completes (or fails) and semaphore is released. */
   onTurnCompleted?: (batchItems: FeedItem[], result: OrcaBotTurnResult) => void | Promise<void>
+  /** Invoked when a long-running deferred turn completes or fails during background tracking. */
+  onDeferredReply?: (batchItems: FeedItem[], result: OrcaBotTurnResult) => void | Promise<void>
 }
 
 export type OrcaBotTurnResult =
-  | { ok: true; output: string; chatId: string | null; orcaMessageId: string }
-  | { ok: false; error: string; timedOut?: boolean; aborted?: boolean; rateLimited?: boolean }
+  | {
+      ok: true
+      output: string
+      chatId: string | null
+      orcaMessageId: string
+      deferred?: boolean
+      suppressedNoReply?: boolean
+      duplicateSuppressed?: boolean
+      replyFingerprint?: AssistantReplyFingerprint
+      backgroundTrackTimeoutMs?: number
+    }
+  | {
+      ok: false
+      error: string
+      timedOut?: boolean
+      timeoutSeconds?: number
+      aborted?: boolean
+      rateLimited?: boolean
+    }
 
 export interface DeletedBotThreadCleanupResult {
   removedCount: number
@@ -159,7 +202,65 @@ const AGENT_READ_EXPANDED_LIMIT = 100
 const MAX_EMPTY_DONE_READS = 3
 const MAX_FLUSH_LAG_READS = 10
 const MAX_TRANSIENT_READ_ERRORS = 3
+const MAX_BACKGROUND_TRANSIENT_ERRORS = 10
+const MAX_BACKGROUND_UNKNOWN_ERRORS = 5
 const MAX_OVERLAPPING_WEBHOOKS = 10
+const AGENT_READ_ACTIVE_STATES = new Set([
+  'running',
+  'working',
+  'pending',
+  'waiting',
+  'queued',
+  'blocked',
+  'streaming',
+  'active',
+  'in_progress'
+])
+const AGENT_READ_DONE_STATES = new Set(['done', 'completed', 'settled', 'finished'])
+const AGENT_READ_FAILED_STATES = new Set(['failed', 'error', 'cancelled', 'canceled'])
+const BATCH_ID_MARKER_PATTERN = /batch_id="[^"]+"/
+
+/** Returns true when an assistant reply consists strictly of the `NO_REPLY` suppression marker. */
+export function isNoReplyMarker(text: string | null | undefined): boolean {
+  if (typeof text !== 'string') return false
+  const cleaned = text.replace(BIDI_CONTROL_PATTERN, '').trim()
+  return /^no_reply$/i.test(cleaned)
+}
+
+/** Computes a short SHA-256 fingerprint for deduplicating assistant replies per chat. */
+export function computeAssistantReplyHash(text: string): string {
+  return createHash('sha256').update(text.trim(), 'utf8').digest('hex').slice(0, 32)
+}
+
+/** Returns true when `current` matches a reply already delivered to Stryl for the same chat. */
+export function isDuplicateAssistantReply(
+  prev: DeliveredReplyFingerprint | null | undefined,
+  current: AssistantReplyFingerprint
+): boolean {
+  if (!prev) return false
+  if (prev.assistantEntryId && current.assistantEntryId && prev.assistantEntryId === current.assistantEntryId) {
+    return true
+  }
+  if (prev.textHash !== current.textHash) return false
+  if (prev.batchId && current.batchId && prev.batchId === current.batchId) return true
+  if (!current.hasUserAnchor) return true
+  if (!current.limited && current.assistantCount > 0 && current.assistantCount <= prev.assistantCount) {
+    return true
+  }
+  return false
+}
+
+export function isAgentReadActiveState(state: string | null | undefined): boolean {
+  return typeof state === 'string' && AGENT_READ_ACTIVE_STATES.has(state.trim().toLowerCase())
+}
+
+export function isAgentReadDoneState(state: string | null | undefined): boolean {
+  return typeof state === 'string' && AGENT_READ_DONE_STATES.has(state.trim().toLowerCase())
+}
+
+export function isAgentReadFailedState(state: string | null | undefined): boolean {
+  return typeof state === 'string' && AGENT_READ_FAILED_STATES.has(state.trim().toLowerCase())
+}
 const LIST_BOTS_CACHE_TTL_MS = 15_000
 const LIST_BOTS_FAILURE_BACKOFF_MS = 5_000
 const LIST_BOTS_TIMEOUT_MS = 10_000
@@ -482,6 +583,39 @@ function unrefTimer(handle: unknown): void {
   ;(handle as { unref?: () => void } | null)?.unref?.()
 }
 
+function chatReplyKey(chatId: string, botProfileId?: string | null): string {
+  const pid = typeof botProfileId === 'string' ? botProfileId.trim() : ''
+  return `${pid}\0${chatId}`
+}
+
+function sanitizeDeliveredReplyFingerprint(raw: unknown): DeliveredReplyFingerprint | null {
+  const rec = asPlainObject(raw)
+  if (!rec) return null
+  const textHash = typeof rec.textHash === 'string' ? rec.textHash.trim() : ''
+  if (!textHash || textHash.length > 64) return null
+  const assistantCount = rec.assistantCount
+  if (typeof assistantCount !== 'number' || !Number.isFinite(assistantCount) || !Number.isInteger(assistantCount) || assistantCount < 0) {
+    return null
+  }
+  const sentAt = rec.sentAt
+  if (typeof sentAt !== 'number' || !Number.isFinite(sentAt) || sentAt < 0) return null
+  const assistantEntryId =
+    rec.assistantEntryId === null || rec.assistantEntryId === undefined
+      ? null
+      : sanitizeSafeOrcaId(rec.assistantEntryId)
+  const batchId =
+    rec.batchId === null || rec.batchId === undefined
+      ? null
+      : sanitizeSafeOrcaId(rec.batchId)
+  return {
+    textHash,
+    assistantCount,
+    assistantEntryId,
+    batchId,
+    sentAt
+  }
+}
+
 function pruneThreadChats(
   record: Record<string, PersistedThreadChat>,
   nowMs: number,
@@ -569,6 +703,10 @@ function sanitizePersistedState(
         mutated = true
         continue
       }
+      const lastDeliveredReply = sanitizeDeliveredReplyFingerprint(entry.lastDeliveredReply)
+      if (entry.lastDeliveredReply !== undefined && !lastDeliveredReply) {
+        mutated = true
+      }
       state.threadChats[canonicalKey] = {
         ...(botProfileId ? { botProfileId } : {}),
         botName,
@@ -577,7 +715,8 @@ function sanitizePersistedState(
         threadKey,
         chatId: safeChatId,
         subject: typeof entry.subject === 'string' ? entry.subject.slice(0, 120) : '',
-        updatedAt: rawUpdatedAt
+        updatedAt: rawUpdatedAt,
+        ...(lastDeliveredReply ? { lastDeliveredReply } : {})
       }
     }
   }
@@ -857,10 +996,13 @@ interface AgentReadSnapshot {
   state: string | null
   limited: boolean
   assistantText: string | null
+  assistantCount: number
+  assistantEntryId: string | null
   errorText: string | null
   hasAssistantOrTool: boolean
   hasUserAnchor: boolean
   hasUserMessages: boolean
+  supersededByNewerBatch: boolean
 }
 
 function inspectAgentReadEntries(
@@ -873,6 +1015,16 @@ function inspectAgentReadEntries(
   const limited = data.limited === true
   const entries = data.entries.map(asPlainObject).filter((item): item is Record<string, unknown> => item !== null)
   const hasUserMessages = entries.some((entry) => entry.kind === 'message' && entry.role === 'user')
+  const assistantCount = entries.reduce(
+    (count, entry) =>
+      entry.kind === 'message' &&
+      entry.role === 'assistant' &&
+      typeof entry.text === 'string' &&
+      entry.text.trim().length > 0
+        ? count + 1
+        : count,
+    0
+  )
 
   let anchorIdx = -1
   let hasUserAnchor = false
@@ -896,10 +1048,13 @@ function inspectAgentReadEntries(
         state,
         limited,
         assistantText: null,
+        assistantCount,
+        assistantEntryId: null,
         errorText: null,
         hasAssistantOrTool: false,
         hasUserAnchor: false,
-        hasUserMessages: true
+        hasUserMessages: true,
+        supersededByNewerBatch: false
       }
     }
     if (!hasUserAnchor && !hasUserMessages && !limited) {
@@ -912,10 +1067,13 @@ function inspectAgentReadEntries(
         state,
         limited,
         assistantText: null,
+        assistantCount,
+        assistantEntryId: null,
         errorText: null,
         hasAssistantOrTool,
         hasUserAnchor: false,
-        hasUserMessages: false
+        hasUserMessages: false,
+        supersededByNewerBatch: false
       }
     }
   } else {
@@ -931,9 +1089,23 @@ function inspectAgentReadEntries(
 
   const tail = anchorIdx >= 0 ? entries.slice(anchorIdx + 1) : entries
   let assistantText: string | null = null
+  let assistantEntryId: string | null = null
   let errorText: string | null = null
   let hasAssistantOrTool = false
+  let supersededByNewerBatch = false
   for (const entry of tail) {
+    if (
+      batchId &&
+      anchorIdx >= 0 &&
+      entry.kind === 'message' &&
+      entry.role === 'user' &&
+      typeof entry.text === 'string' &&
+      BATCH_ID_MARKER_PATTERN.test(entry.text) &&
+      !entry.text.includes(batchId)
+    ) {
+      supersededByNewerBatch = true
+      break
+    }
     if (entry.kind === 'tool') {
       hasAssistantOrTool = true
       continue
@@ -946,6 +1118,9 @@ function inspectAgentReadEntries(
       hasAssistantOrTool = true
       if (typeof entry.text === 'string' && entry.text.trim()) {
         assistantText = entry.text.trim()
+        assistantEntryId = sanitizeSafeOrcaId(
+          firstNonEmpty([entry], ['id', 'messageId', 'message_id', 'ts'])
+        )
       } else if (Array.isArray(entry.tools) && entry.tools.length > 0) {
         hasAssistantOrTool = true
       }
@@ -955,10 +1130,13 @@ function inspectAgentReadEntries(
     state,
     limited,
     assistantText,
+    assistantCount,
+    assistantEntryId,
     errorText,
     hasAssistantOrTool,
     hasUserAnchor,
-    hasUserMessages
+    hasUserMessages,
+    supersededByNewerBatch
   }
 }
 
@@ -1168,7 +1346,12 @@ export function wrapOrcaBotBatchPrompt(items: FeedItem[], options: WrapPromptOpt
     allMindmap
       ? 'Complete this mindmap request by calling ONLY the `stryl` MCP tool `upsert_mindmap` (with `trigger_id`, `title`, and `doc`; for refresh include `id=mindmap_id` and `expected_version=mindmap.version`), then write a brief status sentence in this chat.'
       : 'Reply directly in this chat with one concise final answer. The plugin will post your reply straight to Stryl.',
-    'Do NOT call `stryl` MCP `post_message` and do NOT call `orca orchestration reply`.'
+    ...(allMindmap
+      ? ['Do NOT call `stryl` MCP `post_message` and do NOT call `orca orchestration reply`.']
+      : [
+          'Do NOT call `stryl` MCP `post_message` for normal text replies and do NOT call `orca orchestration reply`.',
+          'If you need to attach files or images, or report later after a background worker finishes, post directly via `stryl` MCP to the event `channel_id` (and `thread_ts` when present) and end your final reply with `NO_REPLY` to prevent duplicate replies.'
+        ])
   ]
   if (formattedRecentContext) {
     instructions.push(
@@ -1302,7 +1485,49 @@ interface QueuedTurnEntry {
   loadRecentContext?: (batchItems: FeedItem[], signal: AbortSignal) => Promise<RecentContextData | null>
   onTurnStarted?: (batchItems: FeedItem[]) => void
   onTurnCompleted?: (batchItems: FeedItem[], result: OrcaBotTurnResult) => void | Promise<void>
+  onDeferredReply?: (batchItems: FeedItem[], result: OrcaBotTurnResult) => void | Promise<void>
   resolve: (result: OrcaBotTurnResult) => void
+}
+
+interface ReadReplyOutcome {
+  output: string
+  suppressedNoReply: boolean
+  fingerprint: AssistantReplyFingerprint | null
+}
+
+interface InFlightTurnRef {
+  delivered: boolean
+  chatId: string | null
+  batchId: string | null
+  orcaMessageId: string | null
+  allMindmap: boolean
+  expectExistingPriorTurn: boolean
+  persistSession: boolean
+  subject: string
+  lastObservedState: string | null
+}
+
+interface BackgroundTracker {
+  key: string
+  botProfileId: string | null
+  allowLegacyFallback: boolean
+  botName: string
+  workspaceId: string
+  botUserId: string
+  threadKey: string
+  legacyV1ThreadKey: string | null
+  chatId: string
+  batchId: string
+  orcaMessageId: string
+  allMindmap: boolean
+  expectExistingPriorTurn: boolean
+  persistSession: boolean
+  subject: string
+  batchItems: FeedItem[]
+  onDeferredReply: (batchItems: FeedItem[], result: OrcaBotTurnResult) => void | Promise<void>
+  controller: AbortController
+  deadlineTimer: unknown
+  timedOut: boolean
 }
 
 interface ThreadQueue {
@@ -1337,6 +1562,9 @@ export class OrcaBotBridge {
   private readonly pollIntervalMs: number
   private readonly retryDelayMs: number
   private readonly turnTimeoutMs: number
+  private readonly backgroundTrackTimeoutMs: number
+  private readonly backgroundPollIntervalMs: number
+  private readonly maxBackgroundTrackers: number
   private readonly coalesceDebounceMs: number
   private readonly maxConcurrentTurns: number
   private readonly threadChatTtlMs: number
@@ -1351,6 +1579,8 @@ export class OrcaBotBridge {
   private saveChain: Promise<void> = Promise.resolve()
   private readonly threadQueues = new Map<string, ThreadQueue>()
   private readonly activeChatIds = new Map<string, number>()
+  private readonly backgroundTrackers = new Map<string, BackgroundTracker>()
+  private readonly lastDeliveredByChat = new Map<string, DeliveredReplyFingerprint>()
   private readonly activeControllers = new Set<AbortController>()
   private readonly sleepTimers = new Set<unknown>()
   private activeTurnSlots = 0
@@ -1382,6 +1612,18 @@ export class OrcaBotBridge {
     )
     this.retryDelayMs = Math.max(0, Math.min(5_000, options.retryDelayMs ?? DEFAULT_RETRY_DELAY_MS))
     this.turnTimeoutMs = Math.max(100, Math.min(1_800_000, options.turnTimeoutMs ?? ORCA_BOT_TURN_TIMEOUT_MS))
+    this.backgroundTrackTimeoutMs = Math.max(
+      100,
+      Math.min(24 * 60 * 60 * 1000, options.backgroundTrackTimeoutMs ?? ORCA_BOT_BACKGROUND_TRACK_TIMEOUT_MS)
+    )
+    this.backgroundPollIntervalMs = Math.max(
+      5,
+      Math.min(60_000, options.backgroundPollIntervalMs ?? ORCA_BOT_BACKGROUND_POLL_INTERVAL_MS)
+    )
+    this.maxBackgroundTrackers = Math.max(
+      1,
+      Math.min(128, options.maxBackgroundTrackers ?? ORCA_BOT_MAX_BACKGROUND_TRACKERS)
+    )
     this.coalesceDebounceMs = Math.max(
       0,
       Math.min(10_000, options.coalesceDebounceMs ?? ORCA_BOT_COALESCE_DEBOUNCE_MS)
@@ -1422,6 +1664,14 @@ export class OrcaBotBridge {
         this.maxThreadChats
       )
       this.state = state
+      for (const entry of Object.values(state.threadChats)) {
+        if (!entry.lastDeliveredReply) continue
+        const key = chatReplyKey(entry.chatId, entry.botProfileId)
+        const existing = this.lastDeliveredByChat.get(key)
+        if (!existing || entry.lastDeliveredReply.sentAt >= existing.sentAt) {
+          this.setDeliveredReplyCache(key, { ...entry.lastDeliveredReply })
+        }
+      }
       if (mutated) {
         await this.save()
       }
@@ -1449,6 +1699,123 @@ export class OrcaBotBridge {
 
   getTrackedThreadCount(): number {
     return Object.keys(this.state.threadChats).length
+  }
+
+  getActiveBackgroundTrackerCount(): number {
+    return this.backgroundTrackers.size
+  }
+
+  private setDeliveredReplyCache(key: string, value: DeliveredReplyFingerprint): void {
+    this.lastDeliveredByChat.delete(key)
+    this.lastDeliveredByChat.set(key, value)
+    while (this.lastDeliveredByChat.size > this.maxThreadChats) {
+      const oldest = this.lastDeliveredByChat.keys().next().value
+      if (oldest === undefined) break
+      this.lastDeliveredByChat.delete(oldest)
+    }
+  }
+
+  private buildReplyFingerprint(
+    snapshot: AgentReadSnapshot,
+    output: string,
+    batchId: string
+  ): AssistantReplyFingerprint {
+    return {
+      textHash: computeAssistantReplyHash(output),
+      assistantCount: snapshot.assistantCount,
+      assistantEntryId: snapshot.assistantEntryId,
+      batchId: sanitizeSafeOrcaId(batchId),
+      hasUserAnchor: snapshot.hasUserAnchor,
+      limited: snapshot.limited
+    }
+  }
+
+  private finalizeAssistantOutcome(params: {
+    outcome: ReadReplyOutcome
+    chatId: string
+    orcaMessageId: string
+    botProfileId?: string | null
+  }): OrcaBotTurnResult {
+    const { outcome, chatId, orcaMessageId, botProfileId } = params
+    if (outcome.suppressedNoReply) {
+      return { ok: true, output: '', chatId, orcaMessageId, suppressedNoReply: true }
+    }
+    if (outcome.fingerprint && outcome.output) {
+      const key = chatReplyKey(chatId, botProfileId)
+      const prev = this.lastDeliveredByChat.get(key)
+      if (isDuplicateAssistantReply(prev, outcome.fingerprint)) {
+        this.log?.(`orca-bot duplicate reply suppressed for chat ${chatId}`)
+        return { ok: true, output: '', chatId, orcaMessageId, duplicateSuppressed: true }
+      }
+      this.setDeliveredReplyCache(key, {
+        textHash: outcome.fingerprint.textHash,
+        assistantCount: outcome.fingerprint.assistantCount,
+        assistantEntryId: outcome.fingerprint.assistantEntryId,
+        batchId: outcome.fingerprint.batchId,
+        sentAt: this.now()
+      })
+      return {
+        ok: true,
+        output: outcome.output,
+        chatId,
+        orcaMessageId,
+        replyFingerprint: outcome.fingerprint
+      }
+    }
+    return { ok: true, output: outcome.output, chatId, orcaMessageId }
+  }
+
+  /** Removes a recorded reply fingerprint if posting that reply to Stryl failed so a retry can proceed. */
+  rollbackDeliveredReply(
+    chatId: string,
+    fingerprint: AssistantReplyFingerprint | undefined,
+    botProfileId?: string | null
+  ): void {
+    const normalizedId = normalizeOrcaChatId(chatId)
+    if (!normalizedId || !fingerprint) return
+    const key = chatReplyKey(normalizedId, botProfileId)
+    const current = this.lastDeliveredByChat.get(key)
+    if (!current || current.textHash !== fingerprint.textHash || current.batchId !== fingerprint.batchId) {
+      return
+    }
+    this.lastDeliveredByChat.delete(key)
+    const targetPid = typeof botProfileId === 'string' ? botProfileId.trim() : ''
+    let mutated = false
+    for (const entry of Object.values(this.state.threadChats)) {
+      if (
+        (entry.botProfileId ?? '') === targetPid &&
+        entry.chatId === normalizedId &&
+        entry.lastDeliveredReply?.textHash === fingerprint.textHash &&
+        entry.lastDeliveredReply?.batchId === fingerprint.batchId
+      ) {
+        delete entry.lastDeliveredReply
+        mutated = true
+      }
+    }
+    if (mutated && !this.disposed) {
+      void this.save()
+    }
+  }
+
+  private stopBackgroundTracker(tracker: BackgroundTracker): void {
+    if (tracker.deadlineTimer !== null) {
+      globalThis.clearTimeout(tracker.deadlineTimer as ReturnType<typeof globalThis.setTimeout>)
+      tracker.deadlineTimer = null
+    }
+    tracker.controller.abort()
+    if (this.backgroundTrackers.get(tracker.key) === tracker) {
+      this.backgroundTrackers.delete(tracker.key)
+    }
+  }
+
+  private stopBackgroundTrackersMatching(
+    predicate: (tracker: BackgroundTracker) => boolean
+  ): void {
+    for (const tracker of [...this.backgroundTrackers.values()]) {
+      if (predicate(tracker)) {
+        this.stopBackgroundTracker(tracker)
+      }
+    }
   }
 
   getIdleSessionSnapshot(idleCloseHours: IdleCloseHours): IdleSessionState {
@@ -1894,6 +2261,7 @@ export class OrcaBotBridge {
         delete this.state.threadChats[legKey]
       }
     }
+    const delivered = this.lastDeliveredByChat.get(chatReplyKey(safeChatId, pid))
     this.state.threadChats[key] = {
       ...(pid ? { botProfileId: pid } : {}),
       botName: cleanBot,
@@ -1902,7 +2270,8 @@ export class OrcaBotBridge {
       threadKey: params.threadKey,
       chatId: safeChatId,
       subject: params.subject.slice(0, 120),
-      updatedAt: this.now()
+      updatedAt: this.now(),
+      ...(delivered ? { lastDeliveredReply: { ...delivered } } : {})
     }
     pruneThreadChats(this.state.threadChats, this.now(), this.threadChatTtlMs, this.maxThreadChats)
     await this.save()
@@ -1917,6 +2286,13 @@ export class OrcaBotBridge {
     const normalizedId = normalizeOrcaChatId(chatId)
     const targetPid = typeof botProfileId === 'string' ? botProfileId.trim() : ''
     if (!normalizedId) return
+    this.lastDeliveredByChat.delete(chatReplyKey(normalizedId, targetPid))
+    this.stopBackgroundTrackersMatching(
+      (tracker) =>
+        (tracker.botProfileId ?? '') === targetPid &&
+        tracker.botName.toLowerCase() === lowerBot &&
+        tracker.chatId === normalizedId
+    )
     let removed = false
     for (const [key, entry] of Object.entries(this.state.threadChats)) {
       if (
@@ -2009,6 +2385,13 @@ export class OrcaBotBridge {
           ...entry,
           botProfileId: toId
         }
+        if (entry.lastDeliveredReply) {
+          const toCacheKey = chatReplyKey(entry.chatId, toId)
+          const cachedTo = this.lastDeliveredByChat.get(toCacheKey)
+          if (!cachedTo || entry.lastDeliveredReply.sentAt >= cachedTo.sentAt) {
+            this.setDeliveredReplyCache(toCacheKey, { ...entry.lastDeliveredReply })
+          }
+        }
         migratedCount += 1
       } else {
         preservedConflicts += 1
@@ -2017,10 +2400,19 @@ export class OrcaBotBridge {
             ...entry,
             botProfileId: toId
           }
+          if (entry.lastDeliveredReply) {
+            const toCacheKey = chatReplyKey(entry.chatId, toId)
+            const cachedTo = this.lastDeliveredByChat.get(toCacheKey)
+            if (!cachedTo || entry.lastDeliveredReply.sentAt >= cachedTo.sentAt) {
+              this.setDeliveredReplyCache(toCacheKey, { ...entry.lastDeliveredReply })
+            }
+          }
           migratedCount += 1
         }
       }
+      this.lastDeliveredByChat.delete(chatReplyKey(entry.chatId, fromId))
     }
+    this.stopBackgroundTrackersMatching((tracker) => tracker.botProfileId === fromId)
     for (const [queueKey, queue] of this.threadQueues.entries()) {
       if (queue.botProfileId === fromId) {
         this.abortAndClearQueue(queue, 'Bot merged')
@@ -2062,10 +2454,12 @@ export class OrcaBotBridge {
         !entry.botProfileId && ws && bot && entry.workspaceId === ws && entry.botUserId === bot
       )
       if (matchesProfile || matchesUnNamespacedLegacy) {
+        this.lastDeliveredByChat.delete(chatReplyKey(entry.chatId, entry.botProfileId))
         delete this.state.threadChats[key]
         removedKeys.push(key)
       }
     }
+    this.stopBackgroundTrackersMatching((tracker) => tracker.botProfileId === pid)
     for (const [queueKey, queue] of this.threadQueues.entries()) {
       if (queue.botProfileId === pid) {
         this.abortAndClearQueue(queue, 'Bot removed')
@@ -2103,10 +2497,16 @@ export class OrcaBotBridge {
         ? entry.botProfileId === pid || (!entry.botProfileId && entry.workspaceId === ws && entry.botUserId === bot)
         : entry.workspaceId === ws && entry.botUserId === bot
       if (matches) {
+        this.lastDeliveredByChat.delete(chatReplyKey(entry.chatId, entry.botProfileId))
         delete this.state.threadChats[key]
         removedKeys.push(key)
       }
     }
+    this.stopBackgroundTrackersMatching((tracker) =>
+      pid
+        ? tracker.botProfileId === pid
+        : tracker.workspaceId === ws && tracker.botUserId === bot
+    )
     for (const [queueKey, queue] of this.threadQueues.entries()) {
       const matchesQueue = pid
         ? queue.botProfileId === pid
@@ -2359,7 +2759,7 @@ export class OrcaBotBridge {
     return this.refreshOverlappingWebhooks(botName, { force: true, signal })
   }
 
-  private sleepAbortable(ms: number, signal: AbortSignal): Promise<void> {
+  private sleepAbortable(ms: number, signal: AbortSignal, unref = false): Promise<void> {
     if (ms <= 0 || signal.aborted) return Promise.resolve()
     return new Promise<void>((resolve) => {
       const onAbort = () => {
@@ -2372,6 +2772,7 @@ export class OrcaBotBridge {
         signal.removeEventListener('abort', onAbort)
         resolve()
       }, ms)
+      if (unref) unrefTimer(timer)
       this.sleepTimers.add(timer)
       signal.addEventListener('abort', onAbort, { once: true })
     })
@@ -2487,8 +2888,9 @@ export class OrcaBotBridge {
     batchId: string
     allMindmap: boolean
     expectExistingPriorTurn?: boolean
+    onState?: (state: string | null) => void
     signal: AbortSignal
-  }): Promise<string> {
+  }): Promise<ReadReplyOutcome> {
     let consecutiveEmptyDone = 0
     let consecutiveTransientErrors = 0
 
@@ -2524,19 +2926,35 @@ export class OrcaBotBridge {
 
       consecutiveTransientErrors = 0
       const snapshot = read.snapshot
-      if (snapshot?.state === 'done') {
-        if (snapshot.assistantText) {
-          return this.redactText(truncateOutput(snapshot.assistantText, MAX_REPLY_LENGTH))
+      params.onState?.(snapshot?.state ?? null)
+      if (isAgentReadFailedState(snapshot?.state)) {
+        throw new Error(
+          this.redactText(
+            truncateOutput(snapshot?.errorText || `Orca bot turn ${snapshot?.state}`, 600)
+          )
+        )
+      }
+      if (isAgentReadDoneState(snapshot?.state)) {
+        if (snapshot?.assistantText) {
+          if (isNoReplyMarker(snapshot.assistantText)) {
+            return { output: '', suppressedNoReply: true, fingerprint: null }
+          }
+          const output = this.redactText(truncateOutput(snapshot.assistantText, MAX_REPLY_LENGTH))
+          return {
+            output,
+            suppressedNoReply: false,
+            fingerprint: this.buildReplyFingerprint(snapshot, output, params.batchId)
+          }
         }
-        if (snapshot.errorText) {
+        if (snapshot?.errorText) {
           throw new Error(this.redactText(truncateOutput(snapshot.errorText, 600)))
         }
-        if (params.allMindmap && snapshot.hasAssistantOrTool) {
-          return ''
+        if (params.allMindmap && snapshot?.hasAssistantOrTool) {
+          return { output: '', suppressedNoReply: false, fingerprint: null }
         }
         if (
           params.expectExistingPriorTurn &&
-          snapshot.hasUserMessages &&
+          snapshot?.hasUserMessages &&
           !snapshot.hasUserAnchor
         ) {
           // Existing chat still shows the previous turn's `done` state before our stdin turn lands.
@@ -2561,8 +2979,9 @@ export class OrcaBotBridge {
     batchId: string
     allMindmap: boolean
     turnDeadlineMs: number
+    onState?: (state: string | null) => void
     signal: AbortSignal
-  }): Promise<string> {
+  }): Promise<ReadReplyOutcome> {
     let consecutiveTransientErrors = 0
     let consecutiveEmptyDone = 0
     let flushLagReads = 0
@@ -2596,7 +3015,15 @@ export class OrcaBotBridge {
 
       consecutiveTransientErrors = 0
       const snapshot = read.snapshot
-      if (snapshot?.state === 'working') {
+      params.onState?.(snapshot?.state ?? null)
+      if (isAgentReadFailedState(snapshot?.state)) {
+        throw new Error(
+          this.redactText(
+            truncateOutput(snapshot?.errorText || `Orca bot turn ${snapshot?.state}`, 600)
+          )
+        )
+      }
+      if (isAgentReadActiveState(snapshot?.state)) {
         consecutiveEmptyDone = 0
         workingReads += 1
         await this.sleepAbortable(
@@ -2614,13 +3041,21 @@ export class OrcaBotBridge {
         continue
       }
       if (snapshot?.assistantText) {
-        return this.redactText(truncateOutput(snapshot.assistantText, MAX_REPLY_LENGTH))
+        if (isNoReplyMarker(snapshot.assistantText)) {
+          return { output: '', suppressedNoReply: true, fingerprint: null }
+        }
+        const output = this.redactText(truncateOutput(snapshot.assistantText, MAX_REPLY_LENGTH))
+        return {
+          output,
+          suppressedNoReply: false,
+          fingerprint: this.buildReplyFingerprint(snapshot, output, params.batchId)
+        }
       }
       if (snapshot?.errorText) {
         throw new Error(this.redactText(truncateOutput(snapshot.errorText, 600)))
       }
-      if (snapshot?.state === 'done' && params.allMindmap && snapshot.hasAssistantOrTool) {
-        return ''
+      if (isAgentReadDoneState(snapshot?.state) && params.allMindmap && snapshot?.hasAssistantOrTool) {
+        return { output: '', suppressedNoReply: false, fingerprint: null }
       }
       consecutiveEmptyDone += 1
       if (consecutiveEmptyDone >= MAX_EMPTY_DONE_READS) {
@@ -2632,6 +3067,254 @@ export class OrcaBotBridge {
     throw new Error('Task aborted')
   }
 
+  private startBackgroundTrack(params: {
+    queue: ThreadQueue
+    batchItems: FeedItem[]
+    inFlight: InFlightTurnRef
+    onDeferredReply: (batchItems: FeedItem[], result: OrcaBotTurnResult) => void | Promise<void>
+  }): void {
+    const { queue, batchItems, inFlight, onDeferredReply } = params
+    if (this.disposed || !inFlight.chatId || !inFlight.batchId) return
+    const chatId = inFlight.chatId
+    const key = chatReplyKey(chatId, queue.botProfileId)
+    const existing = this.backgroundTrackers.get(key)
+    if (existing) {
+      this.stopBackgroundTracker(existing)
+    }
+    while (this.backgroundTrackers.size >= this.maxBackgroundTrackers) {
+      const oldest = this.backgroundTrackers.values().next().value
+      if (!oldest) break
+      this.stopBackgroundTracker(oldest)
+    }
+
+    const controller = new AbortController()
+    const tracker: BackgroundTracker = {
+      key,
+      botProfileId: queue.botProfileId,
+      allowLegacyFallback: queue.allowLegacyFallback,
+      botName: queue.botName,
+      workspaceId: queue.workspaceId,
+      botUserId: queue.botUserId,
+      threadKey: queue.threadKey,
+      legacyV1ThreadKey: queue.legacyV1ThreadKey,
+      chatId,
+      batchId: inFlight.batchId,
+      orcaMessageId: inFlight.orcaMessageId ?? inFlight.batchId,
+      allMindmap: inFlight.allMindmap,
+      expectExistingPriorTurn: inFlight.expectExistingPriorTurn,
+      persistSession: inFlight.persistSession,
+      subject: inFlight.subject,
+      batchItems: [...batchItems],
+      onDeferredReply,
+      controller,
+      deadlineTimer: null,
+      timedOut: false
+    }
+
+    this.activeControllers.add(controller)
+    this.markChatActive(chatId)
+    const deadlineTimer = globalThis.setTimeout(() => {
+      tracker.timedOut = true
+      controller.abort()
+    }, this.backgroundTrackTimeoutMs)
+    unrefTimer(deadlineTimer)
+    tracker.deadlineTimer = deadlineTimer
+    this.backgroundTrackers.set(key, tracker)
+    void this.runBackgroundTracker(tracker)
+  }
+
+  private async runBackgroundTracker(tracker: BackgroundTracker): Promise<void> {
+    let delivered = false
+    let consecutiveTransientErrors = 0
+    let consecutiveUnknownErrors = 0
+    let consecutiveEmptyDone = 0
+    let flushLagReads = 0
+
+    const emit = async (result: OrcaBotTurnResult): Promise<void> => {
+      if (delivered || this.disposed) return
+      delivered = true
+      try {
+        await tracker.onDeferredReply(tracker.batchItems, result)
+      } catch (err) {
+        this.log?.(`orca-bot deferred reply callback failed: ${this.redactText(err)}`)
+      }
+    }
+
+    try {
+      while (!tracker.controller.signal.aborted && !this.disposed) {
+        let read:
+          | { ok: true; snapshot: AgentReadSnapshot | null }
+          | { ok: false; err: ParsedCliError }
+        try {
+          read = await this.readAgentSnapshot({
+            chatId: tracker.chatId,
+            batchId: tracker.batchId,
+            initialLimit: 20,
+            signal: tracker.controller.signal
+          })
+        } catch (err) {
+          if (tracker.controller.signal.aborted || this.disposed) break
+          consecutiveUnknownErrors += 1
+          if (consecutiveUnknownErrors >= MAX_BACKGROUND_UNKNOWN_ERRORS) {
+            await emit({ ok: false, error: this.redactText(err) })
+            break
+          }
+          await this.sleepAbortable(this.backgroundPollIntervalMs, tracker.controller.signal, true)
+          continue
+        }
+        if (tracker.controller.signal.aborted || this.disposed) break
+
+        if (!read.ok) {
+          const { err } = read
+          if (
+            isNonRecreatableBotError(err.code, err.message) ||
+            isClosedOrMissingChatError(err.code, err.message) ||
+            err.code === 'incompatible_runtime'
+          ) {
+            await emit({ ok: false, error: this.redactText(truncateOutput(formatCliError(err), 500)) })
+            break
+          }
+          if (err.code && TRANSIENT_READ_ERROR_CODES.has(err.code)) {
+            consecutiveTransientErrors += 1
+            if (consecutiveTransientErrors >= MAX_BACKGROUND_TRANSIENT_ERRORS) {
+              await emit({ ok: false, error: this.redactText(truncateOutput(formatCliError(err), 500)) })
+              break
+            }
+          } else {
+            consecutiveUnknownErrors += 1
+            if (consecutiveUnknownErrors >= MAX_BACKGROUND_UNKNOWN_ERRORS) {
+              await emit({ ok: false, error: this.redactText(truncateOutput(formatCliError(err), 500)) })
+              break
+            }
+          }
+          await this.sleepAbortable(this.backgroundPollIntervalMs, tracker.controller.signal, true)
+          continue
+        }
+
+        consecutiveTransientErrors = 0
+        consecutiveUnknownErrors = 0
+        const snapshot = read.snapshot
+
+        if (isAgentReadFailedState(snapshot?.state)) {
+          await emit({
+            ok: false,
+            error: this.redactText(
+              truncateOutput(snapshot?.errorText || `Orca bot turn ${snapshot?.state}`, 600)
+            )
+          })
+          break
+        }
+        if (isAgentReadActiveState(snapshot?.state)) {
+          consecutiveEmptyDone = 0
+          flushLagReads = 0
+          await this.sleepAbortable(this.backgroundPollIntervalMs, tracker.controller.signal, true)
+          continue
+        }
+        if (isAgentReadDoneState(snapshot?.state)) {
+          if (snapshot?.assistantText) {
+            const outcome: ReadReplyOutcome = isNoReplyMarker(snapshot.assistantText)
+              ? { output: '', suppressedNoReply: true, fingerprint: null }
+              : (() => {
+                  const output = this.redactText(truncateOutput(snapshot.assistantText, MAX_REPLY_LENGTH))
+                  return {
+                    output,
+                    suppressedNoReply: false,
+                    fingerprint: this.buildReplyFingerprint(snapshot, output, tracker.batchId)
+                  }
+                })()
+            const finalResult = this.finalizeAssistantOutcome({
+              outcome,
+              chatId: tracker.chatId,
+              orcaMessageId: tracker.orcaMessageId,
+              botProfileId: tracker.botProfileId
+            })
+            if (tracker.persistSession && !this.disposed) {
+              await this.setThreadChat({
+                botProfileId: tracker.botProfileId,
+                allowLegacyFallback: tracker.allowLegacyFallback,
+                botName: tracker.botName,
+                workspaceId: tracker.workspaceId,
+                botUserId: tracker.botUserId,
+                threadKey: tracker.threadKey,
+                legacyV1ThreadKey: tracker.legacyV1ThreadKey,
+                chatId: tracker.chatId,
+                subject: tracker.subject
+              })
+            }
+            await emit(finalResult)
+            break
+          }
+          if (snapshot?.errorText) {
+            await emit({ ok: false, error: this.redactText(truncateOutput(snapshot.errorText, 600)) })
+            break
+          }
+          if (tracker.allMindmap && snapshot?.hasAssistantOrTool) {
+            if (tracker.persistSession && !this.disposed) {
+              await this.setThreadChat({
+                botProfileId: tracker.botProfileId,
+                allowLegacyFallback: tracker.allowLegacyFallback,
+                botName: tracker.botName,
+                workspaceId: tracker.workspaceId,
+                botUserId: tracker.botUserId,
+                threadKey: tracker.threadKey,
+                legacyV1ThreadKey: tracker.legacyV1ThreadKey,
+                chatId: tracker.chatId,
+                subject: tracker.subject
+              })
+            }
+            await emit({
+              ok: true,
+              output: '',
+              chatId: tracker.chatId,
+              orcaMessageId: tracker.orcaMessageId
+            })
+            break
+          }
+          if (snapshot?.supersededByNewerBatch) {
+            // A newer batch superseded this chat turn without an intermediate reply; exit quietly.
+            delivered = true
+            break
+          }
+          if (tracker.expectExistingPriorTurn && snapshot?.hasUserMessages && !snapshot.hasUserAnchor) {
+            flushLagReads += 1
+            if (flushLagReads >= MAX_FLUSH_LAG_READS) {
+              await emit({ ok: false, error: 'Orca bot reply for this turn was not found in chat history' })
+              break
+            }
+            await this.sleepAbortable(this.backgroundPollIntervalMs, tracker.controller.signal, true)
+            continue
+          }
+          consecutiveEmptyDone += 1
+          if (consecutiveEmptyDone >= MAX_EMPTY_DONE_READS) {
+            await emit({ ok: false, error: 'Orca bot finished with an empty reply' })
+            break
+          }
+        }
+        await this.sleepAbortable(this.backgroundPollIntervalMs, tracker.controller.signal, true)
+      }
+
+      if (tracker.timedOut && !this.disposed && !delivered) {
+        const timeoutSeconds = Math.max(1, Math.round(this.backgroundTrackTimeoutMs / 1000))
+        await emit({
+          ok: false,
+          timedOut: true,
+          timeoutSeconds,
+          error: `no answer within ${timeoutSeconds} s`
+        })
+      }
+    } finally {
+      if (tracker.deadlineTimer !== null) {
+        globalThis.clearTimeout(tracker.deadlineTimer as ReturnType<typeof globalThis.setTimeout>)
+        tracker.deadlineTimer = null
+      }
+      this.activeControllers.delete(tracker.controller)
+      this.unmarkChatActive(tracker.chatId)
+      if (this.backgroundTrackers.get(tracker.key) === tracker) {
+        this.backgroundTrackers.delete(tracker.key)
+      }
+    }
+  }
+
   private async executeNewChatTurn(params: {
     queue: ThreadQueue
     batchItems: FeedItem[]
@@ -2639,9 +3322,10 @@ export class OrcaBotBridge {
     continuationNotice: boolean
     persistSession?: boolean
     recentContext?: RecentContextData | null
+    inFlight?: InFlightTurnRef
     signal: AbortSignal
   }): Promise<OrcaBotTurnResult> {
-    const { queue, batchItems, subject, continuationNotice, signal } = params
+    const { queue, batchItems, subject, continuationNotice, inFlight, signal } = params
     const persistSession = params.persistSession !== false
     const batchId = randomUUID()
     const body = wrapOrcaBotBatchPrompt(batchItems, {
@@ -2687,6 +3371,19 @@ export class OrcaBotBridge {
     if (!chatId) {
       throw new Error('orca orchestration send --chat new --full did not return a chat session ID')
     }
+    const allMindmap = batchItems.every((item) => item.event === 'mindmap.trigger')
+    const effectiveMessageId = orcaMessageId ?? batchId
+    if (inFlight) {
+      inFlight.delivered = true
+      inFlight.chatId = chatId
+      inFlight.batchId = batchId
+      inFlight.orcaMessageId = effectiveMessageId
+      inFlight.allMindmap = allMindmap
+      inFlight.expectExistingPriorTurn = false
+      inFlight.persistSession = persistSession
+      inFlight.subject = subject
+      inFlight.lastObservedState = 'running'
+    }
     this.markChatActive(chatId)
     try {
       if (persistSession) {
@@ -2702,8 +3399,23 @@ export class OrcaBotBridge {
           subject
         })
       }
-      const allMindmap = batchItems.every((item) => item.event === 'mindmap.trigger')
-      const output = await this.pollTurnOneReply({ chatId, batchId, allMindmap, signal })
+      const outcome = await this.pollTurnOneReply({
+        chatId,
+        batchId,
+        allMindmap,
+        onState: inFlight
+          ? (state) => {
+              if (state) inFlight.lastObservedState = state
+            }
+          : undefined,
+        signal
+      })
+      const finalized = this.finalizeAssistantOutcome({
+        outcome,
+        chatId,
+        orcaMessageId: effectiveMessageId,
+        botProfileId: queue.botProfileId
+      })
       if (persistSession) {
         await this.setThreadChat({
           botProfileId: queue.botProfileId,
@@ -2717,12 +3429,7 @@ export class OrcaBotBridge {
           subject
         })
       }
-      return {
-        ok: true,
-        output,
-        chatId,
-        orcaMessageId: orcaMessageId ?? batchId
-      }
+      return finalized
     } finally {
       this.unmarkChatActive(chatId)
     }
@@ -2735,9 +3442,10 @@ export class OrcaBotBridge {
     subject: string
     turnDeadlineMs: number
     recentContext?: RecentContextData | null
+    inFlight?: InFlightTurnRef
     signal: AbortSignal
   }): Promise<OrcaBotTurnResult> {
-    const { queue, existing, batchItems, subject, turnDeadlineMs, signal } = params
+    const { queue, existing, batchItems, subject, turnDeadlineMs, inFlight, signal } = params
     this.markChatActive(existing.chatId)
     try {
       const open = await this.isChatOpen(queue.botName, existing.chatId, signal)
@@ -2750,6 +3458,7 @@ export class OrcaBotBridge {
           subject,
           continuationNotice: true,
           recentContext: params.recentContext,
+          inFlight,
           signal
         })
       }
@@ -2808,18 +3517,42 @@ export class OrcaBotBridge {
               subject,
               continuationNotice: true,
               recentContext: params.recentContext,
+              inFlight,
               signal
             })
           }
           throw new Error(this.redactText(truncateOutput(formatCliError(err), 600)))
         }
         const { orcaMessageId } = extractNewChatSendResult(stdinParsed)
-        const output = await this.pollTurnOneReply({
+        const effectiveMessageId = orcaMessageId ?? batchId
+        if (inFlight) {
+          inFlight.delivered = true
+          inFlight.chatId = existing.chatId
+          inFlight.batchId = batchId
+          inFlight.orcaMessageId = effectiveMessageId
+          inFlight.allMindmap = allMindmap
+          inFlight.expectExistingPriorTurn = true
+          inFlight.persistSession = true
+          inFlight.subject = subject
+          inFlight.lastObservedState = 'running'
+        }
+        const outcome = await this.pollTurnOneReply({
           chatId: existing.chatId,
           batchId,
           allMindmap,
           expectExistingPriorTurn: true,
+          onState: inFlight
+            ? (state) => {
+                if (state) inFlight.lastObservedState = state
+              }
+            : undefined,
           signal
+        })
+        const finalized = this.finalizeAssistantOutcome({
+          outcome,
+          chatId: existing.chatId,
+          orcaMessageId: effectiveMessageId,
+          botProfileId: queue.botProfileId
         })
         await this.setThreadChat({
           botProfileId: queue.botProfileId,
@@ -2832,12 +3565,7 @@ export class OrcaBotBridge {
           chatId: existing.chatId,
           subject
         })
-        return {
-          ok: true,
-          output,
-          chatId: existing.chatId,
-          orcaMessageId: orcaMessageId ?? batchId
-        }
+        return finalized
       }
       const sendRes = await this.exec(
         this.orcaBin,
@@ -2870,6 +3598,7 @@ export class OrcaBotBridge {
             subject,
             continuationNotice: true,
             recentContext: params.recentContext,
+            inFlight,
             signal
           })
         }
@@ -2879,6 +3608,17 @@ export class OrcaBotBridge {
       const requestId = extractAgentSendRequestId(sendParsed)
       if (!requestId) {
         throw new Error('orca agent send did not return a requestId')
+      }
+      if (inFlight) {
+        inFlight.delivered = true
+        inFlight.chatId = existing.chatId
+        inFlight.batchId = batchId
+        inFlight.orcaMessageId = requestId
+        inFlight.allMindmap = allMindmap
+        inFlight.expectExistingPriorTurn = true
+        inFlight.persistSession = true
+        inFlight.subject = subject
+        inFlight.lastObservedState = 'running'
       }
 
       while (!signal.aborted && !this.disposed) {
@@ -2924,6 +3664,12 @@ export class OrcaBotBridge {
           break
         }
         if (status === 'timed_out') {
+          if (inFlight) {
+            inFlight.lastObservedState =
+              typeof waitResult?.stage === 'string' && waitResult.stage.trim()
+                ? waitResult.stage.trim()
+                : 'running'
+          }
           if (this.now() >= turnDeadlineMs) {
             const timeoutErr = new Error('timed_out')
             timeoutErr.name = 'TurnTimeoutError'
@@ -2947,6 +3693,7 @@ export class OrcaBotBridge {
               subject,
               continuationNotice: true,
               recentContext: params.recentContext,
+              inFlight,
               signal
             })
           }
@@ -2963,12 +3710,23 @@ export class OrcaBotBridge {
       }
 
       if (signal.aborted || this.disposed) throw new Error('Task aborted')
-      const output = await this.readTurnTwoReply({
+      const outcome = await this.readTurnTwoReply({
         chatId: existing.chatId,
         batchId,
         allMindmap,
         turnDeadlineMs,
+        onState: inFlight
+          ? (state) => {
+              if (state) inFlight.lastObservedState = state
+            }
+          : undefined,
         signal
+      })
+      const finalized = this.finalizeAssistantOutcome({
+        outcome,
+        chatId: existing.chatId,
+        orcaMessageId: requestId,
+        botProfileId: queue.botProfileId
       })
       await this.setThreadChat({
         botProfileId: queue.botProfileId,
@@ -2981,12 +3739,7 @@ export class OrcaBotBridge {
         chatId: existing.chatId,
         subject
       })
-      return {
-        ok: true,
-        output,
-        chatId: existing.chatId,
-        orcaMessageId: requestId
-      }
+      return finalized
     } finally {
       this.unmarkChatActive(existing.chatId)
     }
@@ -3149,6 +3902,21 @@ export class OrcaBotBridge {
           controller.abort()
         }, timeoutMs)
 
+        const inFlight: InFlightTurnRef = {
+          delivered: false,
+          chatId: null,
+          batchId: null,
+          orcaMessageId: null,
+          allMindmap: batchItems.every((entry) => entry.event === 'mindmap.trigger'),
+          expectExistingPriorTurn: false,
+          persistSession: queue.reuseThreadSession,
+          subject: '',
+          lastObservedState: null
+        }
+        const deferredCallback =
+          primaryEntry.onDeferredReply ?? batch.find((entry) => entry.onDeferredReply)?.onDeferredReply
+        let shouldStartBackgroundTrack = false
+
         let result: OrcaBotTurnResult
         try {
           primaryEntry.onTurnStarted?.(batchItems)
@@ -3163,6 +3931,7 @@ export class OrcaBotBridge {
             }
           }
           const subject = buildOrcaChatSubject(primaryItem, queue.threadKey)
+          inFlight.subject = subject
           if (!queue.reuseThreadSession) {
             result = await this.executeNewChatTurn({
               queue,
@@ -3171,6 +3940,7 @@ export class OrcaBotBridge {
               continuationNotice: false,
               persistSession: false,
               recentContext,
+              inFlight,
               signal: controller.signal
             })
           } else {
@@ -3189,6 +3959,7 @@ export class OrcaBotBridge {
                 subject,
                 turnDeadlineMs,
                 recentContext,
+                inFlight,
                 signal: controller.signal
               })
             } else {
@@ -3198,16 +3969,39 @@ export class OrcaBotBridge {
                 subject,
                 continuationNotice: false,
                 recentContext,
+                inFlight,
                 signal: controller.signal
               })
             }
           }
         } catch (err) {
           if (timedOut || (err instanceof Error && err.name === 'TurnTimeoutError')) {
-            result = {
-              ok: false,
-              timedOut: true,
-              error: `no answer within ${Math.max(1, Math.round(timeoutMs / 1000))} s`
+            if (
+              !this.disposed &&
+              !externalAborted &&
+              inFlight.delivered &&
+              inFlight.chatId &&
+              inFlight.batchId &&
+              !isAgentReadFailedState(inFlight.lastObservedState) &&
+              Boolean(deferredCallback)
+            ) {
+              shouldStartBackgroundTrack = true
+              result = {
+                ok: true,
+                deferred: true,
+                output: '',
+                chatId: inFlight.chatId,
+                orcaMessageId: inFlight.orcaMessageId ?? inFlight.batchId,
+                backgroundTrackTimeoutMs: this.backgroundTrackTimeoutMs
+              }
+            } else {
+              const timeoutSeconds = Math.max(1, Math.round(timeoutMs / 1000))
+              result = {
+                ok: false,
+                timedOut: true,
+                timeoutSeconds,
+                error: `no answer within ${timeoutSeconds} s`
+              }
             }
           } else if (externalAborted || (this.disposed && controller.signal.aborted)) {
             result = { ok: false, aborted: true, error: 'Task aborted' }
@@ -3226,6 +4020,20 @@ export class OrcaBotBridge {
           await primaryEntry.onTurnCompleted?.(batchItems, result)
         } catch (err) {
           this.log?.(`orca-bot turn completion callback failed: ${this.redactText(err)}`)
+        }
+        if (
+          shouldStartBackgroundTrack &&
+          !this.disposed &&
+          deferredCallback &&
+          inFlight.chatId &&
+          inFlight.batchId
+        ) {
+          this.startBackgroundTrack({
+            queue,
+            batchItems,
+            inFlight,
+            onDeferredReply: deferredCallback
+          })
         }
         for (const entry of batch) {
           entry.resolve(result)
@@ -3307,6 +4115,7 @@ export class OrcaBotBridge {
         loadRecentContext: input.loadRecentContext,
         onTurnStarted: input.onTurnStarted,
         onTurnCompleted: input.onTurnCompleted,
+        onDeferredReply: input.onDeferredReply,
         resolve
       })
       this.scheduleQueueDrain(queue)
@@ -3327,6 +4136,11 @@ export class OrcaBotBridge {
     this.overlapInFlight.clear()
     this.overlapGenerations.clear()
     this.overlapGlobalGeneration += 1
+    for (const tracker of [...this.backgroundTrackers.values()]) {
+      this.stopBackgroundTracker(tracker)
+    }
+    this.backgroundTrackers.clear()
+    this.lastDeliveredByChat.clear()
     for (const queue of this.threadQueues.values()) {
       this.abortAndClearQueue(queue, 'Orca bot bridge disposed')
     }

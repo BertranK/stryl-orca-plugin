@@ -378,6 +378,12 @@ export const WORKSPACE_OPTION_LIMIT = 200
 export const ORCA_BOT_OPTION_LIMIT = 200
 export const TYPING_KEEPALIVE_MS = 4_000
 export const ORCA_BOT_TURN_TIMEOUT_MS = 300_000
+/** Maximum duration (60 min) for lightweight background completion tracking after foreground timeout. */
+export const ORCA_BOT_BACKGROUND_TRACK_TIMEOUT_MS = 60 * 60 * 1000
+/** Lightweight `orca agent read` polling interval (7.5 s) during background completion tracking. */
+export const ORCA_BOT_BACKGROUND_POLL_INTERVAL_MS = 7_500
+/** Hard cap on concurrent background completion trackers per bridge instance. */
+export const ORCA_BOT_MAX_BACKGROUND_TRACKERS = 32
 export const ORCA_BOT_THREAD_CHAT_TTL_MS = 30 * 24 * 60 * 60 * 1000
 export const ORCA_BOT_MAX_THREAD_CHATS = 500
 export const ORCA_BOT_COALESCE_DEBOUNCE_MS = 800
