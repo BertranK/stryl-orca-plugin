@@ -1998,7 +1998,7 @@ test('BotEvent.ts is preserved and M0 messageId is never sent as thread_ts', asy
   assert.ok(!socket.sent.some((frame) => frame.includes('M0123456789')))
 })
 
-test('orca-bot mode follows Option A + Item 1917 reply targets, session keys, typing keepalive, and coalescing', async () => {
+test('orca-bot mode uses scoped reply targets, session keys, typing keepalive, and coalescing', async () => {
   let chatSeq = 0
   let sendSeq = 0
   let failNextSend = false
@@ -3365,7 +3365,7 @@ test('idle session auto-close defaults to 6h, never blocks getState/publish, val
   assert.equal(h.sockets.length, 0)
 })
 
-test('long-running orca-bot turn stops typing, frees slot for short mentions, and posts delayed reply to original thread', async () => {
+test('long-running orca-bot turn keeps typing alive in background, frees slot for short mentions, and posts delayed reply to original thread', async () => {
   let c1State: 'running' | 'done' = 'running'
   let c1BatchId = ''
   let c2BatchId = ''
@@ -3466,12 +3466,23 @@ test('long-running orca-bot turn stops typing, frees slot for short mentions, an
   await new Promise((r) => globalThis.setTimeout(r, 200))
   await flush()
 
-  // Typing keepalive stopped cleanly on handoff to background tracker.
-  assert.equal(h.intervals.filter((t) => t.ms === TYPING_KEEPALIVE_MS && !t.cleared).length, 0)
-  assert.ok(socket.sent.some((frame) => {
+  // Typing keepalive stays active during background tracking and sends no typing.stop yet.
+  const activeAfterHandoff = h.intervals.filter((t) => t.ms === TYPING_KEEPALIVE_MS && !t.cleared)
+  assert.equal(activeAfterHandoff.length, 1)
+  const typingBeforeTick = socket.sent.filter((frame) => {
+    const parsed = JSON.parse(frame)
+    return parsed.type === 'typing' && parsed.channel_id === 'C1' && parsed.thread_ts === '1700000000.000050'
+  }).length
+  activeAfterHandoff[0].fn()
+  const typingAfterTick = socket.sent.filter((frame) => {
+    const parsed = JSON.parse(frame)
+    return parsed.type === 'typing' && parsed.channel_id === 'C1' && parsed.thread_ts === '1700000000.000050'
+  }).length
+  assert.equal(typingAfterTick, typingBeforeTick + 1)
+  assert.equal(socket.sent.some((frame) => {
     const parsed = JSON.parse(frame)
     return parsed.type === 'typing.stop' && parsed.channel_id === 'C1' && parsed.thread_ts === '1700000000.000050'
-  }))
+  }), false)
   assert.equal(posted.length, 0)
 
   // Short mention on C2 executes immediately without being blocked by C1.
@@ -3485,8 +3496,18 @@ test('long-running orca-bot turn stops typing, frees slot for short mentions, an
   await new Promise((r) => globalThis.setTimeout(r, 100))
   await flush()
   assert.deepEqual(posted, [{ channel: 'C2', text: 'Quick answer' }])
+  assert.ok(socket.sent.some((frame) => {
+    const parsed = JSON.parse(frame)
+    return parsed.type === 'typing' && parsed.channel_id === 'C2'
+  }))
+  assert.ok(socket.sent.some((frame) => {
+    const parsed = JSON.parse(frame)
+    return parsed.type === 'typing.stop' && parsed.channel_id === 'C2'
+  }))
+  // Only C1's single typing interval remains active while C1 is still running.
+  assert.equal(h.intervals.filter((t) => t.ms === TYPING_KEEPALIVE_MS && !t.cleared).length, 1)
 
-  // C1 finishes later in background and posts back to original (C1, thread_ts).
+  // C1 finishes later in background, posts back to original (C1, thread_ts), clears interval and sends typing.stop.
   c1State = 'done'
   await new Promise((r) => globalThis.setTimeout(r, 120))
   await flush()
@@ -3494,6 +3515,11 @@ test('long-running orca-bot turn stops typing, frees slot for short mentions, an
     { channel: 'C2', text: 'Quick answer' },
     { channel: 'C1', text: 'Delayed final report', thread_ts: '1700000000.000050' }
   ])
+  assert.equal(h.intervals.filter((t) => t.ms === TYPING_KEEPALIVE_MS && !t.cleared).length, 0)
+  assert.ok(socket.sent.some((frame) => {
+    const parsed = JSON.parse(frame)
+    return parsed.type === 'typing.stop' && parsed.channel_id === 'C1' && parsed.thread_ts === '1700000000.000050'
+  }))
   const state = await worker.request('getState')
   assert.equal(state.autoForward.last?.ok, true)
   assert.equal(state.autoForward.last?.eventId, 'ev-long-c1')
@@ -3592,15 +3618,525 @@ test('orca-bot mode skips NO_REPLY silently, suppresses duplicate chatId replies
   await flush()
   assert.equal(posted.length, 1)
 
-  // 3. Background tracker started then stopped by deactivate(): zero late replies.
+  // 3. Background tracker started then stopped by deactivate(): sends typing.stop, clears interval, zero late replies.
   replyMode = 'bg-running'
+  const sentBeforeBg = socket.sent.length
   socket.receive(botEvent({ event_id: 'ev-bg-stop', channel_id: 'C1', ts: '1700000001.000004', thread_ts: null }))
   await new Promise((r) => globalThis.setTimeout(r, 200))
   await flush()
+  assert.equal(h.intervals.filter((t) => t.ms === TYPING_KEEPALIVE_MS && !t.cleared).length, 1)
   await main.deactivate()
+  const stopsAfterDeactivate = socket.sent
+    .slice(sentBeforeBg)
+    .filter((f) => {
+      const parsed = JSON.parse(f)
+      return parsed.type === 'typing.stop' && parsed.channel_id === 'C1'
+    })
+  assert.equal(stopsAfterDeactivate.length, 1)
+  assert.equal(h.intervals.filter((t) => t.ms === TYPING_KEEPALIVE_MS && !t.cleared).length, 0)
   replyMode = 'bg-done'
   await new Promise((r) => globalThis.setTimeout(r, 120))
   await flush()
   assert.equal(posted.length, 1)
   assert.equal(h.intervals.filter((t) => t.ms === TYPING_KEEPALIVE_MS && !t.cleared).length, 0)
+})
+
+test('background typing stops on NO_REPLY and on direct MCP post_message detection without posting duplicate replies', async () => {
+  let mode: 'running' | 'noreply' | 'mcp-running' | 'mcp-done' = 'running'
+  let batchId = ''
+  const posted: Array<{ channel: string; text: string; thread_ts?: string }> = []
+
+  const h = install({
+    orcaBotTurnTimeoutMs: 120,
+    orcaBotPollSliceMs: 15,
+    orcaBotBackgroundPollIntervalMs: 15,
+    orcaBotBackgroundTrackTimeoutMs: 5_000,
+    orcaBotCoalesceDebounceMs: 0,
+    orcaBotRetryDelayMs: 5,
+    async fetch(url, init) {
+      h.fetches.push({ url, init })
+      if (url.endsWith('/api/chat.postMessage')) {
+        posted.push(JSON.parse(init.body ?? '{}'))
+        return { ok: true, status: 200, json: async () => ({ ok: true, ts: '1700000099.000010' }) }
+      }
+      return { ok: true, status: 200, json: async () => ({ ok: true, has_more: false, messages: [] }) }
+    },
+    orcaBotExec: async (_bin, args, opts) => {
+      if (args[0] === 'webhooks' && args[1] === 'list') {
+        return { code: 0, stdout: JSON.stringify({ ok: true, result: { hooks: [] } }), stderr: '' }
+      }
+      if (args[0] === 'orchestration' && args[1] === 'send') {
+        batchId = /batch_id="([^"]+)"/.exec(opts.stdin ?? '')?.[1] ?? ''
+        const chatId = mode.startsWith('mcp') ? 'chat-mcp-bg' : 'chat-nr-bg'
+        return {
+          code: 0,
+          stdout: JSON.stringify({ ok: true, result: { message: { id: `m-${chatId}`, to_handle: `orca_session_id:${chatId}` } } }),
+          stderr: ''
+        }
+      }
+      if (args[0] === 'agent' && args[1] === 'read') {
+        if (mode === 'running') {
+          return { code: 0, stdout: JSON.stringify({ ok: true, result: { state: 'running', limited: false, entries: [{ kind: 'message', role: 'user', text: `batch_id="${batchId}"` }] } }), stderr: '' }
+        }
+        if (mode === 'noreply') {
+          return { code: 0, stdout: JSON.stringify({ ok: true, result: { state: 'done', limited: false, entries: [{ kind: 'message', role: 'user', text: `batch_id="${batchId}"` }, { kind: 'message', role: 'assistant', text: 'NO_REPLY' }] } }), stderr: '' }
+        }
+        if (mode === 'mcp-running') {
+          return {
+            code: 0,
+            stdout: JSON.stringify({
+              ok: true,
+              result: {
+                state: 'running',
+                limited: false,
+                entries: [
+                  { kind: 'message', role: 'user', text: `batch_id="${batchId}"` },
+                  { kind: 'tool', name: 'mcp__stryl__post_message', state: 'done' }
+                ]
+              }
+            }),
+            stderr: ''
+          }
+        }
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            ok: true,
+            result: {
+              state: 'done',
+              limited: false,
+              entries: [
+                { kind: 'message', role: 'user', text: `batch_id="${batchId}"` },
+                { kind: 'tool', name: 'mcp__stryl__post_message', state: 'done' }
+              ]
+            }
+          }),
+          stderr: ''
+        }
+      }
+      return { code: 1, stdout: '', stderr: 'unexpected' }
+    }
+  })
+
+  const { worker, socket } = await readyWorker(h, {
+    settings: { autoForwardMode: 'orca-bot', orcaBotName: 'Studio Manager' }
+  })
+
+  // 1. Background NO_REPLY
+  socket.receive(botEvent({ event_id: 'ev-bg-nr', channel_id: 'C1', ts: '1700000010.000001', thread_ts: null }))
+  await new Promise((r) => globalThis.setTimeout(r, 200))
+  await flush()
+  assert.equal(h.intervals.filter((t) => t.ms === TYPING_KEEPALIVE_MS && !t.cleared).length, 1)
+  mode = 'noreply'
+  await new Promise((r) => globalThis.setTimeout(r, 100))
+  await flush()
+  assert.equal(posted.length, 0)
+  assert.equal(h.intervals.filter((t) => t.ms === TYPING_KEEPALIVE_MS && !t.cleared).length, 0)
+  assert.ok(socket.sent.some((f) => JSON.parse(f).type === 'typing.stop' && JSON.parse(f).channel_id === 'C1'))
+  assert.equal((await worker.request('getState')).autoForward.last?.ok, true)
+
+  // 2. Background direct MCP post_message reply detection
+  mode = 'running'
+  const stopsBeforeMcp = socket.sent.filter((f) => JSON.parse(f).type === 'typing.stop').length
+  socket.receive(botEvent({ event_id: 'ev-bg-mcp', channel_id: 'C2', ts: '1700000010.000002', thread_ts: null }))
+  await new Promise((r) => globalThis.setTimeout(r, 200))
+  await flush()
+  assert.equal(h.intervals.filter((t) => t.ms === TYPING_KEEPALIVE_MS && !t.cleared).length, 1)
+
+  mode = 'mcp-running'
+  await new Promise((r) => globalThis.setTimeout(r, 80))
+  await flush()
+  assert.equal(h.intervals.filter((t) => t.ms === TYPING_KEEPALIVE_MS && !t.cleared).length, 0)
+  assert.ok(socket.sent.slice(stopsBeforeMcp).some((f) => JSON.parse(f).type === 'typing.stop' && JSON.parse(f).channel_id === 'C2'))
+
+  mode = 'mcp-done'
+  await new Promise((r) => globalThis.setTimeout(r, 80))
+  await flush()
+  assert.equal(posted.length, 0)
+  const state = await worker.request('getState')
+  assert.equal(state.autoForward.last?.ok, true)
+  assert.equal(state.autoForward.last?.eventId, 'ev-bg-mcp')
+})
+
+test('background typing stops immediately on agent error, stopped, closed session, and idle states', async () => {
+  const cases: Array<{
+    name: string
+    channelId: string
+    reply: () => { code: number; stdout: string; stderr: string }
+  }> = [
+    {
+      name: 'failed',
+      channelId: 'C_FAIL',
+      reply: () => ({ code: 0, stdout: JSON.stringify({ ok: true, result: { state: 'failed', limited: false, entries: [{ kind: 'error', text: 'agent crashed' }] } }), stderr: '' })
+    },
+    {
+      name: 'stopped',
+      channelId: 'C_STOP',
+      reply: () => ({ code: 0, stdout: JSON.stringify({ ok: true, result: { state: 'stopped', limited: false, entries: [] } }), stderr: '' })
+    },
+    {
+      name: 'closed',
+      channelId: 'C_CLOSED',
+      reply: () => ({ code: 1, stdout: JSON.stringify({ ok: false, error: { code: 'bot_chat_not_found', message: 'chat closed' } }), stderr: '' })
+    },
+    {
+      name: 'idle',
+      channelId: 'C_IDLE',
+      reply: () => ({ code: 0, stdout: JSON.stringify({ ok: true, result: { state: 'idle', limited: false, entries: [] } }), stderr: '' })
+    }
+  ]
+
+  let phase: 'running' | 'terminal' = 'running'
+  let activeCase = cases[0]
+
+  const h = install({
+    orcaBotTurnTimeoutMs: 120,
+    orcaBotPollSliceMs: 15,
+    orcaBotBackgroundPollIntervalMs: 15,
+    orcaBotBackgroundTrackTimeoutMs: 10_000,
+    orcaBotCoalesceDebounceMs: 0,
+    orcaBotRetryDelayMs: 5,
+    orcaBotExec: async (_bin, args) => {
+      if (args[0] === 'webhooks' && args[1] === 'list') {
+        return { code: 0, stdout: JSON.stringify({ ok: true, result: { hooks: [] } }), stderr: '' }
+      }
+      if (args[0] === 'orchestration' && args[1] === 'send') {
+        return {
+          code: 0,
+          stdout: JSON.stringify({ ok: true, result: { message: { id: `m-${activeCase.name}`, to_handle: `orca_session_id:chat-${activeCase.name}` } } }),
+          stderr: ''
+        }
+      }
+      if (args[0] === 'agent' && args[1] === 'read') {
+        if (phase === 'running') {
+          return { code: 0, stdout: JSON.stringify({ ok: true, result: { state: 'running', limited: false, entries: [] } }), stderr: '' }
+        }
+        return activeCase.reply()
+      }
+      return { code: 1, stdout: '', stderr: 'unexpected' }
+    }
+  })
+
+  const { worker, socket } = await readyWorker(h, {
+    settings: { autoForwardMode: 'orca-bot', orcaBotName: 'Studio Manager' }
+  })
+
+  for (let i = 0; i < cases.length; i += 1) {
+    activeCase = cases[i]
+    phase = 'running'
+    const stopsBefore = socket.sent.filter((f) => JSON.parse(f).type === 'typing.stop').length
+    socket.receive(botEvent({
+      event_id: `ev-${activeCase.name}`,
+      channel_id: activeCase.channelId,
+      ts: `1700000020.00000${i + 1}`,
+      thread_ts: null
+    }))
+    await new Promise((r) => globalThis.setTimeout(r, 200))
+    await flush()
+    assert.equal(h.intervals.filter((t) => t.ms === TYPING_KEEPALIVE_MS && !t.cleared).length, 1, activeCase.name)
+
+    phase = 'terminal'
+    await new Promise((r) => globalThis.setTimeout(r, 100))
+    await flush()
+    assert.equal(h.intervals.filter((t) => t.ms === TYPING_KEEPALIVE_MS && !t.cleared).length, 0, activeCase.name)
+    assert.ok(socket.sent.slice(stopsBefore).some((f) => {
+      const parsed = JSON.parse(f)
+      return parsed.type === 'typing.stop' && parsed.channel_id === activeCase.channelId
+    }), activeCase.name)
+    const state = await worker.request('getState')
+    assert.equal(state.autoForward.last?.ok, false, activeCase.name)
+  }
+})
+
+test('background typing stops and sends typing.stop when background tracking timeout expires', async () => {
+  let reads = 0
+  const h = install({
+    orcaBotTurnTimeoutMs: 100,
+    orcaBotPollSliceMs: 15,
+    orcaBotBackgroundPollIntervalMs: 15,
+    orcaBotBackgroundTrackTimeoutMs: 450,
+    orcaBotCoalesceDebounceMs: 0,
+    orcaBotRetryDelayMs: 5,
+    orcaBotExec: async (_bin, args) => {
+      if (args[0] === 'webhooks' && args[1] === 'list') {
+        return { code: 0, stdout: JSON.stringify({ ok: true, result: { hooks: [] } }), stderr: '' }
+      }
+      if (args[0] === 'orchestration' && args[1] === 'send') {
+        return {
+          code: 0,
+          stdout: JSON.stringify({ ok: true, result: { message: { id: 'm-bg-exp', to_handle: 'orca_session_id:chat-bg-exp' } } }),
+          stderr: ''
+        }
+      }
+      if (args[0] === 'agent' && args[1] === 'read') {
+        reads += 1
+      }
+      return { code: 0, stdout: JSON.stringify({ ok: true, result: { state: 'running', limited: false, entries: [] } }), stderr: '' }
+    }
+  })
+
+  const { worker, socket } = await readyWorker(h, {
+    settings: { autoForwardMode: 'orca-bot', orcaBotName: 'Studio Manager' }
+  })
+
+  socket.receive(botEvent({
+    event_id: 'ev-bg-expire',
+    channel_id: 'C_EXP',
+    ts: '1700000030.000001',
+    thread_ts: '1700000030.000000'
+  }))
+  const startDeadline = Date.now() + 400
+  while (reads === 0 && Date.now() < startDeadline) {
+    await new Promise((r) => globalThis.setTimeout(r, 10))
+  }
+  await flush()
+  assert.equal(h.intervals.filter((t) => t.ms === TYPING_KEEPALIVE_MS && !t.cleared).length, 1)
+
+  const expireDeadline = Date.now() + 2_000
+  while (Date.now() < expireDeadline) {
+    const active = h.intervals.filter((t) => t.ms === TYPING_KEEPALIVE_MS && !t.cleared).length
+    const hasStop = socket.sent.some((f) => {
+      const parsed = JSON.parse(f)
+      return parsed.type === 'typing.stop' && parsed.channel_id === 'C_EXP' && parsed.thread_ts === '1700000030.000000'
+    })
+    if (active === 0 && hasStop) break
+    await new Promise((r) => globalThis.setTimeout(r, 15))
+  }
+  await flush()
+  assert.equal(h.intervals.filter((t) => t.ms === TYPING_KEEPALIVE_MS && !t.cleared).length, 0)
+  assert.ok(socket.sent.some((f) => {
+    const parsed = JSON.parse(f)
+    return parsed.type === 'typing.stop' && parsed.channel_id === 'C_EXP' && parsed.thread_ts === '1700000030.000000'
+  }))
+  const state = await worker.request('getState')
+  assert.equal(state.autoForward.last?.ok, false)
+  assert.equal(state.autoForward.last?.eventId, 'ev-bg-expire')
+})
+
+test('background typing cleans up on disconnect, reconnectBot, and unexpected socket close', async () => {
+  let seq = 0
+  const h = install({
+    orcaBotTurnTimeoutMs: 100,
+    orcaBotPollSliceMs: 15,
+    orcaBotBackgroundPollIntervalMs: 15,
+    orcaBotBackgroundTrackTimeoutMs: 10_000,
+    orcaBotCoalesceDebounceMs: 0,
+    orcaBotRetryDelayMs: 5,
+    orcaBotExec: async (_bin, args) => {
+      if (args[0] === 'webhooks' && args[1] === 'list') {
+        return { code: 0, stdout: JSON.stringify({ ok: true, result: { hooks: [] } }), stderr: '' }
+      }
+      if (args[0] === 'orchestration' && args[1] === 'send') {
+        seq += 1
+        return {
+          code: 0,
+          stdout: JSON.stringify({ ok: true, result: { message: { id: `m-lc-${seq}`, to_handle: `orca_session_id:chat-lc-${seq}` } } }),
+          stderr: ''
+        }
+      }
+      return { code: 0, stdout: JSON.stringify({ ok: true, result: { state: 'running', limited: false, entries: [] } }), stderr: '' }
+    }
+  })
+
+  const { worker, socket } = await readyWorker(h, {
+    settings: { autoForwardMode: 'orca-bot', orcaBotName: 'Studio Manager' }
+  })
+
+  // 1. disconnect sends typing.stop on open socket and clears interval.
+  socket.receive(botEvent({ event_id: 'ev-lc-1', channel_id: 'C_LC1', ts: '1700000040.000001', thread_ts: null }))
+  await new Promise((r) => globalThis.setTimeout(r, 180))
+  await flush()
+  assert.equal(h.intervals.filter((t) => t.ms === TYPING_KEEPALIVE_MS && !t.cleared).length, 1)
+  await worker.request('disconnect')
+  assert.equal(h.intervals.filter((t) => t.ms === TYPING_KEEPALIVE_MS && !t.cleared).length, 0)
+  assert.ok(socket.sent.some((f) => JSON.parse(f).type === 'typing.stop' && JSON.parse(f).channel_id === 'C_LC1'))
+
+  // 2. reconnectBot sends typing.stop on old socket before closing and clears interval.
+  const activeBotId = (await worker.request('getState')).activeBotId!
+  await worker.request('connect')
+  await flush()
+  const socket2 = h.sockets[1]
+  socket2.open()
+  socket2.receive(READY)
+  await flush()
+  socket2.receive(botEvent({ event_id: 'ev-lc-2', channel_id: 'C_LC2', ts: '1700000040.000002', thread_ts: null }))
+  await new Promise((r) => globalThis.setTimeout(r, 180))
+  await flush()
+  assert.equal(h.intervals.filter((t) => t.ms === TYPING_KEEPALIVE_MS && !t.cleared).length, 1)
+  await worker.request('reconnectBot', { botId: activeBotId })
+  await flush()
+  assert.equal(h.intervals.filter((t) => t.ms === TYPING_KEEPALIVE_MS && !t.cleared).length, 0)
+  assert.ok(socket2.sent.some((f) => JSON.parse(f).type === 'typing.stop' && JSON.parse(f).channel_id === 'C_LC2'))
+  assert.equal(h.sockets.length, 3)
+
+  // 3. Unexpected socket close clears interval immediately without throwing.
+  const socket3 = h.sockets[2]
+  socket3.open()
+  socket3.receive(READY)
+  await flush()
+  socket3.receive(botEvent({ event_id: 'ev-lc-3', channel_id: 'C_LC3', ts: '1700000040.000003', thread_ts: null }))
+  await new Promise((r) => globalThis.setTimeout(r, 180))
+  await flush()
+  assert.equal(h.intervals.filter((t) => t.ms === TYPING_KEEPALIVE_MS && !t.cleared).length, 1)
+  socket3.serverClose(1006, 'network drop')
+  await flush()
+  assert.equal(h.intervals.filter((t) => t.ms === TYPING_KEEPALIVE_MS && !t.cleared).length, 0)
+})
+
+test('same thread enforces single typing ownership so overlapping turns never duplicate or prematurely stop typing', async () => {
+  let turn1BatchId = ''
+  let turn2BatchId = ''
+  let turn2Finish = false
+  let waitStarted: (() => void) | null = null
+  const turn2Waiting = new Promise<void>((resolve) => {
+    waitStarted = resolve
+  })
+  const posted: Array<{ channel: string; text: string; thread_ts?: string }> = []
+
+  const h = install({
+    orcaBotTurnTimeoutMs: 120,
+    orcaBotPollSliceMs: 15,
+    orcaBotBackgroundPollIntervalMs: 15,
+    orcaBotBackgroundTrackTimeoutMs: 10_000,
+    orcaBotCoalesceDebounceMs: 0,
+    orcaBotRetryDelayMs: 5,
+    async fetch(url, init) {
+      h.fetches.push({ url, init })
+      if (url.endsWith('/api/chat.postMessage')) {
+        posted.push(JSON.parse(init.body ?? '{}'))
+        return { ok: true, status: 200, json: async () => ({ ok: true, ts: '1700000099.000050' }) }
+      }
+      return { ok: true, status: 200, json: async () => ({ ok: true, has_more: false, messages: [] }) }
+    },
+    orcaBotExec: async (_bin, args, opts) => {
+      if (args[0] === 'webhooks' && args[1] === 'list') {
+        return { code: 0, stdout: JSON.stringify({ ok: true, result: { hooks: [] } }), stderr: '' }
+      }
+      if (args[0] === 'bot' && args[1] === 'chats') {
+        return { code: 0, stdout: JSON.stringify({ ok: true, result: { chats: [{ id: 'chat-own', closed: false }] } }), stderr: '' }
+      }
+      if (args[0] === 'orchestration' && args[1] === 'send') {
+        turn1BatchId = /batch_id="([^"]+)"/.exec(opts.stdin ?? '')?.[1] ?? ''
+        return {
+          code: 0,
+          stdout: JSON.stringify({ ok: true, result: { message: { id: 'm-own-1', to_handle: 'orca_session_id:chat-own' } } }),
+          stderr: ''
+        }
+      }
+      if (args[0] === 'agent' && args[1] === 'send') {
+        turn2BatchId = /batch_id="([^"]+)"/.exec(args[args.indexOf('--text') + 1] ?? '')?.[1] ?? ''
+        return {
+          code: 0,
+          stdout: JSON.stringify({ ok: true, result: { status: 'accepted', receipt: { requestId: 'req-own-2' } } }),
+          stderr: ''
+        }
+      }
+      if (args[0] === 'agent' && args[1] === 'wait') {
+        waitStarted?.()
+        while (!turn2Finish) {
+          await new Promise((r) => globalThis.setTimeout(r, 15))
+        }
+        return { code: 0, stdout: JSON.stringify({ ok: true, result: { status: 'done', outcome: 'success' } }), stderr: '' }
+      }
+      if (args[0] === 'agent' && args[1] === 'read') {
+        if (turn2BatchId && turn2Finish) {
+          return {
+            code: 0,
+            stdout: JSON.stringify({
+              ok: true,
+              result: {
+                state: 'done',
+                limited: false,
+                entries: [
+                  { kind: 'message', role: 'user', text: `batch_id="${turn1BatchId}"` },
+                  { kind: 'message', role: 'user', text: `batch_id="${turn2BatchId}"` },
+                  { kind: 'message', role: 'assistant', text: 'Turn 2 answer' }
+                ]
+              }
+            }),
+            stderr: ''
+          }
+        }
+        if (turn2BatchId) {
+          // Turn 1's background tracker sees Turn 2's batch marker and exits as superseded.
+          return {
+            code: 0,
+            stdout: JSON.stringify({
+              ok: true,
+              result: {
+                state: 'done',
+                limited: false,
+                entries: [
+                  { kind: 'message', role: 'user', text: `batch_id="${turn1BatchId}"` },
+                  { kind: 'message', role: 'user', text: `batch_id="${turn2BatchId}"` }
+                ]
+              }
+            }),
+            stderr: ''
+          }
+        }
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            ok: true,
+            result: {
+              state: 'running',
+              limited: false,
+              entries: [{ kind: 'message', role: 'user', text: `batch_id="${turn1BatchId}"` }]
+            }
+          }),
+          stderr: ''
+        }
+      }
+      return { code: 1, stdout: '', stderr: 'unexpected' }
+    }
+  })
+
+  const { worker, socket } = await readyWorker(h, {
+    settings: { autoForwardMode: 'orca-bot', orcaBotName: 'Studio Manager' }
+  })
+
+  // Turn 1 starts and hands off to background tracking (1 active typing interval).
+  socket.receive(botEvent({
+    event_id: 'ev-own-1',
+    channel_id: 'C_OWN',
+    ts: '1700000050.000001',
+    thread_ts: '1700000050.000000',
+    text: 'first long task'
+  }))
+  await new Promise((r) => globalThis.setTimeout(r, 200))
+  await flush()
+  assert.equal(h.intervals.filter((t) => t.ms === TYPING_KEEPALIVE_MS && !t.cleared).length, 1)
+
+  // Turn 2 arrives on the same thread; ownership transfers without duplicate intervals or typing.stop.
+  socket.receive(botEvent({
+    event_id: 'ev-own-2',
+    channel_id: 'C_OWN',
+    ts: '1700000050.000002',
+    thread_ts: '1700000050.000000',
+    text: 'follow-up'
+  }))
+  await turn2Waiting
+  // Wait long enough for Turn 1's background tracker to observe Turn 2 and exit as superseded.
+  await new Promise((r) => globalThis.setTimeout(r, 80))
+  await flush()
+  assert.equal(h.intervals.filter((t) => t.ms === TYPING_KEEPALIVE_MS && !t.cleared).length, 1)
+  assert.equal(socket.sent.filter((f) => JSON.parse(f).type === 'typing.stop').length, 0)
+
+  // Finish Turn 2 -> single typing.stop sent and 0 intervals remain.
+  turn2Finish = true
+  await new Promise((r) => globalThis.setTimeout(r, 120))
+  await flush()
+  assert.deepEqual(posted, [{ channel: 'C_OWN', text: 'Turn 2 answer', thread_ts: '1700000050.000000' }])
+  assert.equal(h.intervals.filter((t) => t.ms === TYPING_KEEPALIVE_MS && !t.cleared).length, 0)
+  assert.equal(
+    socket.sent.filter((f) => {
+      const parsed = JSON.parse(f)
+      return parsed.type === 'typing.stop' && parsed.channel_id === 'C_OWN' && parsed.thread_ts === '1700000050.000000'
+    }).length,
+    1
+  )
+  const state = await worker.request('getState')
+  assert.equal(state.autoForward.last?.ok, true)
+  assert.equal(state.autoForward.last?.eventId, 'ev-own-2')
 })

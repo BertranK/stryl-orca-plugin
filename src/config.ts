@@ -250,7 +250,7 @@ export function resolveEventThreadTs(item: { threadTs?: string | null; ts?: stri
 }
 
 /**
- * Resolves the real parent thread timestamp for Item 1917 routing and session keys.
+ * Resolves the real parent thread timestamp for reply routing and session keys.
  * Returns `null` for channel root mentions, DM main messages, self-referencing roots
  * (`threadTs === ts`), and `mindmap.trigger` events.
  */
@@ -269,7 +269,7 @@ export function resolveEffectiveParentThreadTs(item: {
 }
 
 /**
- * Item 1917 reply destination for `orca-bot` mode:
+ * Reply destination for `orca-bot` mode:
  * omit `thread_ts` for channel root mentions, DM main messages, and mindmap triggers;
  * pass `threadTs` only for thread replies and in-thread mentions/DM replies.
  */

@@ -486,7 +486,7 @@ test('3) device auth adds new bot without overwriting existing bot, upserts matc
   assert.equal(state.bots?.find((b) => b.id === profileB?.id)?.botDisplayName, 'Beta Bot v2')
 })
 
-test('4) orca-bot isolates thread_key namespaces per bot, respects reuseThreadSession=false, Item 1917 reply targets, batchId, and 20k stdin fallback', async () => {
+test('4) orca-bot isolates thread_key namespaces per bot, respects reuseThreadSession=false, scoped reply targets, batchId, and 20k stdin fallback', async () => {
   let chatSeq = 0
   const calls: { args: string[]; stdin?: string }[] = []
   const openChats = new Set<string>()
@@ -615,7 +615,7 @@ test('4) orca-bot isolates thread_key namespaces per bot, respects reuseThreadSe
   assert.ok(bridgeStored.threadChats[keyB], 'bot B session entry must exist')
   assert.notEqual(bridgeStored.threadChats[keyA].chatId, bridgeStored.threadChats[keyB].chatId)
 
-  // Channel root mention omits thread_ts (Item 1917 / v0.5.3).
+  // Channel root mention omits thread_ts.
   sockA.receive(mentionEvent({ event_id: 'a-root', channel_id: 'C_ROOT', thread_ts: null }))
   await flush(25)
   const rootReply = replies.find((r) => r.body.channel === 'C_ROOT')

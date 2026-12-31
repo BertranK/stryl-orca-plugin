@@ -194,7 +194,7 @@ export function setDependencies(next: Partial<Dependencies> | null): void {
   overrides = next
 }
 
-export const CLIENT_VERSION = '0.6.6'
+export const CLIENT_VERSION = '0.6.7'
 export const DEFAULT_HEARTBEAT_MS = 25_000
 export const BACKOFF_BASE_MS = 1_000
 export const BACKOFF_MAX_MS = 60_000
@@ -709,6 +709,23 @@ function isWorkspaceId(value: unknown): value is string {
   )
 }
 
+interface TypingKeepaliveHandle {
+  readonly scopeKey: string
+  readonly ownerId: string
+  pause(): void
+  stop(options?: { sendStop?: boolean }): void
+  isActive(): boolean
+}
+
+interface ActiveTypingScope {
+  readonly scopeKey: string
+  readonly channelId: string
+  readonly threadTs: string | null
+  readonly ownerId: string
+  interval: unknown | null
+  paused: boolean
+}
+
 interface BotInstanceHost {
   readonly orca: OrcaWorkerApi
   readonly deps: Dependencies
@@ -765,8 +782,8 @@ class BotInstance {
   private readonly cleanupInFlight = new Map<string, Promise<DeletedBotCleanupOutcome | null>>()
   private readonly cleanupCompleted = new Set<string>()
   private readonly launchVerifyTimers = new Set<unknown>()
-  private readonly typingIntervals = new Set<unknown>()
-  private readonly activeTypingScopes = new Map<string, number>()
+  private readonly activeTypingScopes = new Map<string, ActiveTypingScope>()
+  private typingOwnerSeq = 0
   private readonly pendingThreadReplies = new Set<string>()
   private readonly repliedEvents = new Set<string>()
   private lastOverlappingBotKey: string | null = null
@@ -924,6 +941,8 @@ class BotInstance {
     this.manualStop = true
     this.generation += 1
     this.clearTimers()
+    this.stopAllTypingKeepalives({ sendStop: true })
+    this.host.orcaBotBridge.stopBackgroundTrackersForProfile(this.profile.id)
     this.dropSocket(1000, 'disconnect')
     this.botUserId = this.workspaceId = null
   }
@@ -934,6 +953,7 @@ class BotInstance {
     if (this.host.isSavingDeviceAuth()) return { ok: false, error: this.host.t('saving') }
     this.manualStop = false
     this.clearTimers()
+    this.stopAllTypingKeepalives({ sendStop: true })
     this.dropSocket()
     this.attempt = 0
     return this.open()
@@ -1027,6 +1047,7 @@ class BotInstance {
     if (this.host.deps.now() - this.lastPongAt > this.heartbeatMs * 2.5) {
       this.host.log(`[${this.profile.id}] heartbeat timed out; reconnecting`)
       const generation = this.generation
+      this.stopAllTypingKeepalives({ sendStop: true })
       this.dropSocket(4000, 'heartbeat timeout')
       if (generation === this.generation) void this.onClose(1006, 'heartbeat timeout', true, generation)
       return
@@ -1040,7 +1061,7 @@ class BotInstance {
 
   signalWorking(channelId: string, threadTs?: string | null): void {
     const socket = this.socket
-    if (!socket || !channelId || this.disposed) return
+    if (!socket || socket.readyState !== 1 || !channelId || this.disposed) return
     const safeThreadTs = sanitizeMessageTs(threadTs)
     const frame: Record<string, string> = { type: 'typing', channel_id: channelId }
     if (safeThreadTs) frame.thread_ts = safeThreadTs
@@ -1053,7 +1074,7 @@ class BotInstance {
 
   signalTypingStop(channelId: string, threadTs?: string | null): void {
     const socket = this.socket
-    if (!socket || !channelId || this.disposed) return
+    if (!socket || socket.readyState !== 1 || !channelId || this.disposed) return
     const safeThreadTs = sanitizeMessageTs(threadTs)
     const frame: Record<string, string> = { type: 'typing.stop', channel_id: channelId }
     if (safeThreadTs) frame.thread_ts = safeThreadTs
@@ -1064,46 +1085,108 @@ class BotInstance {
     }
   }
 
+  private makeTypingHandle(scopeKey: string, ownerId: string): TypingKeepaliveHandle {
+    return {
+      scopeKey,
+      ownerId,
+      isActive: () => this.activeTypingScopes.get(scopeKey)?.ownerId === ownerId,
+      pause: () => {
+        const current = this.activeTypingScopes.get(scopeKey)
+        if (!current || current.ownerId !== ownerId) return
+        current.paused = true
+        if (current.interval !== null) {
+          this.host.deps.clearInterval(current.interval)
+          current.interval = null
+        }
+      },
+      stop: (options) => {
+        this.stopTypingScope(scopeKey, ownerId, options)
+      }
+    }
+  }
+
   private startTypingKeepalive(
     channelId: string,
-    threadTs: string | null
-  ): { pause(): void; stop(): void } {
+    threadTs: string | null,
+    ownerId?: string
+  ): TypingKeepaliveHandle {
     const safeThreadTs = sanitizeMessageTs(threadTs)
     const scopeKey = `${channelId}:${safeThreadTs ?? ''}`
-    this.activeTypingScopes.set(scopeKey, (this.activeTypingScopes.get(scopeKey) ?? 0) + 1)
-    let paused = false
-    let stopped = false
+    const effectiveOwnerId = ownerId?.trim() || `${this.profile.id}:typing:${++this.typingOwnerSeq}`
+    if (this.disposed || this.host.isStopped()) {
+      return {
+        scopeKey,
+        ownerId: effectiveOwnerId,
+        isActive: () => false,
+        pause: () => undefined,
+        stop: () => undefined
+      }
+    }
+    const existing = this.activeTypingScopes.get(scopeKey)
+    if (
+      existing &&
+      existing.ownerId === effectiveOwnerId &&
+      !existing.paused &&
+      existing.interval !== null
+    ) {
+      return this.makeTypingHandle(scopeKey, effectiveOwnerId)
+    }
+    if (existing && existing.interval !== null) {
+      this.host.deps.clearInterval(existing.interval)
+      existing.interval = null
+    }
 
     const intervalMs = Math.max(10, this.host.deps.typingKeepaliveMs ?? TYPING_KEEPALIVE_MS)
     this.signalWorking(channelId, safeThreadTs)
-    const handle = this.host.deps.setInterval(() => {
-      if (paused || stopped || this.disposed || this.host.isStopped()) return
+    const entry: ActiveTypingScope = {
+      scopeKey,
+      channelId,
+      threadTs: safeThreadTs,
+      ownerId: effectiveOwnerId,
+      interval: null,
+      paused: false
+    }
+    entry.interval = this.host.deps.setInterval(() => {
+      const current = this.activeTypingScopes.get(scopeKey)
+      if (!current || current.ownerId !== effectiveOwnerId || current.paused) return
+      if (this.disposed || this.host.isStopped() || !this.socket || this.socket.readyState !== 1) {
+        this.stopTypingScope(scopeKey, effectiveOwnerId, { sendStop: false })
+        return
+      }
       this.signalWorking(channelId, safeThreadTs)
     }, intervalMs)
-    this.typingIntervals.add(handle)
+    this.activeTypingScopes.set(scopeKey, entry)
 
-    const clearHandle = () => {
-      if (!this.typingIntervals.delete(handle)) return
-      this.host.deps.clearInterval(handle)
+    return this.makeTypingHandle(scopeKey, effectiveOwnerId)
+  }
+
+  private stopTypingScope(
+    scopeKey: string,
+    ownerId: string,
+    options?: { sendStop?: boolean }
+  ): void {
+    const current = this.activeTypingScopes.get(scopeKey)
+    if (!current || current.ownerId !== ownerId) return
+    this.activeTypingScopes.delete(scopeKey)
+    if (current.interval !== null) {
+      this.host.deps.clearInterval(current.interval)
+      current.interval = null
     }
+    if (options?.sendStop !== false) {
+      this.signalTypingStop(current.channelId, current.threadTs)
+    }
+  }
 
-    return {
-      pause: () => {
-        paused = true
-        clearHandle()
-      },
-      stop: () => {
-        if (stopped) return
-        stopped = true
-        paused = true
-        clearHandle()
-        const remaining = (this.activeTypingScopes.get(scopeKey) ?? 1) - 1
-        if (remaining <= 0) {
-          this.activeTypingScopes.delete(scopeKey)
-          this.signalTypingStop(channelId, safeThreadTs)
-        } else {
-          this.activeTypingScopes.set(scopeKey, remaining)
-        }
+  private stopAllTypingKeepalives(options?: { sendStop?: boolean }): void {
+    const scopes = [...this.activeTypingScopes.values()]
+    this.activeTypingScopes.clear()
+    for (const scope of scopes) {
+      if (scope.interval !== null) {
+        this.host.deps.clearInterval(scope.interval)
+        scope.interval = null
+      }
+      if (options?.sendStop !== false) {
+        this.signalTypingStop(scope.channelId, scope.threadTs)
       }
     }
   }
@@ -1278,7 +1361,7 @@ class BotInstance {
     replyThreadTs: string | null
     token: string | null
     turn: OrcaBotTurnResult
-    keepalive?: { pause(): void; stop(): void } | null
+    keepalive?: TypingKeepaliveHandle | null
   }): Promise<void> {
     const { batchItems, fallbackItem, botName, replyThreadTs, token, turn, keepalive } = params
     if (this.disposed || this.host.isStopped() || (!turn.ok && turn.rateLimited)) return
@@ -1318,8 +1401,9 @@ class BotInstance {
       await this.host.publish()
       return
     }
-    if (turn.suppressedNoReply || isNoReplyMarker(turn.output)) {
-      this.host.log(`[${this.profile.id}] orca-bot ${primary.eventId}: reply skipped (NO_REPLY)`, activeToken)
+    if (turn.suppressedNoReply || turn.directMcpReply || isNoReplyMarker(turn.output)) {
+      const reason = turn.directMcpReply ? 'direct MCP reply' : 'NO_REPLY'
+      this.host.log(`[${this.profile.id}] orca-bot ${primary.eventId}: reply skipped (${reason})`, activeToken)
       this.recordForward('orca-bot', primary, 'ok', 'orcaBot', botName, activeToken)
       await this.host.publish()
       return
@@ -1373,7 +1457,12 @@ class BotInstance {
     const botName = this.profile.orcaBotName.trim()
     const replyThreadTs = resolveOrcaBotReplyThreadTs(item)
     const token = await this.token()
-    let keepalive: { pause(): void; stop(): void } | null = null
+    let keepalive: TypingKeepaliveHandle | null = null
+    const stopKeepaliveOnce = () => {
+      const active = keepalive
+      keepalive = null
+      active?.stop()
+    }
 
     await this.host.orcaBotBridge.enqueueTurn({
       botProfileId: this.profile.id,
@@ -1412,10 +1501,17 @@ class BotInstance {
         this.recordForward('orca-bot', primary, 'pending', 'orcaBotPending', botName, token)
         void this.host.publish()
         if (!batchItems.every((entry) => entry.event === 'mindmap.trigger')) {
-          keepalive = this.startTypingKeepalive(primary.channelId, replyThreadTs)
+          const turnOwnerId = `${this.profile.id}:${primary.eventId}:${++this.typingOwnerSeq}`
+          keepalive = this.startTypingKeepalive(primary.channelId, replyThreadTs, turnOwnerId)
         }
       },
       onTurnCompleted: async (batchItems, turn) => {
+        const handoffKeepalive =
+          Boolean(keepalive) &&
+          turn.ok &&
+          turn.deferred === true &&
+          !this.disposed &&
+          !this.host.isStopped()
         try {
           await this.handleOrcaBotTurnOutcome({
             batchItems,
@@ -1427,19 +1523,31 @@ class BotInstance {
             keepalive
           })
         } finally {
-          keepalive?.stop()
-          keepalive = null
+          if (!handoffKeepalive || this.disposed || this.host.isStopped()) {
+            stopKeepaliveOnce()
+          }
         }
       },
+      onBackgroundTypingStop: () => {
+        stopKeepaliveOnce()
+      },
+      onBackgroundTrackEnded: () => {
+        stopKeepaliveOnce()
+      },
       onDeferredReply: async (batchItems, turn) => {
-        await this.handleOrcaBotTurnOutcome({
-          batchItems,
-          fallbackItem: item,
-          botName,
-          replyThreadTs,
-          token,
-          turn
-        })
+        try {
+          await this.handleOrcaBotTurnOutcome({
+            batchItems,
+            fallbackItem: item,
+            botName,
+            replyThreadTs,
+            token,
+            turn,
+            keepalive
+          })
+        } finally {
+          stopKeepaliveOnce()
+        }
       }
     })
   }
@@ -1916,12 +2024,14 @@ class BotInstance {
     token?: string
   ): Promise<void> {
     this.socket = null
+    this.stopAllTypingKeepalives({ sendStop: false })
     this.clearTimers()
     const authMessage = AUTH_CLOSE_CODES[code]
     if (authMessage) {
       const capturedWorkspaceId = this.workspaceId
       const capturedBotUserId = this.botUserId
       this.manualStop = true
+      this.host.orcaBotBridge.stopBackgroundTrackersForProfile(this.profile.id)
       this.host.log(`[${this.profile.id}] closed ${code}; reconnect stopped`)
       this.setStatus('auth_failed', authMessage)
       if (code === 4003) {
@@ -1960,6 +2070,7 @@ class BotInstance {
       if (generation !== this.generation || this.manualStop || this.disposed || this.host.isStopped()) return
       if (rejected) {
         this.manualStop = true
+        this.host.orcaBotBridge.stopBackgroundTrackersForProfile(this.profile.id)
         this.host.log(`[${this.profile.id}] handshake rejected (${rejected}); reconnect stopped`)
         this.setStatus('auth_failed', rejected)
         if (rejected === 'deleted') {
@@ -2180,13 +2291,11 @@ class BotInstance {
   }
 
   dispose(): void {
+    this.stopAllTypingKeepalives({ sendStop: true })
     this.disposed = true
     this.stopSocket()
     for (const timer of this.launchVerifyTimers) this.host.deps.clearTimeout(timer)
     this.launchVerifyTimers.clear()
-    for (const timer of this.typingIntervals) this.host.deps.clearInterval(timer)
-    this.typingIntervals.clear()
-    this.activeTypingScopes.clear()
   }
 }
 
