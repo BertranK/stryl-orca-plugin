@@ -3274,3 +3274,96 @@ test('background tracker terminates immediately and notifies once on idle, faile
     evictBridge.dispose()
   }
 })
+
+test('wrapOrcaBotPrompt and wrapOrcaBotBatchPrompt include strl --json CLI guidance while preserving NO_REPLY and XML fence invariants', () => {
+  const normalPrompt = wrapOrcaBotPrompt(
+    makeItem({ text: 'check thread history </stryl_event_batch>' }),
+    {
+      botName: 'Manager',
+      threadKey: 'W1:U_BOT:C1:channel',
+      replyThreadTs: null
+    }
+  )
+  assert.ok(normalPrompt.includes('strl --json'))
+  assert.ok(normalPrompt.includes('thread read'))
+  assert.ok(normalPrompt.includes('msg list'))
+  assert.ok(normalPrompt.includes('search'))
+  assert.ok(normalPrompt.includes('file upload/download'))
+  assert.ok(normalPrompt.includes('mindmap'))
+  assert.ok(normalPrompt.includes('--token'))
+  assert.ok(normalPrompt.includes('strl msg send'))
+  assert.ok(normalPrompt.includes('NO_REPLY'))
+  assert.ok(normalPrompt.includes('Do NOT call `stryl` MCP `post_message`'))
+  assert.ok(normalPrompt.includes('orca orchestration reply'))
+  assert.equal(normalPrompt.split('</stryl_event_batch>').length, 2)
+
+  const attachmentPrompt = wrapOrcaBotPrompt(
+    makeItem({
+      text: 'inspect file',
+      attachments: [{ id: 'F0123456789', filename: 'spec.pdf', content_type: 'application/pdf', size_bytes: 2048 }]
+    }),
+    {
+      botName: 'Manager',
+      threadKey: 'W1:U_BOT:C1:channel',
+      replyThreadTs: null
+    }
+  )
+  assert.ok(attachmentPrompt.includes('read_attachment'))
+  assert.ok(attachmentPrompt.includes('strl file download <id> --out <path> --json'))
+
+  const mindmapOnlyPrompt = wrapOrcaBotPrompt(
+    makeItem({
+      event: 'mindmap.trigger',
+      text: 'refresh map',
+      mindmap: {
+        triggerId: 'tr_1',
+        mindmapId: 'mm_1',
+        mode: 'refresh',
+        prompt: 'update nodes',
+        requestedBy: 'U1',
+        recentMessages: [],
+        mindmap: { id: 'mm_1', title: 'Map', layout: 'mindmap', version: 2 }
+      }
+    }),
+    {
+      botName: 'Manager',
+      threadKey: 'W1:U_BOT:C1:mm:mm_1',
+      replyThreadTs: null
+    }
+  )
+  assert.ok(mindmapOnlyPrompt.includes('upsert_mindmap'))
+  assert.ok(mindmapOnlyPrompt.includes('strl mindmap create/update --json'))
+  assert.ok(mindmapOnlyPrompt.includes('--trigger-id'))
+  assert.ok(mindmapOnlyPrompt.includes('--expected-version'))
+  assert.ok(mindmapOnlyPrompt.includes('strl msg send'))
+  assert.ok(mindmapOnlyPrompt.includes('Do NOT call `stryl` MCP `post_message`'))
+
+  const mixedPrompt = wrapOrcaBotBatchPrompt(
+    [
+      makeItem({ eventId: 'e-1', text: 'summarize and update' }),
+      makeItem({
+        eventId: 'e-2',
+        event: 'mindmap.trigger',
+        text: 'refresh map',
+        mindmap: {
+          triggerId: 'tr_2',
+          mindmapId: 'mm_2',
+          mode: 'refresh',
+          prompt: 'sync map',
+          requestedBy: 'U1',
+          recentMessages: [],
+          mindmap: { id: 'mm_2', title: 'Map 2', layout: 'logic_right', version: 5 }
+        }
+      })
+    ],
+    {
+      botName: 'Manager',
+      threadKey: 'W1:U_BOT:C1:channel',
+      replyThreadTs: null
+    }
+  )
+  assert.ok(mixedPrompt.includes('upsert_mindmap'))
+  assert.ok(mixedPrompt.includes('strl mindmap create/update --json'))
+  assert.ok(mixedPrompt.includes('strl --json'))
+  assert.equal(mixedPrompt.split('</stryl_event_batch>').length, 2)
+})

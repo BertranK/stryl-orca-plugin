@@ -109,6 +109,8 @@ Switch modes anytime in the panel's **Auto-reply bridge** card or in Settings.
   serializes turns per thread, buffers early replies, sends `typing` / `typing.stop` keepalives
   while the bot works, handles follow-up `thread_reply` events only for threads it already answered,
   and includes fenced attachment metadata with a `read_attachment` MCP tool hint when present.
+  For shell-capable bots with `strl` installed, the prompt also suggests `strl --json` (and this
+  plugin ships the reusable agent skill at `skills/stryl-cli/SKILL.md`).
 - **Webhook** (`"webhook"`): select a local Orca bot and click **Set up webhook automation**
   to idempotently create, reuse, or update a `webhook.call subject-from=body.thread_key` automation
   via the local Orca CLI (`shell: false`). Because Orca intentionally never prints webhook URLs or
@@ -212,14 +214,22 @@ storage, settings or logs, and never sent back to the panel: it only sees `hasTo
 share. `src/orcaBotBridge.ts` implements the direct local Orca bot bridge, and
 `src/webhookProvisioner.ts` handles idempotent `webhook.call` automation provisioning.
 
+## Using the `stryl-cli` skill
+
+Shell-capable bots can use `strl --json` instead of loading all 17 Stryl MCP tool schemas every
+turn. This repository ships the single-source skill at
+[`skills/stryl-cli/SKILL.md`](skills/stryl-cli/SKILL.md) covering `--bot-device` / `--token-env` /
+`--token-stdin` authentication, core commands (`channel`, `msg`, `thread read`, `search`,
+`user list`, `file`, `react`, `mindmap`, `briefing`), exit codes, and `NO_REPLY` deduplication.
+
 ## Develop and test
 
 ```bash
-orca plugin types plugins/orca-stryl-bot          # writes .orca/types (git-ignored)
-orca plugin validate plugins/orca-stryl-bot --json
-orca plugin test plugins/orca-stryl-bot --json     # main, panel, orcaBotBridge, webhookProvisioner, i18n, orcaBotMeta, remoteAvatar, replyBridge
-orca plugin check plugins/orca-stryl-bot --json    # renders the scenarios in src/panel.check.ts
-npx -p typescript tsc -p plugins/orca-stryl-bot --noEmit
+orca plugin types .          # writes .orca/types (git-ignored)
+orca plugin validate . --json
+orca plugin test . --json     # main, panel, orcaBotBridge, webhookProvisioner, i18n, orcaBotMeta, remoteAvatar, replyBridge
+orca plugin check . --json    # renders the scenarios in src/panel.check.ts
+npx -p typescript tsc -p . --noEmit
 ```
 
 The worker tests swap the socket, fetch and timers through `setDependencies`, so they never touch

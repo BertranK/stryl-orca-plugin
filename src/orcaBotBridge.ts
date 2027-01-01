@@ -1434,10 +1434,14 @@ export function wrapOrcaBotBatchPrompt(items: FeedItem[], options: WrapPromptOpt
       ? 'Complete this mindmap request by calling ONLY the `stryl` MCP tool `upsert_mindmap` (with `trigger_id`, `title`, and `doc`; for refresh include `id=mindmap_id` and `expected_version=mindmap.version`), then write a brief status sentence in this chat.'
       : 'Reply directly in this chat with one concise final answer. The plugin will post your reply straight to Stryl.',
     ...(allMindmap
-      ? ['Do NOT call `stryl` MCP `post_message` and do NOT call `orca orchestration reply`.']
+      ? [
+          'Do NOT call `stryl` MCP `post_message` and do NOT call `orca orchestration reply`.',
+          'If the `strl` CLI is available in your shell, you may equivalently use `strl mindmap create/update --json` (with `--trigger-id`, `--json-file`, and `--expected-version` on refresh) instead of `stryl` MCP `upsert_mindmap`, while still avoiding `strl msg send`.'
+        ]
       : [
           'Do NOT call `stryl` MCP `post_message` for normal text replies and do NOT call `orca orchestration reply`.',
-          'If you need to attach files or images, or report later after a background worker finishes, post directly via `stryl` MCP to the event `channel_id` (and `thread_ts` when present) and end your final reply with `NO_REPLY` to prevent duplicate replies.'
+          'If you need to attach files or images, or report later after a background worker finishes, post directly via `stryl` MCP to the event `channel_id` (and `thread_ts` when present) and end your final reply with `NO_REPLY` to prevent duplicate replies.',
+          'When the `strl` CLI is available in your shell, you may use `strl --json` (e.g. `thread read`, `msg list`, `search`, `file upload/download`, `mindmap`) instead of `stryl` MCP tools for extra Stryl actions; never pass `--token`, avoid `strl msg send` for normal text replies, and if you do send directly with `strl msg send` (e.g. with `--file`), end your final reply with strictly `NO_REPLY`.'
         ])
   ]
   if (formattedRecentContext) {
@@ -1447,12 +1451,12 @@ export function wrapOrcaBotBatchPrompt(items: FeedItem[], options: WrapPromptOpt
   }
   if (hasMindmap && !allMindmap) {
     instructions.push(
-      'For `mindmap.trigger` entries inside <stryl_event_batch>, you may call `stryl` MCP `upsert_mindmap` (with `trigger_id`, `title`, and `doc`; for refresh include `id=mindmap_id` and `expected_version=mindmap.version`).'
+      'For `mindmap.trigger` entries inside <stryl_event_batch>, you may call `stryl` MCP `upsert_mindmap` (with `trigger_id`, `title`, and `doc`; for refresh include `id=mindmap_id` and `expected_version=mindmap.version`) (or `strl mindmap create/update --json` when `strl` CLI is available).'
     )
   }
   if (hasAttachments) {
     instructions.push(
-      'If a message lists attachments, call the `stryl` MCP tool `read_attachment` with the attachment `id` to inspect images or files.'
+      'If a message lists attachments, call the `stryl` MCP tool `read_attachment` with the attachment `id` to inspect images or files (or run `strl file download <id> --out <path> --json` when `strl` CLI is available).'
     )
   }
   if (options.continuationNotice) {
